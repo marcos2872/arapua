@@ -177,34 +177,34 @@ impl Root {
             .expect("terminal acabou de ser criado")
     }
 
-    /// Move o divisor do split do painel focado, se o eixo bater.
-    fn resize_focused(&mut self, delta: f32, axis: Axis, cx: &mut Context<Self>) {
+    /// Move o divisor do split do painel focado.
+    ///
+    /// O eixo vem do próprio split (foi dividido ao lado → largura; abaixo → altura), então o
+    /// mesmo par de teclas serve para os dois casos — é o que a pessoa espera ao dividir.
+    fn resize_focused(&mut self, delta: f32, cx: &mut Context<Self>) {
         let Some(pane) = self.focused_pane() else {
             return;
         };
 
-        match self.state.layout.split_of_pane(pane) {
-            Some((_, split_axis)) if split_axis == axis => {
-                self.dispatch(Event::AdjustSplit { pane, delta }, cx);
-            }
-            _ => {}
+        if self.state.layout.split_of_pane(pane).is_some() {
+            self.dispatch(Event::AdjustSplit { pane, delta }, cx);
         }
     }
 
     fn on_grow_width(&mut self, _: &GrowWidth, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(0.05, Axis::Horizontal, cx);
+        self.resize_focused(0.05, cx);
     }
 
     fn on_shrink_width(&mut self, _: &ShrinkWidth, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(-0.05, Axis::Horizontal, cx);
+        self.resize_focused(-0.05, cx);
     }
 
     fn on_grow_height(&mut self, _: &GrowHeight, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(0.05, Axis::Vertical, cx);
+        self.resize_focused(0.05, cx);
     }
 
     fn on_shrink_height(&mut self, _: &ShrinkHeight, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(-0.05, Axis::Vertical, cx);
+        self.resize_focused(-0.05, cx);
     }
 
     /// Arrasta o divisor: converte o movimento do mouse em variação de razão.
@@ -353,14 +353,7 @@ impl Root {
             let shrink = matches!(event.keystroke.key.as_str(), "-" | "_");
 
             if grow || shrink {
-                let delta = if grow { 0.05 } else { -0.05 };
-                let axis = if modifiers.shift {
-                    Axis::Horizontal
-                } else {
-                    Axis::Vertical
-                };
-
-                self.resize_focused(delta, axis, cx);
+                self.resize_focused(if grow { 0.05 } else { -0.05 }, cx);
                 return;
             }
         }
