@@ -397,7 +397,10 @@ impl Root {
             return;
         };
 
-        self.terminal_for(tab).write(&bytes);
+        let terminal = self.terminal_for(tab);
+        terminal.write(&bytes);
+        // Terminal nativo: digitar sempre traz a viewport para o fim.
+        terminal.scroll_to_bottom();
         cx.notify();
     }
 
@@ -1152,6 +1155,32 @@ impl Root {
             .cursor_text()
             .on_mouse_down(gpui::MouseButton::Left, focus)
             .child(content)
+            .on_scroll_wheel(
+                cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
+                    let delta = match event.delta {
+                        gpui::ScrollDelta::Pixels(pixels) => {
+                            let line = this.font_size * theme::TERMINAL_LINE_RATIO;
+                            (f32::from(pixels.y) / line).round() as isize
+                        }
+                        gpui::ScrollDelta::Lines(lines) => lines.y as isize,
+                    };
+
+                    if delta == 0 {
+                        return;
+                    }
+
+                    // Roda para cima mostra o passado: viewport desce? Não — sobe (delta negativo).
+                    if let Some(tab) = this
+                        .state
+                        .layout
+                        .pane(pane_id)
+                        .and_then(|pane| pane.selected)
+                    {
+                        this.terminal_for(tab).scroll(-delta * 3);
+                        cx.notify();
+                    }
+                }),
+            )
             .on_children_prepainted(move |bounds, _, _| {
                 // O conteúdo do painel é o último filho pintado: a área dele é a grade.
                 if let Some(bounds) = bounds.last() {

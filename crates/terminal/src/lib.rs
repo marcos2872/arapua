@@ -36,6 +36,16 @@ impl Terminal {
         self.session.write(bytes);
     }
 
+    /// Desloca a viewport no histórico.
+    pub fn scroll(&mut self, delta: isize) {
+        self.screen.scroll(delta);
+    }
+
+    /// Volta a viewport para o fim.
+    pub fn scroll_to_bottom(&mut self) {
+        self.screen.scroll_to_bottom();
+    }
+
     /// Redimensiona a PTY e a tela.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         if cols == 0 || rows == 0 {

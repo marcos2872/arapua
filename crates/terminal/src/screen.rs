@@ -145,6 +145,21 @@ impl Screen {
         self.terminal.vt_write(bytes);
     }
 
+    /// Desloca a viewport no histórico (positivo desce, negativo sobe).
+    pub fn scroll(&mut self, delta: isize) {
+        if delta == 0 {
+            return;
+        }
+        self.terminal
+            .scroll_viewport(ghostty_vt::terminal::ScrollViewport::Delta(delta));
+    }
+
+    /// Volta a viewport para o fim (chamado ao digitar).
+    pub fn scroll_to_bottom(&mut self) {
+        self.terminal
+            .scroll_viewport(ghostty_vt::terminal::ScrollViewport::Bottom);
+    }
+
     /// Redimensiona a tela (o Ghostty faz reflow do conteúdo).
     pub fn resize(&mut self, cols: u16, rows: u16) {
         if cols == 0 || rows == 0 {
@@ -387,6 +402,23 @@ mod tests {
         // Sem SGR, a célula não carrega cor: quem decide o default é o tema da UI.
         assert_eq!(grid.lines[0][0].fg, None);
         assert_eq!(grid.lines[0][0].bg, None);
+    }
+
+    #[test]
+    fn scroll_sobe_no_historico_e_volta_ao_fim() {
+        let mut screen = Screen::new(10, 3).expect("tela");
+        for linha in 0..12 {
+            screen.feed(format!("linha{linha}\r\n").as_bytes());
+        }
+
+        let fim = text_of(&screen.grid());
+        screen.scroll(-4);
+        let historico = text_of(&screen.grid());
+        screen.scroll_to_bottom();
+        let voltou = text_of(&screen.grid());
+
+        assert_ne!(historico, fim);
+        assert_eq!(voltou, fim);
     }
 
     #[test]
