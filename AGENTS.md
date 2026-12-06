@@ -2,8 +2,8 @@
 
 Guia para agentes que trabalham neste repositório. Tudo aqui foi conferido no `Makefile`,
 `Cargo.toml`, no código de `crates/` e em `specs/001-arapua/`. O CI (`.github/workflows/ci.yml`)
-roda exatamente o `make check` (`fmt-check` + `clippy -D warnings` + testes) em push para `main` e
-em PRs.
+roda o `make check` (`fmt-check` + `clippy -D warnings` + testes) e o `make coverage-check` (80% de
+linhas nas crates de domínio) em push para `main` e em PRs.
 
 **Estado**: `0.1.0`, em desenvolvimento inicial. Já existe a janela inteira — sidebar de
 repositórios/worktrees, splits e abas, terminal real (PTY + Ghostty), menu, Sobre, Configurações e
@@ -27,6 +27,7 @@ a lista viva).
 | `make check` | `fmt-check` + `lint` + `test` — é o portão antes de commitar |
 | `make deps` | confere via `pkg-config` fontconfig, freetype, wayland, xkbcommon, x11 e exige **Zig 0.17.x** no `PATH` |
 | `make coverage` | `cargo llvm-cov --workspace --summary-only` (precisa de `cargo-llvm-cov` + `llvm-tools-preview`) |
+| `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
 Testes individualizados (`make test` roda os 109):
