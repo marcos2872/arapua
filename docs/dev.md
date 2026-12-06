@@ -74,6 +74,7 @@ make fmt      # rustfmt
 make lint     # clippy com warnings como erro
 make test     # testes do workspace
 make check    # fmt-check + lint + test
+make coverage # cobertura de linhas por crate (cargo-llvm-cov)
 ```
 
 Convenções do código: `rustfmt` padrão (sem config customizada), lints do workspace em

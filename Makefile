@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release fmt fmt-check lint test check deps clean
+.PHONY: help dev watch build release fmt fmt-check lint test check deps coverage clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -57,6 +57,11 @@ deps: ## confere as dependências de sistema do GPUI e o Zig do libghostty-vt
 		printf 'faltando no pkg-config:%s\n\nno Fedora:\n  sudo dnf install fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel vulkan-loader-devel libX11-devel\n' "$$missing"; \
 		exit 1; \
 	fi
+
+coverage: ## cobertura de linhas por crate (cargo-llvm-cov)
+	@command -v cargo-llvm-cov >/dev/null 2>&1 \
+		|| { printf 'cargo-llvm-cov não encontrado. Instale com:\n  rustup component add llvm-tools-preview\n  cargo install cargo-llvm-cov\n'; exit 1; }
+	$(CARGO) llvm-cov --workspace --summary-only
 
 clean: ## remove os artefatos de build
 	$(CARGO) clean
