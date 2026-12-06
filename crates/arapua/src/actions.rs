@@ -24,5 +24,13 @@ actions!(
         NextPane,
         /// Painel anterior.
         PreviousPane,
+        /// Engorda o painel na horizontal (Ctrl+Shift+=).
+        GrowWidth,
+        /// Encolhe o painel na horizontal (Ctrl+Shift+-).
+        ShrinkWidth,
+        /// Engorda o painel na vertical (Ctrl+Alt+=).
+        GrowHeight,
+        /// Encolhe o painel na vertical (Ctrl+Alt+-).
+        ShrinkHeight,
     ]
 );

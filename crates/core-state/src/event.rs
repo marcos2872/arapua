@@ -11,7 +11,7 @@ use crate::{
 
 /// Tudo o que pode acontecer com o estado. Cada mutação é um evento nomeado com payload
 /// (`specs/001-arapua/01-conceitos-e-arquitetura.md` §6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Nova aba no painel (e seleciona).
     NewTab(PaneId),
@@ -27,6 +27,13 @@ pub enum Event {
     CycleFocus(Direction),
     /// Vai para a próxima aba (ou a anterior) do painel focado.
     CycleTab(Direction),
+    /// Ajusta a razão do split do painel (`delta` positivo engorda o primeiro lado).
+    AdjustSplit {
+        /// Painel de referência.
+        pane: PaneId,
+        /// Variação da razão (ex.: 0.05).
+        delta: f32,
+    },
     /// Abre um repositório ou pasta (o `kind` já foi classificado por quem chamou).
     OpenRepository { path: PathBuf, kind: RepoKind },
     /// Worktrees lidas do git para um repositório.
@@ -301,6 +308,9 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                 state.selected_worktree = Some(id);
             }
         }
+        Event::AdjustSplit { pane, delta } => {
+            state.layout.adjust_split_for(pane, delta);
+        }
         Event::CycleTab(direction) => {
             let focused = state.focused;
             if let Some(pane) = focused.and_then(|id| state.layout.pane_mut(id))
@@ -361,7 +371,7 @@ fn selected_title(state: &State, pane: PaneId) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Bucket;
+    use crate::{Bucket, Layout};
 
     fn first_pane(state: &State) -> PaneId {
         state.layout.panes()[0].id
@@ -794,6 +804,49 @@ mod tests {
 
         update(&mut state, Event::ReloadWorktrees);
         assert_eq!(state.last_error, None);
+    }
+
+    #[test]
+    fn ajustar_split_muda_a_razao_e_respeita_os_limites() {
+        let mut state = State::new();
+        let primeiro = first_pane(&state);
+        update(&mut state, Event::SplitPane(primeiro, Axis::Horizontal));
+
+        update(
+            &mut state,
+            Event::AdjustSplit {
+                pane: primeiro,
+                delta: 0.2,
+            },
+        );
+        let Layout::Split(split) = &state.layout else {
+            panic!("esperava split");
+        };
+        assert!((split.ratio - 0.7).abs() < f32::EPSILON);
+
+        for _ in 0..20 {
+            update(
+                &mut state,
+                Event::AdjustSplit {
+                    pane: primeiro,
+                    delta: 0.2,
+                },
+            );
+        }
+        let Layout::Split(split) = &state.layout else {
+            panic!("esperava split");
+        };
+        assert!((split.ratio - 0.9).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn ajustar_painel_sem_split_nao_faz_nada() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+
+        update(&mut state, Event::AdjustSplit { pane, delta: 0.1 });
+
+        assert!(matches!(state.layout, Layout::Pane(_)));
     }
 
     #[test]

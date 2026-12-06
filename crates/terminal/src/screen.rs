@@ -129,16 +129,23 @@ impl Screen {
             Err(_) => return self.empty_grid(),
         };
 
+        // Cursor: preferimos o viewport do snapshot; se ele não vier (ex.: cursor reportado
+        // fora da viewport), caímos na posição que o terminal expõe.
         let cursor = snapshot
-            .cursor_visible()
-            .unwrap_or(false)
-            .then(|| snapshot.cursor().ok())
-            .flatten()
+            .cursor()
+            .ok()
             .and_then(|cursor| cursor.viewport)
             .map(|viewport| Cursor {
                 x: viewport.x,
                 y: viewport.y,
-            });
+            })
+            .or_else(
+                || match (self.terminal.cursor_x(), self.terminal.cursor_y()) {
+                    (Ok(x), Ok(y)) => Some(Cursor { x, y }),
+                    _ => None,
+                },
+            )
+            .filter(|_| snapshot.cursor_visible().unwrap_or(true));
 
         let mut lines = Vec::new();
 

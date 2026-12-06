@@ -8,7 +8,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    CloseTab, NewTab, NextPane, NextTab, PreviousPane, PreviousTab, SplitDown, SplitRight,
+    CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
+    ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
 };
 
 /// Registra os atalhos padrão.
@@ -22,6 +23,10 @@ pub fn bind_defaults(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-right", NextPane, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-left", PreviousPane, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-=", GrowWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift--", ShrinkWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-=", GrowHeight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt--", ShrinkHeight, Some(CONTEXT)),
     ]);
 }
 

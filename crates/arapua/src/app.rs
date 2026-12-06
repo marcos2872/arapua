@@ -19,7 +19,8 @@ use gpui::{
 
 use crate::{
     actions::{
-        CloseTab, NewTab, NextPane, NextTab, PreviousPane, PreviousTab, SplitDown, SplitRight,
+        CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
+        ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
     },
     assets::Assets,
     theme,
@@ -51,6 +52,8 @@ pub struct Root {
     dialog: Option<Dialog>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
+    /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
+    dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
 }
 
 /// Diálogo modal aberto.
@@ -76,6 +79,7 @@ impl Root {
             focus: cx.focus_handle(),
             dialog: None,
             terminals: HashMap::new(),
+            dragging: None,
         };
 
         for path in repositories_from_env() {
@@ -129,14 +133,99 @@ impl Root {
             .fold(false, |changed, tick| changed | tick)
     }
 
-    /// Terminal da aba, criando na primeira vez.
+    /// Diretório de trabalho do terminal: o da worktree selecionada.
+    fn worktree_directory(&self) -> Option<std::path::PathBuf> {
+        let selected = self.state.selected_worktree?;
+        let (_, worktree) = self.state.worktree_location(selected)?;
+        Some(worktree.path.clone())
+    }
+
+    /// Terminal da aba, criando na primeira vez — no diretório da worktree selecionada.
     fn terminal_for(&mut self, tab: TabId) -> &mut terminal::Terminal {
-        self.terminals.entry(tab.get()).or_insert_with(|| {
-            match terminal::Terminal::spawn(80, 24, None) {
-                Ok(terminal) => terminal,
-                Err(error) => panic!("falha ao abrir o terminal: {error}"),
+        if !self.terminals.contains_key(&tab.get()) {
+            let cwd = self.worktree_directory();
+            let terminal = terminal::Terminal::spawn(80, 24, cwd.as_deref())
+                .unwrap_or_else(|error| panic!("falha ao abrir o terminal: {error}"));
+            self.terminals.insert(tab.get(), terminal);
+        }
+
+        self.terminals
+            .get_mut(&tab.get())
+            .expect("terminal acabou de ser criado")
+    }
+
+    /// Move o divisor do split do painel focado, se o eixo bater.
+    fn resize_focused(&mut self, delta: f32, axis: Axis, cx: &mut Context<Self>) {
+        let Some(pane) = self.focused_pane() else {
+            return;
+        };
+
+        match self.state.layout.split_of_pane(pane) {
+            Some((_, split_axis)) if split_axis == axis => {
+                self.dispatch(Event::AdjustSplit { pane, delta }, cx);
             }
-        })
+            _ => {}
+        }
+    }
+
+    fn on_grow_width(&mut self, _: &GrowWidth, _: &mut Window, cx: &mut Context<Self>) {
+        self.resize_focused(0.05, Axis::Horizontal, cx);
+    }
+
+    fn on_shrink_width(&mut self, _: &ShrinkWidth, _: &mut Window, cx: &mut Context<Self>) {
+        self.resize_focused(-0.05, Axis::Horizontal, cx);
+    }
+
+    fn on_grow_height(&mut self, _: &GrowHeight, _: &mut Window, cx: &mut Context<Self>) {
+        self.resize_focused(0.05, Axis::Vertical, cx);
+    }
+
+    fn on_shrink_height(&mut self, _: &ShrinkHeight, _: &mut Window, cx: &mut Context<Self>) {
+        self.resize_focused(-0.05, Axis::Vertical, cx);
+    }
+
+    /// Arrasta o divisor: converte o movimento do mouse em variação de razão.
+    fn on_mouse_move(
+        &mut self,
+        event: &gpui::MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((pane, axis, last)) = self.dragging else {
+            return;
+        };
+
+        let bounds = window.bounds().size;
+        let (delta_px, total) = match axis {
+            Axis::Horizontal => (
+                f32::from(event.position.x - last.x),
+                f32::from(bounds.width),
+            ),
+            Axis::Vertical => (
+                f32::from(event.position.y - last.y),
+                f32::from(bounds.height),
+            ),
+        };
+
+        self.dragging = Some((pane, axis, event.position));
+
+        if total <= 0.0 {
+            return;
+        }
+
+        self.dispatch(
+            Event::AdjustSplit {
+                pane,
+                delta: delta_px / total,
+            },
+            cx,
+        );
+    }
+
+    fn on_mouse_up(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.dragging.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
@@ -317,6 +406,8 @@ impl Render for Root {
             .track_focus(&self.focus)
             .key_context(crate::keymap::CONTEXT)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_action(cx.listener(Self::on_new_tab))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_split_right))
@@ -325,6 +416,10 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_previous_tab))
             .on_action(cx.listener(Self::on_next_pane))
             .on_action(cx.listener(Self::on_previous_pane))
+            .on_action(cx.listener(Self::on_grow_width))
+            .on_action(cx.listener(Self::on_shrink_width))
+            .on_action(cx.listener(Self::on_grow_height))
+            .on_action(cx.listener(Self::on_shrink_height))
             .child(title_bar(
                 props,
                 cx.listener(|this, _, _, cx| {
@@ -626,6 +721,25 @@ impl Root {
                     container.flex_col()
                 };
 
+                let Some(first_pane) = split.first.panes().first().map(|pane| pane.id) else {
+                    return container.into_any_element();
+                };
+                let axis = split.axis;
+
+                // Divisor: arrastar move a razão, e o cursor mostra a direção.
+                let mut divider = div().flex_none().bg(rgb(theme::BORDER)).on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.dragging = Some((first_pane, axis, event.position));
+                        cx.notify();
+                    }),
+                );
+
+                divider = match split.axis {
+                    Axis::Horizontal => divider.w(px(theme::DIVIDER)).h_full().cursor_col_resize(),
+                    Axis::Vertical => divider.h(px(theme::DIVIDER)).w_full().cursor_row_resize(),
+                };
+
                 container
                     .child(
                         div()
@@ -635,6 +749,7 @@ impl Root {
                             .min_h(px(0.0))
                             .child(first),
                     )
+                    .child(divider)
                     .child(
                         div()
                             .flex()
@@ -770,6 +885,7 @@ impl Root {
             .min_h(px(0.0))
             .w_full()
             .bg(rgb(theme::TERMINAL_BG))
+            .cursor_text()
             .on_mouse_down(gpui::MouseButton::Left, focus)
             .child(content)
             .into_any_element()

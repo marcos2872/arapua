@@ -128,6 +128,10 @@ pub enum Layout {
 
 /// Fração padrão de um split novo.
 pub const DEFAULT_RATIO: f32 = 0.5;
+/// Menor fração permitida para um painel.
+pub const MIN_RATIO: f32 = 0.1;
+/// Maior fração permitida para um painel.
+pub const MAX_RATIO: f32 = 0.9;
 
 impl Default for Layout {
     fn default() -> Self {
@@ -238,6 +242,52 @@ impl Layout {
                     })),
                     (None, None) => None,
                 }
+            }
+        }
+    }
+
+    /// Ajusta a razão do split que contém diretamente o painel.
+    ///
+    /// `delta` positivo engorda o primeiro filho. Devolve `false` quando o painel não está
+    /// num split (painel único) — o chamador ignora.
+    pub fn adjust_split_for(&mut self, target: PaneId, delta: f32) -> bool {
+        match self {
+            Layout::Pane(_) => false,
+            Layout::Split(split) => {
+                let first = matches!(&*split.first, Layout::Pane(pane) if pane.id == target);
+                let second = matches!(&*split.second, Layout::Pane(pane) if pane.id == target);
+
+                if first {
+                    split.ratio = (split.ratio + delta).clamp(MIN_RATIO, MAX_RATIO);
+                    true
+                } else if second {
+                    split.ratio = (split.ratio - delta).clamp(MIN_RATIO, MAX_RATIO);
+                    true
+                } else {
+                    split.first.adjust_split_for(target, delta)
+                        || split.second.adjust_split_for(target, delta)
+                }
+            }
+        }
+    }
+
+    /// Primeiro painel de um split que contém diretamente o painel dado.
+    pub fn split_of_pane(&self, target: PaneId) -> Option<(PaneId, Axis)> {
+        match self {
+            Layout::Pane(_) => None,
+            Layout::Split(split) => {
+                let direct = matches!(&*split.first, Layout::Pane(pane) if pane.id == target)
+                    || matches!(&*split.second, Layout::Pane(pane) if pane.id == target);
+
+                if direct {
+                    let first = split.first.panes().first().map(|pane| pane.id);
+                    return first.map(|first| (first, split.axis));
+                }
+
+                split
+                    .first
+                    .split_of_pane(target)
+                    .or_else(|| split.second.split_of_pane(target))
             }
         }
     }

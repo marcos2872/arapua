@@ -33,6 +33,8 @@ pub const RADIUS_SM: f32 = 6.0;
 pub const ICON_SIZE: f32 = 16.0;
 /// Lado dos ícones dentro de chips.
 pub const ICON_SIZE_SM: f32 = 13.0;
+/// Espessura do divisor de splits.
+pub const DIVIDER: f32 = 4.0;
 /// Cor de frente padrão do terminal.
 pub const TERMINAL_FG: u32 = 0xD8D8DC;
 /// Cor de fundo do terminal.

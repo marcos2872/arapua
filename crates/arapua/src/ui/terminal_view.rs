@@ -31,9 +31,14 @@ pub fn terminal_view(grid: &Grid) -> impl IntoElement {
 }
 
 fn line_view(cells: &[Cell]) -> Div {
-    // Célula vazia no fim da linha não precisa desenhar espaço.
+    // Célula vazia no fim da linha não precisa desenhar espaço — mas o cursor precisa.
     let mut end = cells.len();
-    while end > 0 && cells[end - 1].text.is_empty() && cells[end - 1].bg.is_none() {
+    while end > 0 {
+        let cell = &cells[end - 1];
+        let visible = !cell.text.is_empty() || cell.bg.is_some() || cell.cursor;
+        if visible {
+            break;
+        }
         end -= 1;
     }
 
