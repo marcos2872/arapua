@@ -2,16 +2,19 @@
 
 use std::path::{Path, PathBuf};
 
-/// Raízes onde o app grava: configuração (versionável, editável à mão) e estado (interno).
+/// Raízes onde o app grava: configuração (versionável, editável à mão), estado (interno) e dados
+/// (o script de hook, por exemplo).
 ///
-/// `04` §1.1: `$XDG_CONFIG_HOME` e `$XDG_STATE_HOME` só valem quando **absolutos**; relativos são
-/// ignorados, como manda a especificação XDG.
+/// `04` §1.1: `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` e `$XDG_DATA_HOME` só valem quando
+/// **absolutos**; relativos são ignorados, como manda a especificação XDG.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bases {
     /// Raiz de configuração (`~/.config` por padrão).
     pub config: PathBuf,
     /// Raiz de estado (`~/.local/state` por padrão).
     pub estado: PathBuf,
+    /// Raiz de dados (`~/.local/share` por padrão).
+    pub dados: PathBuf,
 }
 
 impl Bases {
@@ -23,18 +26,30 @@ impl Bases {
                 .as_deref()
                 .map(Path::new),
             std::env::var_os("XDG_STATE_HOME").as_deref().map(Path::new),
+            std::env::var_os("XDG_DATA_HOME").as_deref().map(Path::new),
             std::env::var_os("HOME").as_deref().map(Path::new),
         )
     }
 
     /// Resolve a partir de valores já lidos do ambiente (testável sem mexer no processo).
     #[must_use]
-    pub fn de(config: Option<&Path>, estado: Option<&Path>, home: Option<&Path>) -> Option<Self> {
+    pub fn de(
+        config: Option<&Path>,
+        estado: Option<&Path>,
+        dados: Option<&Path>,
+        home: Option<&Path>,
+    ) -> Option<Self> {
         let config = absoluto(config).or_else(|| home.map(|home| home.join(".config")))?;
         let estado =
             absoluto(estado).or_else(|| home.map(|home| home.join(".local").join("state")))?;
+        let dados =
+            absoluto(dados).or_else(|| home.map(|home| home.join(".local").join("share")))?;
 
-        Some(Self { config, estado })
+        Some(Self {
+            config,
+            estado,
+            dados,
+        })
     }
 }
 
@@ -55,6 +70,7 @@ mod tests {
         let bases = Bases::de(
             Some(Path::new("/etc/xdg")),
             None,
+            None,
             Some(Path::new("/home/ana")),
         )
         .expect("bases");
@@ -65,6 +81,11 @@ mod tests {
             PathBuf::from("/home/ana/.local/state"),
             "sem XDG_STATE_HOME o estado cai no home"
         );
+        assert_eq!(
+            bases.dados,
+            PathBuf::from("/home/ana/.local/share"),
+            "sem XDG_DATA_HOME os dados caem no home"
+        );
     }
 
     #[test]
@@ -72,17 +93,19 @@ mod tests {
         let bases = Bases::de(
             Some(Path::new("config-relativo")),
             Some(Path::new("estado-relativo")),
+            Some(Path::new("dados-relativo")),
             Some(Path::new("/home/ana")),
         )
         .expect("bases");
 
         assert_eq!(bases.config, PathBuf::from("/home/ana/.config"));
         assert_eq!(bases.estado, PathBuf::from("/home/ana/.local/state"));
+        assert_eq!(bases.dados, PathBuf::from("/home/ana/.local/share"));
     }
 
     #[test]
     fn sem_home_e_sem_xdg_nao_ha_onde_gravar() {
-        assert_eq!(Bases::de(None, None, None), None);
+        assert_eq!(Bases::de(None, None, None, None), None);
     }
 
     #[test]
@@ -90,11 +113,13 @@ mod tests {
         let bases = Bases::de(
             Some(Path::new("/run/conf")),
             Some(Path::new("/run/estado")),
+            Some(Path::new("/run/dados")),
             None,
         )
         .expect("bases");
 
         assert_eq!(bases.config, PathBuf::from("/run/conf"));
         assert_eq!(bases.estado, PathBuf::from("/run/estado"));
+        assert_eq!(bases.dados, PathBuf::from("/run/dados"));
     }
 }
