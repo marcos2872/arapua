@@ -29,7 +29,7 @@ Testes individualizados:
 cargo test -p core-state            # regras de estado (33 testes)
 cargo test -p git-repo              # leitura de worktrees com git real (8)
 cargo test -p terminal              # PTY + grade + teclado (40)
-cargo test -p arapua                # métrica da grade + keymap (8)
+cargo test -p arapua                # métrica da grade, tema, configuração e Sobre (21)
 ```
 
 Variáveis de desenvolvimento usadas pelo binário:
@@ -38,6 +38,7 @@ Variáveis de desenvolvimento usadas pelo binário:
 ARAPUA_REPO=/caminho/repo make dev        # abre repositórios no boot (separados por ':')
 ARAPUA_UI_DEMO=1 make dev                 # worktree/branch de mentira na barra de título
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspeção
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal   # abre a camada de UI para screenshot
 ```
 
 Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo o patch do

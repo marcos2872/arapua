@@ -40,6 +40,16 @@ verde.
   (key encoder do ghostty, seleção, scroll, bracketed paste; falta IME)
 - [x] **T205** Aba com conteúdo de terminal no lugar do placeholder
 
+## Fase 3.5 — Menu e Configurações
+
+- [x] **T251** Menu principal (☰): popover com Sobre, Configurações (`Ctrl+,`) e sidebar
+- [x] **T252** Sobre: nome, versão, descrição e links do `repository` do `Cargo.toml`
+- [x] **T253** Tela de Configurações: nav à direita, seções geral/terminal, aplicação ao vivo
+- [x] **T254** Tema em runtime: `theme::Palette` escura/clara + `sistema` seguindo a janela
+- [x] **T255** Paletas do terminal (xterm/tomorrow/solarized) e `Terminal::set_palette`
+- [x] **T256** Persistência em `~/.config/arapua/config.json` (parser tolerante, escrita atômica)
+- [ ] **T257** Idioma da interface (linha existe, desabilitada)
+
 ## Fase 4 — Sessões e persistência
 
 - [ ] **T301** `crates/sessions`: attach/cria sessão `zmx`, timeout de 5 s

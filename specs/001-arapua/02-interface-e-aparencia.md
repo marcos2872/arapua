@@ -36,6 +36,7 @@ Estrutura: **divisão em três colunas**, com a coluna do meio sempre visível.
 
 | Posição | Conteúdo | Comportamento |
 |---|---|---|
+| esquerda (menu) | **Menu** (☰): Sobre, Configurações (`Ctrl+,`) e mostrar/ocultar sidebar | popover ancorado no botão; `Esc` e clique fora fecham |
 | esquerda (navegação) | **Voltar / Avançar** no histórico de worktrees | sempre visível, inclusive durante carregamento |
 | esquerda (navegação) | **Título**: nome da branch + subtítulo (repo · host) | colorido; título/subtítulo customizáveis; rendering sem fundo compartilhado |
 | meio | espaçador flexível | — |
@@ -340,38 +341,64 @@ Popover (estilo janela, não menu nativo) porque precisa mostrar pontos, badges 
 
 Visibilidade configurável: Dock, menu bar, ou ambos (nunca nenhum).
 
-## 7. Janela de Ajustes
+## 7. Configurações
 
-Janela separada (`⌘,`), 800×600 por padrão, com sidebar de navegação:
+Implementado como **tela cheia dentro da janela** (`Ctrl+,` ou menu ☰ → Configurações), não como
+janela separada: header com voltar, conteúdo na coluna da esquerda e a **navegação das seções à
+direita** (escolha do projeto). Cada linha é `rótulo | controle`, com a dica curta embaixo, e
+mostra de 1 em 1 as seções.
 
-| Seção | Conteúdo |
-|---|---|
-| **General** | Aparência (sistema/claro/escuro), Visibilidade (Dock/menu bar/ambos), "Confirmar antes de fechar abas" (busy/always/never), "Confirmar antes de sair" (auto/always/never), Editor global padrão, Foco ao passar o mouse (never/terminals), Tamanho do texto da UI (Regular/Grande/Extra), Analytics, Crash reports, Hotkey global de mostrar/ocultar |
-| **Terminal** | Tema do terminal (sync com o app / respeitar config Ghostty), fundo transparente, encerrar sessões ao sair, hibernar terminais inativos, persistir sessões no host remoto, modo de config do Ghostty + arquivo de config |
-| **Notifications** | Notificações de sistema, som, silenciar superfície ativa, retenção, badge, priorizar não lidas |
-| **Worktrees** | Pedir nome de branch, fetch antes de criar, diretório base padrão, copiar ignorados, copiar não rastreados, refresh em segundo plano, auto-delete de arquivados (nunca/1/3/7/14/30 dias), deletar branch junto |
-| **Shortcuts** | Todos os atalhos, agrupados (General, Sidebar, Worktrees, Worktree Selection, Layout, Tab, Actions), com gravador e reset |
-| **Scripts** | Scripts globais (nome, ícone, cor, comando) |
-| **Developer** | Notificações ricas, badges de agente, "permitir ações perigosas" (política de deeplink), **integrações de agente** (instalar/desinstalar por agente, pasta custom, grade de capacidades), **CLI** (instalar/desinstalar), referências de deeplink e CLI |
-| **Forges** | GitHub (status do `gh`, ligar/desligar), GitLab (status do `glab`, ligar/desligar) |
-| **Updates** | Canal (stable/beta), checar automaticamente, baixar automaticamente, "Verificar agora" |
-| **License** | Chave de licença, ativar, estado |
-| **Repository (por repo)** | Ação de abrir, base ref, diretório base, copiar ignorados/não rastreados, estratégia de merge, ação quando merged, forge, scripts (setup/archive/delete/open-file) e lista de scripts |
-| **Repository → Scripts** | Editor dos scripts daquele repositório |
+```
+┌───────────────────────────────────────────────────────────────┐
+│ ←  configurações                                              │
+├──────────────────────────────────────────┬────────────────────┤
+│ terminal                                 │ geral              │
+│ ──────────────────────────────────────── │ terminal      ←    │
+│ tema do terminal   [xterm][tomorrow][solarized]                │
+│ tamanho da fonte   [− 13 px +]                                │
+│ caminho padrão     [ /home/marcos ]                           │
+└──────────────────────────────────────────┴────────────────────┘
+```
 
-Cada campo de texto tem placeholder e ajuda curta; botões destrutivos em vermelho;
-estados "Default" marcados com etiqueta.
+| Seção | Campo | Controle |
+|---|---|---|
+| geral | idioma | `em breve` (desabilitado) |
+| geral | tema | segmentado: escuro / claro / sistema (segue o SO) |
+| terminal | tema do terminal | segmentado: xterm / tomorrow / solarized (16 cores ANSI, ver 8.2) |
+| terminal | tamanho da fonte | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
+| terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |
+
+Regras:
+
+- Toda escolha vale na hora e é gravada em `~/.config/arapua/config.json`
+  (`$XDG_CONFIG_HOME` quando existe); arquivo ausente ou inválido cai no default, com aviso na
+  barra de status.
+- `Esc` sai da edição do campo; `Esc` de novo (ou `←`) volta ao workspace.
+- O menu também abre o **Sobre**: nome, versão, descrição e links do repositório
+  (`repository` do `Cargo.toml`).
+
+Ainda pendente desta seção (ver `tasks.md`): janela separada, notificações, worktrees,
+shortcuts, scripts, developer, forges, updates, licença e as configurações por repositório.
 
 ## 8. Cores, temas e tipografia
 
 ### 8.1 Regra de cor
 
-- **Nenhuma cor hardcoded na UI do app**: apenas cores do sistema (labels, separadores,
-  fundos) + a paleta semântica de `RepositoryColor` para tint de repo/script/aba:
-  `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, ou hex `#RRGGBB[AA]`.
-- Os **únicos** hex fixos do produto são os dois temas de terminal.
+- **Nenhuma cor hardcoded nos componentes**: todo desenho recebe uma `theme::Palette` (escura ou
+  clara, escolhida em runtime), e o tint de repo/script/aba vem da paleta semântica de
+  `RepositoryColor`: `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, ou hex
+  `#RRGGBB[AA]`.
+- Os hex fixos do produto são as duas variantes da `Palette` (UI + default fg/bg do terminal) e as
+  paletas de 16 cores do terminal.
 
 ### 8.2 Temas de terminal embutidos
+
+Três paletas de 16 cores ANSI selecionáveis em Configurações → terminal (`terminal::palette`):
+`xterm` (default, as cores clássicas), `tomorrow` (o padrão do Ghostty) e `solarized` (Solarized
+Dark). As posições 16–255 seguem a fórmula do Ghostty. O default fg/bg/cursor e a seleção vêm da
+`Palette` da UI, então tema claro dá terminal claro.
+
+> Tabela de referência do produto (ainda não implementada como "tema arapua"):
 
 | | arapua Dark | arapua Light |
 |---|---|---|
