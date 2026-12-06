@@ -36,6 +36,11 @@ impl Terminal {
         self.session.write(bytes);
     }
 
+    /// Texto que o app escreveu no clipboard (OSC 52), se houver.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.screen.take_clipboard()
+    }
+
     /// Se o app (btop, vim, …) quer receber o mouse.
     pub fn mouse_tracking(&mut self) -> bool {
         self.screen.mouse_tracking()

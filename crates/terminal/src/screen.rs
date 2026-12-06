@@ -235,6 +235,25 @@ impl Screen {
         self.terminal.resize(cols, rows, 0, 0).ok();
     }
 
+    /// Texto que o app pediu para colocar no clipboard do sistema (OSC 52 / kitty), se houver.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        let mut texto = None;
+        for event in self.terminal.events() {
+            if let ghostty_vt::terminal::Event::ClipboardWrite(write) = event {
+                // Preferimos text/plain; alguns apps mandam só o primeiro MIME.
+                if let Some(conteudo) = write
+                    .contents
+                    .iter()
+                    .find(|conteudo| conteudo.mime.starts_with("text/"))
+                    .or_else(|| write.contents.first())
+                {
+                    texto = Some(String::from_utf8_lossy(&conteudo.data).into_owned());
+                }
+            }
+        }
+        texto
+    }
+
     /// Título reportado por OSC 0/2.
     pub fn title(&self) -> Option<String> {
         self.terminal.title().ok().map(str::to_owned)

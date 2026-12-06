@@ -130,6 +130,7 @@ impl Root {
                 let alive = this
                     .update(cx, |root, cx| {
                         root.apply_pending_sizes();
+                        root.publish_clipboard(cx);
                         if root.pump_terminals() {
                             cx.notify();
                         }
@@ -147,6 +148,18 @@ impl Root {
     }
 
     /// Consome a saída das PTYs; devolve `true` se alguma tela mudou.
+    /// Leva para o clipboard do sistema o que os apps escreveram via OSC 52.
+    fn publish_clipboard(&mut self, cx: &mut Context<Self>) {
+        let textos: Vec<String> = self
+            .terminals
+            .values_mut()
+            .filter_map(|terminal| terminal.take_clipboard())
+            .collect();
+        for texto in textos {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(texto));
+        }
+    }
+
     fn pump_terminals(&mut self) -> bool {
         self.terminals
             .values_mut()
