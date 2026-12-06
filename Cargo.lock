@@ -5100,6 +5100,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sessions"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

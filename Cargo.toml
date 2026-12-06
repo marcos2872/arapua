@@ -5,6 +5,7 @@ members = [
     "crates/core-state",
     "crates/git-repo",
     "crates/persistence",
+    "crates/sessions",
     "crates/terminal",
 ]
 
