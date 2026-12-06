@@ -52,6 +52,10 @@ pub struct Root {
     dialog: Option<Dialog>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
+    /// Largura atual da sidebar (arrastável).
+    sidebar_width: f32,
+    /// Arrasto do divisor da sidebar: última posição X.
+    sidebar_drag: Option<gpui::Pixels>,
     /// Tamanho da fonte do terminal (Ctrl+= / Ctrl+-).
     font_size: f32,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
@@ -83,6 +87,8 @@ impl Root {
             focus: cx.focus_handle(),
             dialog: None,
             terminals: HashMap::new(),
+            sidebar_width: theme::SIDEBAR_WIDTH,
+            sidebar_drag: None,
             font_size: theme::TERMINAL_FONT_SIZE,
             dragging: None,
         };
@@ -234,6 +240,16 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Arrasto do divisor da sidebar.
+        if let Some(last) = self.sidebar_drag {
+            let delta = f32::from(event.position.x - last);
+            self.sidebar_drag = Some(event.position.x);
+            self.sidebar_width = (self.sidebar_width + delta)
+                .clamp(theme::SIDEBAR_MIN_WIDTH, theme::SIDEBAR_MAX_WIDTH);
+            cx.notify();
+            return;
+        }
+
         let Some((pane, axis, last)) = self.dragging else {
             return;
         };
@@ -266,7 +282,7 @@ impl Root {
     }
 
     fn on_mouse_up(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dragging.take().is_some() {
+        if self.dragging.take().is_some() || self.sidebar_drag.take().is_some() {
             cx.notify();
         }
     }
@@ -698,7 +714,21 @@ impl Root {
         let mut row = div().flex().flex_row().flex_1().min_h(px(0.0));
 
         if self.sidebar_visible {
-            row = row.child(self.sidebar_element(cx));
+            row = row.child(self.sidebar_element(cx)).child(
+                div()
+                    .flex_none()
+                    .w(px(theme::DIVIDER))
+                    .h_full()
+                    .bg(rgb(theme::BORDER))
+                    .cursor_col_resize()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.sidebar_drag = Some(event.position.x);
+                            cx.notify();
+                        }),
+                    ),
+            );
         }
 
         let layout = self.state.layout.clone();
@@ -842,6 +872,7 @@ impl Root {
         }
 
         sidebar::sidebar(
+            self.sidebar_width,
             cx.listener(|this, _: &ClickEvent, window, cx| this.pick_repository(window, cx)),
             sections,
         )

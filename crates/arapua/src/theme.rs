@@ -46,5 +46,9 @@ pub const TERMINAL_FONT_SIZE: f32 = 13.0;
 /// Altura da linha do terminal, como razão do tamanho da fonte.
 pub const TERMINAL_LINE_RATIO: f32 = 1.4;
 
-/// Largura da sidebar.
+/// Largura padrão da sidebar.
 pub const SIDEBAR_WIDTH: f32 = 260.0;
+/// Largura mínima da sidebar.
+pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
+/// Largura máxima da sidebar.
+pub const SIDEBAR_MAX_WIDTH: f32 = 520.0;

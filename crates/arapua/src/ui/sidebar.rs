@@ -12,6 +12,7 @@ use crate::theme;
 
 /// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
 pub fn sidebar(
+    width: f32,
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     sections: impl IntoIterator<Item = impl IntoElement>,
 ) -> impl IntoElement {
@@ -25,13 +26,14 @@ pub fn sidebar(
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(theme::SIDEBAR_WIDTH))
+        .w(px(width))
         .h_full()
         .px_2()
         .py_2()
         .bg(rgb(theme::SURFACE))
         .border_r_1()
         .border_color(rgb(theme::BORDER))
+        .flex_none()
         .child(
             div()
                 .flex()
