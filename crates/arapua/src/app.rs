@@ -58,6 +58,8 @@ pub struct Root {
     sidebar_width: f32,
     /// Arrasto do divisor da sidebar: última posição X.
     sidebar_drag: Option<gpui::Pixels>,
+    /// Início da contagem da pisca do cursor.
+    blink_start: std::time::Instant,
     /// Tamanho da fonte do terminal (Ctrl+= / Ctrl+-).
     font_size: f32,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
@@ -92,6 +94,7 @@ impl Root {
             pending_sizes: Rc::new(RefCell::new(HashMap::new())),
             sidebar_width: theme::SIDEBAR_WIDTH,
             sidebar_drag: None,
+            blink_start: std::time::Instant::now(),
             font_size: theme::TERMINAL_FONT_SIZE,
             dragging: None,
         };
@@ -1122,7 +1125,9 @@ impl Root {
                 let terminal = self.terminal_for(tab);
                 let grid = terminal.grid();
                 let focused = self.state.focused == Some(pane.id);
-                terminal_view(&grid, self.font_size, focused).into_any_element()
+                // Pisca de 530 ms, como o Ghostty; só quando o app pediu (DECSCUSR).
+                let blink_on = (self.blink_start.elapsed().as_millis() / 530).is_multiple_of(2);
+                terminal_view(&grid, self.font_size, focused, blink_on).into_any_element()
             }
             None => div()
                 .flex()

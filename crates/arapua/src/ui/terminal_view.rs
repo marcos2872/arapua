@@ -5,7 +5,7 @@
 
 use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div, px, rgb};
 
-use terminal::{Attributes, Cell, Grid};
+use terminal::{Attributes, Cell, CursorShape, Grid};
 
 use crate::theme;
 
@@ -24,7 +24,12 @@ fn fonte_terminal() -> gpui::Font {
 }
 
 /// Desenha a grade inteira. `focused` controla o bloco do cursor (terminal nativo some sem foco).
-pub fn terminal_view(grid: &Grid, font_size: f32, focused: bool) -> impl IntoElement {
+pub fn terminal_view(
+    grid: &Grid,
+    font_size: f32,
+    focused: bool,
+    blink_on: bool,
+) -> impl IntoElement {
     let mut view = div()
         .flex()
         .flex_col()
@@ -38,13 +43,22 @@ pub fn terminal_view(grid: &Grid, font_size: f32, focused: bool) -> impl IntoEle
         .line_height(px(font_size * theme::TERMINAL_LINE_RATIO));
 
     for line in &grid.lines {
-        view = view.child(line_view(line, font_size, focused));
+        let shape = grid.cursor.map(|cursor| {
+            let pisca_apagado = cursor.blinking && !blink_on;
+            (cursor.shape, pisca_apagado)
+        });
+        view = view.child(line_view(line, font_size, focused, shape));
     }
 
     view
 }
 
-fn line_view(cells: &[Cell], font_size: f32, focused: bool) -> Div {
+fn line_view(
+    cells: &[Cell],
+    font_size: f32,
+    focused: bool,
+    cursor_shape: Option<(CursorShape, bool)>,
+) -> Div {
     // Célula vazia no fim da linha não precisa desenhar espaço — mas o cursor precisa.
     let mut end = cells.len();
     while end > 0 {
@@ -70,6 +84,7 @@ fn line_view(cells: &[Cell], font_size: f32, focused: bool) -> Div {
             bg: cell.bg.map(terminal::Rgb::hex),
             attrs: cell.attrs,
             cursor: cell.cursor && focused,
+            cursor_shape: cursor_shape.unwrap_or((CursorShape::Block, false)),
         };
         let text = if cell.text.is_empty() {
             " "
@@ -102,6 +117,7 @@ struct Style {
     bg: Option<u32>,
     attrs: Attributes,
     cursor: bool,
+    cursor_shape: (CursorShape, bool),
 }
 
 fn span(text: &str, style: Style) -> impl IntoElement {
@@ -123,9 +139,18 @@ fn span(text: &str, style: Style) -> impl IntoElement {
         fg = bg.unwrap_or(bg_default);
     }
 
-    if style.cursor {
-        fg = theme::TERMINAL_BG;
-        bg = Some(theme::TERMINAL_CURSOR);
+    // Cursor: bloco inverte a célula; barra e sublinhado desenham uma borda; vazado é contorno.
+    let mut cursor_border = None;
+    if style.cursor && !style.cursor_shape.1 {
+        match style.cursor_shape.0 {
+            CursorShape::Block => {
+                fg = theme::TERMINAL_BG;
+                bg = Some(theme::TERMINAL_CURSOR);
+            }
+            CursorShape::Bar => cursor_border = Some(CursorBorder::Left),
+            CursorShape::Underline => cursor_border = Some(CursorBorder::Bottom),
+            CursorShape::Hollow => cursor_border = Some(CursorBorder::All),
+        }
     }
 
     let mut span = div()
@@ -134,6 +159,23 @@ fn span(text: &str, style: Style) -> impl IntoElement {
 
     if let Some(bg) = bg {
         span = span.bg(rgb(bg));
+    }
+
+    match cursor_border {
+        Some(CursorBorder::Left) => {
+            span = span
+                .border_l(px(2.0))
+                .border_color(rgb(theme::TERMINAL_CURSOR));
+        }
+        Some(CursorBorder::Bottom) => {
+            span = span
+                .border_b(px(2.0))
+                .border_color(rgb(theme::TERMINAL_CURSOR));
+        }
+        Some(CursorBorder::All) => {
+            span = span.border_1().border_color(rgb(theme::TERMINAL_CURSOR));
+        }
+        None => {}
     }
 
     if style.attrs.bold {
@@ -163,4 +205,15 @@ fn blend(a: u32, b: u32, amount: f32) -> u32 {
         a.mul_add(1.0 - amount, b * amount).round() as u32
     };
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// Borda usada quando o cursor não é bloco cheio.
+#[derive(Debug, Clone, Copy)]
+enum CursorBorder {
+    /// Barra à esquerda.
+    Left,
+    /// Sublinhado embaixo.
+    Bottom,
+    /// Contorno completo.
+    All,
 }

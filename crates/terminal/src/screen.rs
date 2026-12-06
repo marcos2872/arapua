@@ -62,6 +62,20 @@ pub struct Cell {
     pub cursor: bool,
 }
 
+/// Forma do cursor pedida pelo app (DECSCUSR).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CursorShape {
+    /// Bloco cheio.
+    #[default]
+    Block,
+    /// Barra vertical.
+    Bar,
+    /// Sublinhado.
+    Underline,
+    /// Bloco vazado.
+    Hollow,
+}
+
 /// Posição do cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
@@ -69,6 +83,10 @@ pub struct Cursor {
     pub x: u16,
     /// Linha na viewport.
     pub y: u16,
+    /// Forma.
+    pub shape: CursorShape,
+    /// O app pediu pisca (o app decide o ritmo).
+    pub blinking: bool,
 }
 
 /// Snapshot da tela.
@@ -152,17 +170,33 @@ impl Screen {
 
         // Cursor: preferimos o viewport do snapshot; se ele não vier (ex.: cursor reportado
         // fora da viewport), caímos na posição que o terminal expõe.
-        let cursor = snapshot
-            .cursor()
-            .ok()
+        let style = snapshot.cursor().ok();
+        let shape = style
+            .map(|cursor| match cursor.visual_style {
+                ghostty_vt::render::CursorVisualStyle::Bar => CursorShape::Bar,
+                ghostty_vt::render::CursorVisualStyle::Underline => CursorShape::Underline,
+                ghostty_vt::render::CursorVisualStyle::BlockHollow => CursorShape::Hollow,
+                _ => CursorShape::Block,
+            })
+            .unwrap_or_default();
+        let blinking = style.is_some_and(|cursor| cursor.blinking);
+
+        let cursor = style
             .and_then(|cursor| cursor.viewport)
             .map(|viewport| Cursor {
                 x: viewport.x,
                 y: viewport.y,
+                shape,
+                blinking,
             })
             .or_else(
                 || match (self.terminal.cursor_x(), self.terminal.cursor_y()) {
-                    (Ok(x), Ok(y)) => Some(Cursor { x, y }),
+                    (Ok(x), Ok(y)) => Some(Cursor {
+                        x,
+                        y,
+                        shape,
+                        blinking,
+                    }),
                     _ => None,
                 },
             );
@@ -361,7 +395,15 @@ mod tests {
         screen.feed(b"abc");
 
         let grid = screen.grid();
-        assert_eq!(grid.cursor, Some(Cursor { x: 3, y: 0 }));
+        assert_eq!(
+            grid.cursor,
+            Some(Cursor {
+                x: 3,
+                y: 0,
+                shape: CursorShape::Block,
+                blinking: false,
+            })
+        );
         assert!(grid.lines[0][3].cursor);
     }
 

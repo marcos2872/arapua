@@ -11,7 +11,7 @@ mod screen;
 
 pub use input::{KeyChord, key_to_bytes};
 pub use pty::Session;
-pub use screen::{Attributes, Cell, Cursor, Grid, Rgb, Screen};
+pub use screen::{Attributes, Cell, Cursor, CursorShape, Grid, Rgb, Screen};
 
 /// Terminal pronto para a UI: shell rodando numa PTY e a tela correspondente.
 #[derive(Debug)]
