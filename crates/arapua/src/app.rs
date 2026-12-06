@@ -1121,7 +1121,8 @@ impl Root {
             Some(tab) => {
                 let terminal = self.terminal_for(tab);
                 let grid = terminal.grid();
-                terminal_view(&grid, self.font_size).into_any_element()
+                let focused = self.state.focused == Some(pane.id);
+                terminal_view(&grid, self.font_size, focused).into_any_element()
             }
             None => div()
                 .flex()

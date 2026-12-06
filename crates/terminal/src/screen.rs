@@ -144,8 +144,9 @@ impl Screen {
                     (Ok(x), Ok(y)) => Some(Cursor { x, y }),
                     _ => None,
                 },
-            )
-            .filter(|_| snapshot.cursor_visible().unwrap_or(true));
+            );
+        // Se o app esconde o cursor (TUIs fazem isso ao desenhar), ainda assim marcamos a célula:
+        // quem decide mostrar é a UI, pelo foco da aba — terminal nativo nunca fica "sem cursor".
 
         let mut lines = Vec::new();
 

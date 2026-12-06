@@ -9,8 +9,8 @@ use terminal::{Cell, Grid};
 
 use crate::theme;
 
-/// Desenha a grade inteira.
-pub fn terminal_view(grid: &Grid, font_size: f32) -> impl IntoElement {
+/// Desenha a grade inteira. `focused` controla o bloco do cursor (terminal nativo some sem foco).
+pub fn terminal_view(grid: &Grid, font_size: f32, focused: bool) -> impl IntoElement {
     let mut view = div()
         .flex()
         .flex_col()
@@ -19,18 +19,18 @@ pub fn terminal_view(grid: &Grid, font_size: f32) -> impl IntoElement {
         .min_h(px(0.0))
         .overflow_hidden()
         .p(px(theme::TERMINAL_PADDING))
-        .font_family("monospace")
+        .font_family(theme::TERMINAL_FONTS[0])
         .text_size(px(font_size))
         .line_height(px(font_size * theme::TERMINAL_LINE_RATIO));
 
     for line in &grid.lines {
-        view = view.child(line_view(line, font_size));
+        view = view.child(line_view(line, font_size, focused));
     }
 
     view
 }
 
-fn line_view(cells: &[Cell], font_size: f32) -> Div {
+fn line_view(cells: &[Cell], font_size: f32, focused: bool) -> Div {
     // Célula vazia no fim da linha não precisa desenhar espaço — mas o cursor precisa.
     let mut end = cells.len();
     while end > 0 {
@@ -55,7 +55,7 @@ fn line_view(cells: &[Cell], font_size: f32) -> Div {
             fg: cell.fg.map(terminal::Rgb::hex),
             bg: cell.bg.map(terminal::Rgb::hex),
             bold: cell.bold,
-            cursor: cell.cursor,
+            cursor: cell.cursor && focused,
         };
         let text = if cell.text.is_empty() {
             " "
