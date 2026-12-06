@@ -10,7 +10,8 @@ desenhamos. O nosso código é adaptador, não emulador.
 
 | Requisito | Hoje | Alvo |
 |---|---|---|
-| Cores 16/256/truecolor, default fg/bg | parcial | paleta xterm embutida; `Cell.fg/bg` sempre resolvidos |
+| Cores 16/256/truecolor, default fg/bg | paleta xterm embutida; `Cell.fg/bg` resolvidos | idem |
+| Respostas a query (DA, OSC 10/11, kitty, DECRQM, CPR) | devolvidas à PTY pelo `pump` | idem |
 | bold, dim, italic, underline, blink, reverse, strikethrough, hidden | só bold | todos, lidos do emulador |
 | Largura de célula (CJK, emoji, combinantes) | a largura reportada pelo emulador (2 colunas + espaçador) | idem, no desenho |
 | Fallback de fonte (emoji, símbolos, nerd font) | mono do tema → Noto Color Emoji → Symbols 2 → DejaVu | idem, com o avanço forçado na coluna |
@@ -47,6 +48,18 @@ desenhamos. O nosso código é adaptador, não emulador.
 - [x] 6a. Mouse repassado ao app quando ele pede (`954654a`)
 - [x] 6b. OSC 52: clipboard do app para o sistema (`ded7185`)
 - [ ] 6c. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
+
+### Fechado na revisão de protocolo (2026-12-14)
+
+- **Respostas ao app**: o emulador entrega o que o programa pergunta como `Event::PtyWrite`
+  (DA1/DA2, OSC 10/11 de cor, kitty keyboard, DECRQM, posição do cursor). Antes a fila de eventos
+  só era lida para OSC 52 e **as respostas eram descartadas** — sem elas, agentes (pi, opencode,
+  claude) e bibliotecas (Ink, ratatui, crossterm) concluem "terminal burro" e desligam cor e
+  estilo. Agora `pump` devolve os bytes para a PTY na hora.
+- **Cores do tema**: `Terminal::set_colors` alimenta o default fg/bg e o esquema escuro, para o
+  OSC 10/11 reportar as cores reais da UI.
+- **Paleta**: as 16 cores ANSI são as da xterm (decisão 2), não os tons do Ghostty — com a paleta
+  Gruvbox o verde e o amarelo do git ficavam quase iguais.
 
 ### Fechado na revisão de render (2026-12-14)
 

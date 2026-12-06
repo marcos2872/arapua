@@ -43,7 +43,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (35 testes, `crates/terminal/src/`)
+## terminal (40 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -67,6 +67,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Setas respeitam DECCKM | `screen::tests::seta_respeita_modo_de_cursor_de_aplicacao` |
 | Tecla sem saída não escreve nada | `screen::tests::tecla_sem_saida_nao_escreve_nada` |
 | Bracketed paste segue o modo do app | `screen::tests::bracket_paste_segue_o_modo_do_app` |
+| Resposta ao DA1 e ao kitty keyboard | `screen::tests::responde_ao_da1`, `screen::tests::responde_ao_kitty_keyboard` |
+| Posição do cursor (CPR) e cores do tema (OSC 11) | `screen::tests::responde_a_posicao_do_cursor`, `screen::tests::responde_as_cores_do_tema` |
+| Paleta ANSI é a da xterm (não a do Ghostty) | `screen::tests::paleta_ansi_e_a_da_xterm` |
 | Resize igual não faz trabalho | `screen::tests::resize_avisa_quando_nada_mudou` |
 | Teclado de ponta a ponta na PTY | `tests::tecla_sem_modificador_chega_no_shell` |
 | Colar envia o texto | `tests::colar_envia_o_texto` |
