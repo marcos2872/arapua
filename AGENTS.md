@@ -58,7 +58,8 @@ Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo 
 (`[profile.dev.package."*"]` no `Cargo.toml`): sem isso o GPUI em modo depuração gasta ~25 ms por
 quadro mesmo com a tela vazia. E o reflow do terminal só acontece depois que o tamanho assenta
 (`RESIZE_SETTLE`) — um reflow por coluna do arrasto derruba para ~21 fps. A aba `dev` das
-configurações mostra o fps e registra `quadro lento` com a quebra por etapa; receita de medição em
+configurações mostra o fps (de uso; `ocioso` quando parado) e registra `quadro lento` com a quebra
+por etapa; receita de medição em
 `docs/dev.md` (2.1).
 
 ## Arquitetura

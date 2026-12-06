@@ -391,11 +391,12 @@ shortcuts, scripts, developer, forges, updates, licença e as configurações po
 Ferramentas de desenvolvimento, dentro do próprio app (antes só dava para medir com screenshot):
 
 - **mostrar fps** (`show_fps`, desligado por padrão) acrescenta à direita da barra de status
-  `64 fps · 15.5 ms`, verde a partir de 55 fps, âmbar a partir de 30 e vermelho abaixo disso. A
-  média é uma EMA do intervalo entre quadros; pausas de mais de 100 ms (app parado, esperando
-  evento) não entram — elas não medem velocidade de desenho. Quando o número passa da taxa da
-  tela (75 Hz, por exemplo) significa folga: os quadros gerados a mais são agrupados num único
-  `present`.
+  `75 fps · 13.3 ms`, verde a partir de 55 fps, âmbar a partir de 30 e vermelho abaixo disso. A
+  média é uma EMA do intervalo entre quadros **de uso**: só entra quadro acontecido até 300 ms
+  depois de atividade (tecla, mouse, saída de PTY). Parado, o app desenha de propósito só quando
+  algo muda — a barra mostra `ocioso` em vez de um número baixo e falso; nunca medido, `medindo…`.
+  Acima da taxa da tela (75 Hz aqui) significa folga: quadros gerados a mais são agrupados num
+  único `present`.
 - **registro**: fila em memória com as últimas 1000 linhas, carimbo `mm:ss.mmm`,
   nível e mensagem, filtrada por nível. Acompanha o fim da lista (é um `tail -f`) e `limpar`
   esvazia. Todo erro que chega ao `State` entra como `erro`; abrir terminal, salvar configuração e

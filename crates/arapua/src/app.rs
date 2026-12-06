@@ -51,6 +51,12 @@ const POLL_INTERVAL_MS: u64 = 8;
 /// cada coluna intermediária do arrasto reflowar, o app cai para ~20 fps. Esperar o tamanho parar
 /// mantém o desenho na taxa da tela e reflowa uma vez só, no fim do movimento.
 const RESIZE_SETTLE: Duration = Duration::from_millis(60);
+/// Janela em que um quadro conta como "de uso" (digitação, arrasto, saída de PTY).
+///
+/// O app só desenha quando algo muda: parado, ele produz poucos quadros por segundo de propósito.
+/// Sem essa janela a medição de fps misturaria "custo de desenho" com "esperando evento" e o
+/// número cairia para ~24 fps com o app ocioso.
+const ACTIVITY_WINDOW: Duration = Duration::from_millis(300);
 /// Pisca do cursor, no ritmo do Ghostty.
 const BLINK_INTERVAL_MS: u64 = 530;
 /// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
@@ -122,6 +128,10 @@ pub struct Root {
     last_sizes: Vec<(u64, (u16, u16))>,
     /// Quando o tamanho pedido mudou pela última vez.
     sizes_changed_at: Option<std::time::Instant>,
+    /// Último instante com atividade do usuário ou saída de terminal.
+    last_activity: Option<std::time::Instant>,
+    /// O app está ocioso (sem atividade recente) no quadro atual.
+    idle: bool,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -210,6 +220,8 @@ impl Root {
             t_render: 0.0,
             last_sizes: Vec::new(),
             sizes_changed_at: None,
+            last_activity: None,
+            idle: false,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -306,6 +318,7 @@ impl Root {
                 let alive = this
                     .update(cx, |root, cx| {
                         root.refresh_blink(cx);
+                        root.refresh_idle(cx);
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
@@ -342,9 +355,12 @@ impl Root {
         };
 
         let ms = agora.duration_since(anterior).as_secs_f32() * 1000.0;
-        // Acima de 100 ms não é "quadro lento": é o app parado, esperando evento. Isso não diz
-        // nada sobre a velocidade do desenho e falsearia a média (subida da janela, por exemplo).
-        if ms > 100.0 {
+
+        // Só quadro de uso conta: sem atividade recente o intervalo é espera, não desenho.
+        let em_uso = self
+            .last_activity
+            .is_some_and(|quando| agora.duration_since(quando) < ACTIVITY_WINDOW);
+        if !em_uso || ms > 100.0 {
             return;
         }
         self.frame_ms = if self.frame_ms == 0.0 {
@@ -432,6 +448,21 @@ impl Root {
         }
     }
 
+    /// Atualiza o rótulo de ocioso da barra de status (sem redesenhar à toa).
+    fn refresh_idle(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.show_fps {
+            return;
+        }
+
+        let ocioso = !self
+            .last_activity
+            .is_some_and(|quando| quando.elapsed() < ACTIVITY_WINDOW);
+        if ocioso != self.idle {
+            self.idle = ocioso;
+            cx.notify();
+        }
+    }
+
     /// Redesenha a aba `dev` quando o registro ganha linha (e rola até o fim).
     fn refresh_logs(&mut self, cx: &mut Context<Self>) {
         let versao = log::version();
@@ -475,6 +506,11 @@ impl Root {
             .map(terminal::Terminal::pump)
             .fold(false, |changed, tick| changed | tick);
         self.t_pump = inicio.elapsed().as_secs_f32() * 1000.0;
+
+        // Saída de PTY é uso: é o que faz TUI (btop, pi) animar.
+        if mudou {
+            self.last_activity = Some(std::time::Instant::now());
+        }
         mudou
     }
 
@@ -616,6 +652,8 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.last_activity = Some(std::time::Instant::now());
+
         // Arrasto do divisor da sidebar.
         if let Some(last) = self.sidebar_drag {
             let delta = f32::from(event.position.x - last);
@@ -672,6 +710,7 @@ impl Root {
 
     /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
     fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.last_activity = Some(std::time::Instant::now());
         let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
 
@@ -769,6 +808,7 @@ impl Root {
 
     /// Teclas digitadas vão para o terminal da aba focada.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.last_activity = Some(std::time::Instant::now());
         if self.overlay.is_some() {
             self.overlay_key(&event.keystroke, cx);
             return;
@@ -1010,8 +1050,15 @@ impl Root {
 
     /// Texto de fps da barra de status (vazio quando a opção está desligada ou sem mediana).
     fn fps_line(&self) -> Option<(String, u32)> {
-        if !self.settings.show_fps || self.frame_ms <= 0.0 {
+        if !self.settings.show_fps {
             return None;
+        }
+
+        // Sem medição ainda, ou parado: não há taxa para mostrar (e mostrar 24 fps aqui seria
+        // mentira — parado o app desenha de propósito só quando algo muda).
+        if self.frame_ms <= 0.0 || self.idle {
+            let texto = if self.idle { "ocioso" } else { "medindo…" };
+            return Some((texto.to_owned(), self.palette().text_muted));
         }
 
         let fps = self.fps();
