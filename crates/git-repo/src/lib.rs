@@ -324,6 +324,25 @@ mod tests {
     }
 
     #[test]
+    fn caminho_inexistente_e_pasta_e_worktrees_falha() {
+        let missing = std::path::Path::new("/tmp/arapua-nao-existe-mesmo");
+
+        assert_eq!(classify(missing), Kind::Folder);
+        assert!(worktrees(missing).is_err());
+    }
+
+    #[test]
+    fn parse_porcelain_ignora_bare_e_bloco_sem_worktree() {
+        let stdout = "worktree /tmp/bare\nbare\n\ngarbage\n";
+
+        let list = parse_porcelain(stdout);
+
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].is_main);
+        assert_eq!(list[0].branch, None);
+    }
+
+    #[test]
     fn parse_porcelain_le_head_destacado_sem_branch() {
         let stdout = "worktree /tmp/a\nHEAD abc123\ndetached\n\nworktree /tmp/b\nHEAD def456\nbranch refs/heads/main\n";
 

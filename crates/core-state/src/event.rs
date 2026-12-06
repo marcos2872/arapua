@@ -876,6 +876,139 @@ mod tests {
     }
 
     #[test]
+    fn ajustar_split_vertical_e_aninhado() {
+        let mut state = State::new();
+        let primeiro = first_pane(&state);
+        update(&mut state, Event::SplitPane(primeiro, Axis::Horizontal));
+        let segundo = state.focused.unwrap();
+        update(&mut state, Event::SplitPane(segundo, Axis::Vertical));
+        let terceiro = state.focused.unwrap();
+
+        // O split interno (vertical, entre segundo e terceiro) responde ao terceiro painel.
+        update(
+            &mut state,
+            Event::AdjustSplit {
+                pane: terceiro,
+                delta: 0.1,
+            },
+        );
+
+        let Layout::Split(externo) = &state.layout else {
+            panic!("esperava split externo");
+        };
+        let Layout::Split(interno) = &*externo.second else {
+            panic!("esperava split interno");
+        };
+        // O painel alvo é o segundo filho: encolher o primeiro lado.
+        assert!((interno.ratio - 0.4).abs() < 0.001);
+        assert_eq!(interno.axis, Axis::Vertical);
+    }
+
+    #[test]
+    fn fechar_aba_colapsa_split_aninhado() {
+        let mut state = State::new();
+        let primeiro = first_pane(&state);
+        update(&mut state, Event::SplitPane(primeiro, Axis::Horizontal));
+        let segundo = state.focused.unwrap();
+        update(&mut state, Event::SplitPane(segundo, Axis::Vertical));
+        let terceiro = state.focused.unwrap();
+        let tab = state.layout.pane(terceiro).unwrap().tabs[0].id;
+
+        update(&mut state, Event::CloseTab(tab));
+
+        assert_eq!(state.layout.panes().len(), 2);
+        let Layout::Split(externo) = &state.layout else {
+            panic!("esperava split externo");
+        };
+        assert!(matches!(&*externo.second, Layout::Pane(_)));
+    }
+
+    #[test]
+    fn ciclo_de_aba_com_uma_aba_nao_muda_nada() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        let antes = state.layout.pane(pane).unwrap().selected;
+
+        update(&mut state, Event::CycleTab(Direction::Next));
+        update(&mut state, Event::CycleTab(Direction::Previous));
+
+        assert_eq!(state.layout.pane(pane).unwrap().selected, antes);
+    }
+
+    #[test]
+    fn abas_novas_sao_numeradas_dentro_do_painel() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        update(&mut state, Event::NewTab(pane));
+
+        let titulos: Vec<String> = state
+            .layout
+            .pane(pane)
+            .unwrap()
+            .tabs
+            .iter()
+            .map(|tab| tab.title.clone())
+            .collect();
+        assert_eq!(titulos, vec!["terminal 1", "terminal 2"]);
+    }
+
+    #[test]
+    fn criar_worktree_sem_nome_e_recusado() {
+        let (mut state, repository, _) = com_worktrees();
+        let commands = update(
+            &mut state,
+            Event::CreateWorktree {
+                repository,
+                branch: "   ".to_owned(),
+                path: PathBuf::from("/tmp/x"),
+                base: "main".to_owned(),
+            },
+        );
+
+        assert!(commands.is_empty());
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("a branch precisa de um nome")
+        );
+    }
+
+    #[test]
+    fn remover_repositorio_preserva_a_worktree_de_outro() {
+        let mut state = State::new();
+        for (path, kind) in [("/tmp/a", RepoKind::Git), ("/tmp/b", RepoKind::Git)] {
+            let commands = update(
+                &mut state,
+                Event::OpenRepository {
+                    path: PathBuf::from(path),
+                    kind,
+                },
+            );
+            if let Command::LoadWorktrees { repository, .. } = &commands[0] {
+                update(
+                    &mut state,
+                    Event::WorktreesLoaded {
+                        repository: *repository,
+                        entries: vec![WorktreeEntry {
+                            name: path.trim_start_matches("/tmp/").to_owned(),
+                            path: PathBuf::from(path),
+                            branch: Some("main".to_owned()),
+                            is_main: true,
+                        }],
+                    },
+                );
+            }
+        }
+
+        let manter = state.repositories[1].id;
+        let remover = state.repositories[0].id;
+        update(&mut state, Event::RemoveRepository(remover));
+
+        assert_eq!(state.repositories.len(), 1);
+        assert_eq!(state.repositories[0].id, manter);
+        assert!(state.selected_worktree.is_some());
+    }
+
+    #[test]
     fn ajustar_painel_sem_split_nao_faz_nada() {
         let mut state = State::new();
         let pane = first_pane(&state);
