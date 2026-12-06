@@ -34,6 +34,13 @@ pub enum Event {
         /// Variação da razão (ex.: 0.05).
         delta: f32,
     },
+    /// Título reportado pela aba (OSC 0/2 do terminal, ou leitor passivo de sessão dormente).
+    SetTabTitle {
+        /// Aba que reportou.
+        tab: TabId,
+        /// Título novo; vazio é ignorado.
+        title: String,
+    },
     /// Restaura um layout vindo do disco (boot do app).
     Restore(Restauracao),
     /// Abre um repositório ou pasta (o `kind` já foi classificado por quem chamou).
@@ -326,6 +333,33 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
 
             if exists {
                 state.select_worktree(id);
+            }
+        }
+        Event::SetTabTitle { tab, title } => {
+            let title = title.trim().to_owned();
+            if title.is_empty() {
+                return Vec::new();
+            }
+
+            // A aba pode estar numa worktree que não está na tela: o título do leitor passivo
+            // chega para qualquer aba do estado, não só para a ativa.
+            for layout in std::iter::once(&mut state.layout).chain(state.layouts.values_mut()) {
+                let Some(pane) = layout
+                    .panes()
+                    .into_iter()
+                    .find(|pane| pane.tabs.iter().any(|existing| existing.id == tab))
+                    .map(|pane| pane.id)
+                else {
+                    continue;
+                };
+
+                if let Some(existing) = layout
+                    .pane_mut(pane)
+                    .and_then(|pane| pane.tabs.iter_mut().find(|existing| existing.id == tab))
+                {
+                    existing.title = title;
+                }
+                break;
             }
         }
         Event::Restore(restauracao) => {
@@ -1383,6 +1417,78 @@ mod tests {
         );
         assert_ne!(state.layout, ativo_antes);
         assert_eq!(state.focused, Some(PaneId::from_raw(21)));
+    }
+
+    #[test]
+    fn titulo_reportado_atualiza_a_aba() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+
+        let comandos = update(
+            &mut state,
+            Event::SetTabTitle {
+                tab,
+                title: "  vim README.md  ".to_owned(),
+            },
+        );
+
+        assert_eq!(state.layout.panes()[0].tabs[0].title, "vim README.md");
+        assert!(
+            comandos.contains(&Command::SaveState),
+            "título é persistido"
+        );
+    }
+
+    #[test]
+    fn titulo_de_aba_de_worktree_guardada_tambem_atualiza() {
+        let mut state = State::new();
+        let worktree = worktree_carregada(&mut state);
+        update(&mut state, Event::SelectWorktree(worktree));
+        let guardada = WorktreeId::from_raw(77);
+        let layout = Layout::leaf(PaneId::from_raw(30), Tab::new(TabId::from_raw(31), "antes"));
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: Some(guardada),
+                layout,
+                foco: None,
+            }),
+        );
+
+        update(
+            &mut state,
+            Event::SetTabTitle {
+                tab: TabId::from_raw(31),
+                title: "da-oculta".to_owned(),
+            },
+        );
+
+        let guardado = state.layouts.get(&guardada).expect("layout guardado");
+        assert_eq!(guardado.panes()[0].tabs[0].title, "da-oculta");
+    }
+
+    #[test]
+    fn titulo_vazio_ou_de_aba_inexistente_nao_muda_nada() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let antes = state.layout.clone();
+
+        update(
+            &mut state,
+            Event::SetTabTitle {
+                tab,
+                title: "   ".to_owned(),
+            },
+        );
+        update(
+            &mut state,
+            Event::SetTabTitle {
+                tab: TabId::from_raw(999),
+                title: "fantasma".to_owned(),
+            },
+        );
+
+        assert_eq!(state.layout, antes);
     }
 
     #[test]
