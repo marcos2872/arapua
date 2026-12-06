@@ -25,6 +25,8 @@ use gpui::{
     WindowDecorations, WindowOptions, div, px, relative, rgb, size,
 };
 
+mod controle;
+
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
@@ -171,6 +173,12 @@ pub struct Root {
     worktrees_recentes: Vec<WorktreeId>,
     /// Última avaliação da hibernação.
     hibernate_check: Option<Instant>,
+    /// Socket de controle externo (CLI e deeplinks); `None` quando não deu para abrir.
+    control: Option<control::Servidor>,
+    /// Janela da view, para o `open` do CLI trazê-la para frente.
+    window: Option<gpui::AnyWindowHandle>,
+    /// Deeplink recebido no boot (link aberto com o app fechado).
+    pending_deeplink: Option<String>,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -273,9 +281,23 @@ impl Root {
             tabs_vistas: HashMap::new(),
             worktrees_recentes: Vec::new(),
             hibernate_check: None,
+            control: None,
+            window: None,
+            pending_deeplink: controle::deeplink_pendente(),
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
+
+        // Controle externo: o CLI e os deeplinks falam por este socket (`05` §7).
+        match control::Servidor::iniciar() {
+            Ok(servidor) => {
+                crate::log_info!("socket de controle em {}", servidor.caminho().display());
+                root.control = Some(servidor);
+            }
+            Err(erro) => {
+                crate::log_warn!("sem controle externo: {erro}");
+            }
+        }
         if let Err(error) = &root.settings.save() {
             crate::log_warn!("configuração não pôde ser gravada: {error}");
         }
@@ -436,6 +458,7 @@ impl Root {
                         root.refresh_logs(cx);
                         root.hibernate_if_due(cx);
                         let leu = root.drain_watchers(cx);
+                        root.atender_controle(cx);
                         if root.pump_terminals() || leu {
                             cx.notify();
                         }
@@ -649,12 +672,12 @@ impl Root {
         self.context = Some(WorktreeContext::new(&worktree.name, &branch));
     }
 
-    /// Diretório de trabalho do terminal: o da worktree selecionada.
-    fn worktree_directory(&self) -> Option<std::path::PathBuf> {
-        let Some(selected) = self.state.selected_worktree else {
+    /// Diretório de trabalho do terminal: o da worktree dona da aba (ou o padrão).
+    fn worktree_directory(&self, tab: TabId) -> Option<std::path::PathBuf> {
+        let Some(worktree) = self.worktree_da_aba(tab) else {
             return self.settings.default_path.clone();
         };
-        let (_, worktree) = self.state.worktree_location(selected)?;
+        let (_, worktree) = self.state.worktree_location(worktree)?;
         Some(worktree.path.clone())
     }
 
@@ -672,10 +695,15 @@ impl Root {
                 );
             }
             self.tabs_vistas.insert(tab.get(), Instant::now());
-            let cwd = self.worktree_directory();
+            let cwd = self.worktree_directory(tab);
             let prefixo = self.sessao_para(tab);
+            let ambiente = self.ambiente_da_aba(tab);
+            let envs: Vec<(&str, &str)> = ambiente
+                .iter()
+                .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
+                .collect();
             // O tamanho real chega no primeiro `apply_pending_sizes`; aqui só precisa existir.
-            match terminal::Terminal::spawn_with(80, 24, cwd.as_deref(), &prefixo) {
+            match terminal::Terminal::spawn_with(80, 24, cwd.as_deref(), &prefixo, &envs) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
@@ -2483,6 +2511,28 @@ fn pane_message(palette: &Palette, text: &str) -> impl IntoElement {
 }
 
 /// Abre a janela principal com a view raiz.
+/// Abre uma janela do app sem herdar o terminal de quem chamou (é o `arapua open` sem instância).
+pub fn abrir_janela(url: Option<String>) {
+    let Ok(binario) = std::env::current_exe() else {
+        eprintln!("arapua: não consegui descobrir o binário do app");
+        return;
+    };
+
+    let mut comando = std::process::Command::new(binario);
+    // A URL vai pelo ambiente: em `argv` ela seria modo CLI e voltaria para cá em laço.
+    if let Some(url) = url {
+        comando.env("ARAPUA_DEEPLINK", url);
+    }
+    comando
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+
+    if let Err(erro) = comando.spawn() {
+        eprintln!("arapua: falha ao abrir a janela: {erro}");
+    }
+}
+
 pub fn open(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
 
@@ -2500,7 +2550,13 @@ pub fn open(cx: &mut App) {
         },
         |window, cx| {
             window.set_window_title("arapua");
+            let handle = window.window_handle();
             let root = cx.new(Root::new);
+            root.update(cx, |root, cx| {
+                root.window = Some(handle);
+                // URL recebida no boot (navegador com o app fechado): só agora existe janela.
+                root.despachar_pendente(cx);
+            });
             // Atalhos: os padrões já com o que a configuração trocou.
             root.update(cx, |root, cx| {
                 keymap::apply(cx, &root.settings.shortcuts);

@@ -37,7 +37,8 @@ impl Terminal {
         })
     }
 
-    /// Abre o shell embrulhado por um prefixo de argv (`zmx attach …`).
+    /// Abre o shell embrulhado por um prefixo de argv (`zmx attach …`), com as variáveis
+    /// `ARAPUA_*` da sessão.
     ///
     /// `specs/001-arapua/05-integracoes-e-protocolos.md` §2.1: o prefixo é argv extra, então o
     /// shell do usuário continua sendo o shell real.
@@ -46,9 +47,10 @@ impl Terminal {
         rows: u16,
         cwd: Option<&std::path::Path>,
         prefixo: &[std::ffi::OsString],
+        envs: &[(&str, &str)],
     ) -> anyhow_like::Result<Self> {
         Ok(Self {
-            session: Session::spawn_with(cols, rows, cwd, prefixo)?,
+            session: Session::spawn_with(cols, rows, cwd, prefixo, envs)?,
             screen: Screen::new(cols, rows)?,
             clipboard: None,
         })

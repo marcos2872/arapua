@@ -27,10 +27,11 @@ impl std::fmt::Debug for Session {
 impl Session {
     /// Sobe o shell padrão do usuário (`$SHELL`, senão `/bin/sh`) no diretório dado.
     pub fn spawn(cols: u16, rows: u16, cwd: Option<&std::path::Path>) -> Result<Self> {
-        Self::spawn_with(cols, rows, cwd, &[])
+        Self::spawn_with(cols, rows, cwd, &[], &[])
     }
 
-    /// Sobe um comando prefixado ao shell (usado para `zmx attach … <shell>`).
+    /// Sobe um comando prefixado ao shell (usado para `zmx attach … <shell>`), com variáveis de
+    /// ambiente extras (`ARAPUA_*` de cada sessão, `04` §4.1).
     ///
     /// O prefixo é argv, não string de shell: o shell do usuário continua sendo o shell real
     /// (`specs/001-arapua/05-integracoes-e-protocolos.md` §2.1).
@@ -39,6 +40,7 @@ impl Session {
         rows: u16,
         cwd: Option<&std::path::Path>,
         prefixo: &[std::ffi::OsString],
+        envs: &[(&str, &str)],
     ) -> Result<Self> {
         let size = PtySize {
             rows,
@@ -63,6 +65,9 @@ impl Session {
         command.env("TERM", "xterm-256color");
         // Sem COLORTERM, TUIs como pi desligam cor/estilo e emoji (caem em texto puro).
         command.env("COLORTERM", "truecolor");
+        for (chave, valor) in envs {
+            command.env(chave, valor);
+        }
         if let Some(cwd) = cwd {
             command.cwd(cwd);
         }
@@ -179,12 +184,23 @@ mod tests {
             std::ffi::OsString::from("/usr/bin/env"),
             std::ffi::OsString::from("ARAPUA_TESTE=1"),
         ];
-        let mut session = Session::spawn_with(80, 24, None, &prefixo).expect("abrir PTY");
+        let mut session = Session::spawn_with(80, 24, None, &prefixo, &[]).expect("abrir PTY");
 
         session.write(b"echo embrulho=$ARAPUA_TESTE\n");
 
         let output = read_until(&session, "embrulho=1");
         assert!(output.contains("embrulho=1"), "saída: {output:?}");
+    }
+
+    #[test]
+    fn variaveis_de_ambiente_chegam_na_sessao() {
+        let mut session =
+            Session::spawn_with(80, 24, None, &[], &[("ARAPUA_TAB_ID", "7")]).expect("abrir PTY");
+
+        session.write(b"echo aba=$ARAPUA_TAB_ID\n");
+
+        let output = read_until(&session, "aba=7");
+        assert!(output.contains("aba=7"), "saída: {output:?}");
     }
 
     #[test]

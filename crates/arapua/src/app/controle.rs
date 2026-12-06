@@ -1,0 +1,627 @@
+//! Controle externo: o `Root` atende o socket (CLI e deeplinks) e traduz o pedido em evento.
+//!
+//! `specs/001-arapua/fase-5-plano.md` §4.3: a tradução `control::Acao` → `core_state::Event`
+//! mora aqui e em nenhum outro lugar. `crates/control` não conhece o domínio nem o GPUI.
+
+use super::{Overlay, Root};
+use crate::ui::settings::Section;
+use core_state::{Axis, Direction, Event, Layout, PaneId, TabId, WorktreeId};
+use gpui::Context;
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+impl Root {
+    /// Drena o socket de controle e responde cada pedido (chamado pelo laço de 8 ms).
+    pub(super) fn atender_controle(&mut self, cx: &mut Context<Self>) {
+        let Some(servidor) = &self.control else {
+            return;
+        };
+
+        let pedidos: Vec<control::Pendente> = std::iter::from_fn(|| servidor.receber()).collect();
+
+        for pendente in pedidos {
+            pendente.responder_com(|pedido| self.executar(pedido, cx));
+        }
+    }
+
+    /// Despacha o deeplink que veio no ambiente do boot (navegador com o app fechado).
+    pub(super) fn despachar_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.pending_deeplink.take() else {
+            return;
+        };
+
+        match control::deeplink::parse(&url) {
+            Ok(acao) => {
+                if let control::Resposta::Erro(erro) = self.executar(
+                    control::Pedido::Acao {
+                        acao,
+                        origem: control::Origem::Deeplink,
+                    },
+                    cx,
+                ) {
+                    crate::log_warn!("deeplink {url}: {erro}");
+                }
+            }
+            Err(erro) => crate::log_warn!("deeplink ignorado: {erro}"),
+        }
+    }
+
+    fn executar(&mut self, pedido: control::Pedido, cx: &mut Context<Self>) -> control::Resposta {
+        match pedido {
+            control::Pedido::Consulta(consulta) => self.consultar(&consulta),
+            control::Pedido::Acao { acao, origem } => {
+                match control::decidir(self.settings.automated_action_policy, origem, &acao) {
+                    control::Permissao::Executa => self.aplicar(acao, cx),
+                    control::Permissao::Confirma => self.confirmar(acao, cx),
+                }
+            }
+        }
+    }
+
+    /// Ação sensível que a política mandou perguntar (`03` §10.3).
+    fn confirmar(&mut self, acao: control::Acao, cx: &mut Context<Self>) -> control::Resposta {
+        // Hoje só apagar worktree é sensível (`control::sensivel`).
+        let control::Acao::ApagarWorktree(caminho) = acao else {
+            return control::Resposta::ok();
+        };
+
+        let Some(id) = self.worktree_por_caminho(&caminho) else {
+            return control::Resposta::Erro(format!(
+                "worktree desconhecida: {}",
+                caminho.display()
+            ));
+        };
+
+        // O diálogo responde por fora: o pedido termina aqui, como um ACK adiado sem watchdog.
+        self.ask_delete(id, cx);
+        control::Resposta::ok()
+    }
+
+    fn aplicar(&mut self, acao: control::Acao, cx: &mut Context<Self>) -> control::Resposta {
+        match self.aplicar_acao(acao, cx) {
+            Ok(id) => control::Resposta::Ok { id },
+            Err(erro) => control::Resposta::Erro(erro),
+        }
+    }
+
+    fn aplicar_acao(
+        &mut self,
+        acao: control::Acao,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<u64>, String> {
+        let resultado: Option<u64> = match acao {
+            control::Acao::AbrirJanela { worktree } => {
+                self.selecionar_worktree(worktree.as_deref(), cx)?;
+                self.ativar_janela(cx);
+                None
+            }
+            control::Acao::NovaAba {
+                worktree,
+                alvo,
+                titulo,
+                entrada,
+                fundo,
+            } => {
+                let painel = self.painel_alvo(alvo, worktree.as_deref(), cx)?;
+                let antes = (
+                    self.state.focused,
+                    self.state
+                        .layout
+                        .pane(painel)
+                        .and_then(|pane| pane.selected),
+                );
+
+                self.dispatch(Event::NewTab(painel), cx);
+                let aba = self
+                    .state
+                    .layout
+                    .pane(painel)
+                    .and_then(|pane| pane.selected);
+
+                if let (Some(aba), Some(titulo)) = (aba, titulo) {
+                    self.dispatch(
+                        Event::SetTabTitle {
+                            tab: aba,
+                            title: titulo,
+                        },
+                        cx,
+                    );
+                }
+                if let (Some(aba), Some(entrada)) = (aba, entrada) {
+                    self.digitar(aba, &entrada, cx);
+                }
+                if fundo {
+                    if let Some(painel_antes) = antes.0 {
+                        self.dispatch(Event::FocusPane(painel_antes), cx);
+                    }
+                    if let Some(aba_antes) = antes.1 {
+                        self.dispatch(Event::SelectTab(aba_antes), cx);
+                    }
+                }
+
+                aba.map(TabId::get)
+            }
+            control::Acao::FocarAba(aba) => {
+                let aba = self.aba_existente(aba)?;
+                self.selecionar_dona(aba, cx);
+                self.dispatch(Event::SelectTab(aba), cx);
+                None
+            }
+            control::Acao::FecharAba(aba) => {
+                let aba = self.aba_existente(aba)?;
+                self.dispatch(Event::CloseTab(aba), cx);
+                None
+            }
+            control::Acao::RenomearAba { aba, titulo } => {
+                let aba = self.aba_existente(aba)?;
+                self.dispatch(
+                    Event::SetTabTitle {
+                        tab: aba,
+                        title: titulo,
+                    },
+                    cx,
+                );
+                None
+            }
+            control::Acao::EnviarTexto { aba, texto } => {
+                let aba = self.aba_existente(aba)?;
+                self.selecionar_dona(aba, cx);
+                self.digitar(aba, &texto, cx);
+                None
+            }
+            control::Acao::DividirPainel {
+                painel,
+                eixo,
+                entrada,
+            } => {
+                let painel = self.painel_alvo(painel, None, cx)?;
+                self.dispatch(Event::SplitPane(painel, eixo_do_split(eixo)), cx);
+
+                let nova = self
+                    .state
+                    .focused
+                    .and_then(|painel| self.state.layout.pane(painel))
+                    .and_then(|pane| pane.selected);
+                if let (Some(aba), Some(entrada)) = (nova, entrada) {
+                    self.digitar(aba, &entrada, cx);
+                }
+
+                nova.map(TabId::get)
+            }
+            control::Acao::FocarPainel { painel } => {
+                let painel = self.painel_alvo(painel, None, cx)?;
+                self.dispatch(Event::FocusPane(painel), cx);
+                None
+            }
+            control::Acao::FecharPainel { painel } => {
+                let painel = self.painel_alvo(painel, None, cx)?;
+                if let Some(aba) = self
+                    .state
+                    .layout
+                    .pane(painel)
+                    .and_then(|pane| pane.selected)
+                {
+                    self.dispatch(Event::CloseTab(aba), cx);
+                }
+                None
+            }
+            control::Acao::CiclarFoco { proximo } => {
+                self.dispatch(
+                    Event::CycleFocus(if proximo {
+                        Direction::Next
+                    } else {
+                        Direction::Previous
+                    }),
+                    cx,
+                );
+                None
+            }
+            control::Acao::SelecionarWorktree(caminho) => {
+                self.selecionar_worktree(Some(&caminho), cx)?;
+                None
+            }
+            control::Acao::ArquivarWorktree { caminho, arquivada } => {
+                let id = self.worktree_ou_erro(&caminho)?;
+                self.dispatch(
+                    Event::SetArchived {
+                        worktree: id,
+                        archived: arquivada,
+                    },
+                    cx,
+                );
+                None
+            }
+            control::Acao::DefinirFixo { caminho, fixa } => {
+                let id = self.worktree_ou_erro(&caminho)?;
+                let atual = self
+                    .state
+                    .worktree_location(id)
+                    .is_some_and(|(_, worktree)| worktree.pinned);
+                if atual != fixa {
+                    self.dispatch(Event::TogglePin(id), cx);
+                }
+                None
+            }
+            control::Acao::ApagarWorktree(caminho) => {
+                let id = self.worktree_ou_erro(&caminho)?;
+                self.dispatch(Event::DeleteWorktree(id), cx);
+                None
+            }
+            control::Acao::AbrirConfiguracoes { secao } => {
+                self.abrir_configuracoes(secao.as_deref(), cx);
+                None
+            }
+        };
+
+        Ok(resultado)
+    }
+
+    // ---- consultas -------------------------------------------------------
+
+    fn consultar(&self, consulta: &control::Consulta) -> control::Resposta {
+        match consulta {
+            control::Consulta::Worktrees => control::Resposta::Worktrees(
+                self.state
+                    .repositories
+                    .iter()
+                    .flat_map(|repo| repo.worktrees.iter())
+                    .map(|worktree| control::WorktreeInfo {
+                        id: control::deeplink::codificar_id(&worktree.path),
+                        branch: worktree.branch.clone(),
+                        status: if worktree.is_main {
+                            control::Status::Main
+                        } else if worktree.pinned {
+                            control::Status::Pinned
+                        } else if worktree.archived {
+                            control::Status::Archived
+                        } else {
+                            control::Status::Unpinned
+                        },
+                        focused: self.state.selected_worktree == Some(worktree.id),
+                    })
+                    .collect(),
+            ),
+            control::Consulta::Tabs { worktree } => {
+                let Some((ativo, layout)) = self.layout_alvo(worktree.as_deref()) else {
+                    return control::Resposta::Erro(format!(
+                        "worktree desconhecida: {}",
+                        worktree
+                            .as_deref()
+                            .map_or_else(String::new, |caminho| caminho.display().to_string())
+                    ));
+                };
+
+                control::Resposta::Tabs(
+                    layout
+                        .panes()
+                        .into_iter()
+                        .flat_map(|pane| {
+                            pane.tabs.iter().map(move |aba| control::TabInfo {
+                                id: aba.id.get(),
+                                pane: pane.id.get(),
+                                focused: ativo
+                                    && self.state.focused == Some(pane.id)
+                                    && pane.selected == Some(aba.id),
+                                title: aba.title.clone(),
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            control::Consulta::Panes { worktree } => {
+                let Some((ativo, layout)) = self.layout_alvo(worktree.as_deref()) else {
+                    return control::Resposta::Erro(format!(
+                        "worktree desconhecida: {}",
+                        worktree
+                            .as_deref()
+                            .map_or_else(String::new, |caminho| caminho.display().to_string())
+                    ));
+                };
+
+                control::Resposta::Panes(
+                    layout
+                        .panes()
+                        .into_iter()
+                        .map(|pane| control::PaneInfo {
+                            id: pane.id.get(),
+                            focused: ativo && self.state.focused == Some(pane.id),
+                            abas: pane.tabs.len(),
+                        })
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// Layout da worktree pedida (ou o ativo) e se ele é o ativo.
+    fn layout_alvo(&self, worktree: Option<&Path>) -> Option<(bool, &Layout)> {
+        let Some(caminho) = worktree else {
+            return Some((true, &self.state.layout));
+        };
+
+        let id = self.worktree_por_caminho(caminho)?;
+        if self.state.selected_worktree == Some(id) {
+            Some((true, &self.state.layout))
+        } else {
+            self.state.layouts.get(&id).map(|layout| (false, layout))
+        }
+    }
+
+    // ---- resolução de alvo -----------------------------------------------
+
+    /// Painel e worktree dona de um id (painel primeiro, depois aba).
+    pub(super) fn localizar(&self, alvo: u64) -> Option<(Option<WorktreeId>, PaneId)> {
+        let ativo = self.state.selected_worktree;
+
+        if let Some(painel) = self.state.layout.pane(PaneId::from_raw(alvo)) {
+            return Some((ativo, painel.id));
+        }
+        for (dono, layout) in &self.state.layouts {
+            if let Some(painel) = layout.pane(PaneId::from_raw(alvo)) {
+                return Some((Some(*dono), painel.id));
+            }
+        }
+        if let Some(painel) = painel_da_aba(&self.state.layout, alvo) {
+            return Some((ativo, painel));
+        }
+        for (dono, layout) in &self.state.layouts {
+            if let Some(painel) = painel_da_aba(layout, alvo) {
+                return Some((Some(*dono), painel));
+            }
+        }
+
+        None
+    }
+
+    /// Worktree dona de uma aba.
+    pub(super) fn worktree_da_aba(&self, aba: TabId) -> Option<WorktreeId> {
+        self.localizar(aba.get()).and_then(|(dono, _)| dono)
+    }
+
+    fn worktree_ou_erro(&self, caminho: &Path) -> Result<WorktreeId, String> {
+        self.worktree_por_caminho(caminho)
+            .ok_or_else(|| format!("worktree desconhecida: {}", caminho.display()))
+    }
+
+    fn selecionar_worktree(
+        &mut self,
+        caminho: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(caminho) = caminho else {
+            return Ok(());
+        };
+        let id = self.worktree_ou_erro(caminho)?;
+        if self.state.selected_worktree != Some(id) {
+            self.dispatch(Event::SelectWorktree(id), cx);
+        }
+        Ok(())
+    }
+
+    fn selecionar_se_preciso(&mut self, dono: Option<WorktreeId>, cx: &mut Context<Self>) {
+        if let Some(dono) = dono
+            && self.state.selected_worktree != Some(dono)
+        {
+            self.dispatch(Event::SelectWorktree(dono), cx);
+        }
+    }
+
+    /// Traz o layout da aba para a tela antes de mexer nela.
+    fn selecionar_dona(&mut self, aba: TabId, cx: &mut Context<Self>) {
+        let dono = self.worktree_da_aba(aba);
+        self.selecionar_se_preciso(dono, cx);
+    }
+
+    fn painel_alvo(
+        &mut self,
+        alvo: Option<u64>,
+        worktree: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> Result<PaneId, String> {
+        self.selecionar_worktree(worktree, cx)?;
+
+        if let Some(alvo) = alvo {
+            let Some((dono, painel)) = self.localizar(alvo) else {
+                return Err(format!("painel ou aba {alvo} não existe"));
+            };
+            self.selecionar_se_preciso(dono, cx);
+            return Ok(painel);
+        }
+
+        self.state
+            .focused
+            .or_else(|| self.state.layout.panes().first().map(|pane| pane.id))
+            .ok_or_else(|| "nenhum painel na tela".to_owned())
+    }
+
+    /// Aba pedida, ou a aba do painel focado.
+    fn aba_existente(&self, aba: Option<u64>) -> Result<TabId, String> {
+        let aba = match aba {
+            Some(aba) => TabId::from_raw(aba),
+            None => self
+                .state
+                .focused
+                .and_then(|painel| self.state.layout.pane(painel))
+                .and_then(|pane| pane.selected)
+                .ok_or_else(|| "nenhuma aba focada".to_owned())?,
+        };
+
+        if self.painel_da_aba_existe(aba) {
+            Ok(aba)
+        } else {
+            Err(format!("aba {} não existe", aba.get()))
+        }
+    }
+
+    fn painel_da_aba_existe(&self, aba: TabId) -> bool {
+        painel_da_aba(&self.state.layout, aba.get()).is_some()
+            || self
+                .state
+                .layouts
+                .values()
+                .any(|layout| painel_da_aba(layout, aba.get()).is_some())
+    }
+
+    // ---- efeitos de UI ----------------------------------------------------
+
+    /// Digita o texto na aba e dá Enter (`03` §10.1: feito para prompt de agente).
+    pub(super) fn digitar(&mut self, aba: TabId, texto: &str, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminal_for(aba) {
+            terminal.paste(texto);
+            terminal.write(b"\r");
+        }
+        self.last_activity = Some(Instant::now());
+        cx.notify();
+    }
+
+    fn ativar_janela(&mut self, cx: &mut Context<Self>) {
+        let Some(janela) = self.window else {
+            return;
+        };
+        let _ = janela.update(cx, |_, janela, _| janela.activate_window());
+    }
+
+    fn abrir_configuracoes(&mut self, secao: Option<&str>, cx: &mut Context<Self>) {
+        self.open_settings(cx);
+
+        let secao = match secao {
+            Some("shortcuts" | "atalhos") => Section::Atalhos,
+            Some("terminal") => Section::Terminal,
+            Some("developer" | "dev" | "codingAgents") => Section::Dev,
+            _ => Section::Geral,
+        };
+
+        if let Some(Overlay::Settings { section, .. }) = &mut self.overlay {
+            *section = secao;
+        }
+        cx.notify();
+    }
+
+    /// Variáveis `ARAPUA_*` da sessão da aba (`04` §4.1).
+    pub(super) fn ambiente_da_aba(&self, aba: TabId) -> Vec<(String, String)> {
+        let local = self
+            .worktree_da_aba(aba)
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, worktree)| (repo.path.as_path(), worktree.path.as_path()));
+
+        ambiente_da_sessao(
+            aba.get(),
+            local,
+            self.control.as_ref().map(|servidor| servidor.caminho()),
+            std::env::current_exe().ok(),
+        )
+    }
+}
+
+/// Painel que contém a aba, dentro de um layout.
+fn painel_da_aba(layout: &Layout, aba: u64) -> Option<PaneId> {
+    layout
+        .panes()
+        .into_iter()
+        .find(|pane| pane.tabs.iter().any(|tab| tab.id.get() == aba))
+        .map(|pane| pane.id)
+}
+
+fn eixo_do_split(eixo: control::Eixo) -> Axis {
+    match eixo {
+        control::Eixo::Horizontal => Axis::Horizontal,
+        control::Eixo::Vertical => Axis::Vertical,
+    }
+}
+
+/// Deeplink recebido no boot (o `main` abre a janela com a URL no ambiente).
+pub(super) fn deeplink_pendente() -> Option<String> {
+    std::env::var("ARAPUA_DEEPLINK")
+        .ok()
+        .filter(|url| url.starts_with(control::deeplink::ESQUEMA))
+}
+
+/// Monta as variáveis da sessão a partir dos dados já resolvidos (testável sem GPUI).
+pub(super) fn ambiente_da_sessao(
+    aba: u64,
+    local: Option<(&Path, &Path)>,
+    socket: Option<&Path>,
+    cli: Option<PathBuf>,
+) -> Vec<(String, String)> {
+    let mut envs = vec![
+        ("ARAPUA_TAB_ID".to_owned(), aba.to_string()),
+        ("ARAPUA_SURFACE_ID".to_owned(), aba.to_string()),
+    ];
+
+    if let Some((raiz, worktree)) = local {
+        envs.push((
+            "ARAPUA_REPO_ID".to_owned(),
+            control::deeplink::codificar_id(raiz),
+        ));
+        envs.push((
+            "ARAPUA_WORKTREE_ID".to_owned(),
+            control::deeplink::codificar_id(worktree),
+        ));
+        envs.push((
+            "ARAPUA_WORKTREE_PATH".to_owned(),
+            worktree.display().to_string(),
+        ));
+        envs.push(("ARAPUA_ROOT_PATH".to_owned(), raiz.display().to_string()));
+    }
+
+    if let Some(socket) = socket {
+        envs.push((
+            "ARAPUA_SOCKET_PATH".to_owned(),
+            socket.display().to_string(),
+        ));
+    }
+
+    if let Some(cli) = cli {
+        envs.push(("ARAPUA_CLI_PATH".to_owned(), cli.display().to_string()));
+    }
+
+    envs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ambiente_da_sessao;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn ambiente_leva_caminhos_percent_encoded() {
+        let envs = ambiente_da_sessao(
+            7,
+            Some((
+                Path::new("/home/ana/api"),
+                Path::new("/home/ana/api/.worktrees/x"),
+            )),
+            Some(Path::new("/run/user/1000/arapua/pid-42")),
+            Some(PathBuf::from("/usr/bin/arapua")),
+        );
+
+        let valor = |chave: &str| {
+            envs.iter()
+                .find(|(nome, _)| nome == chave)
+                .map(|(_, valor)| valor.clone())
+                .unwrap_or_else(|| panic!("faltou {chave}"))
+        };
+
+        assert_eq!(valor("ARAPUA_TAB_ID"), "7");
+        assert_eq!(valor("ARAPUA_SURFACE_ID"), "7");
+        assert_eq!(
+            valor("ARAPUA_WORKTREE_ID"),
+            "%2Fhome%2Fana%2Fapi%2F.worktrees%2Fx"
+        );
+        assert_eq!(valor("ARAPUA_WORKTREE_PATH"), "/home/ana/api/.worktrees/x");
+        assert_eq!(valor("ARAPUA_REPO_ID"), "%2Fhome%2Fana%2Fapi");
+        assert_eq!(valor("ARAPUA_ROOT_PATH"), "/home/ana/api");
+        assert_eq!(valor("ARAPUA_SOCKET_PATH"), "/run/user/1000/arapua/pid-42");
+        assert_eq!(valor("ARAPUA_CLI_PATH"), "/usr/bin/arapua");
+    }
+
+    #[test]
+    fn sem_worktree_ou_socket_so_o_contexto_da_aba() {
+        let envs = ambiente_da_sessao(3, None, None, None);
+
+        assert_eq!(envs.len(), 2, "só as variáveis da aba: {envs:?}");
+        assert!(envs.iter().all(|(chave, _)| chave.starts_with("ARAPUA_")));
+    }
+}

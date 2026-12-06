@@ -82,6 +82,8 @@ pub struct Settings {
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
     pub show_fps: bool,
+    /// O que ações automatizadas (CLI e deeplink) podem fazer sem perguntar (`03` §10.3).
+    pub automated_action_policy: control::Politica,
     /// Chord escolhido para cada atalho do app.
     pub shortcuts: Shortcuts,
 }
@@ -95,6 +97,7 @@ impl Default for Settings {
             app_font_size: APP_FONT_SIZE_DEFAULT,
             default_path: None,
             show_fps: false,
+            automated_action_policy: control::Politica::default(),
             shortcuts: Shortcuts::default(),
         }
     }
@@ -163,12 +166,13 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\"\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
             self.app_font_size,
             self.show_fps,
+            self.automated_action_policy.nome(),
         )
     }
 
@@ -199,6 +203,12 @@ impl Settings {
 
         if let Some(value) = boolean_of(text, "show_fps") {
             settings.show_fps = value;
+        }
+
+        if let Some(value) = value_of(text, "automatedActionPolicy")
+            && let Some(politica) = control::Politica::do_nome(&value)
+        {
+            settings.automated_action_policy = politica;
         }
 
         if let Some(value) = value_of(text, "default_path")
@@ -310,10 +320,39 @@ mod tests {
             app_font_size: 18.0,
             default_path: Some(PathBuf::from("/home/marcos/projetos")),
             show_fps: true,
+            automated_action_policy: control::Politica::Never,
             shortcuts: Shortcuts::default(),
         };
 
         assert_eq!(Settings::parse(&settings.to_json()), settings);
+    }
+
+    #[test]
+    fn politica_de_acao_automatizada_ida_e_volta() {
+        for politica in control::Politica::ALL {
+            let settings = Settings {
+                automated_action_policy: politica,
+                ..Settings::default()
+            };
+            assert_eq!(
+                Settings::parse(&settings.to_json()).automated_action_policy,
+                politica
+            );
+        }
+
+        assert_eq!(
+            Settings::default().automated_action_policy,
+            control::Politica::CliOnly
+        );
+    }
+
+    #[test]
+    fn politica_desconhecida_cai_no_padrao() {
+        let texto = r#"{ "theme": "dark", "automatedActionPolicy": "quem-sabe" }"#;
+        let settings = Settings::parse(texto);
+
+        assert_eq!(settings.theme, ThemePref::Dark);
+        assert_eq!(settings.automated_action_policy, control::Politica::CliOnly);
     }
 
     #[test]
