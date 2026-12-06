@@ -15,7 +15,8 @@ verde.
 - [x] **T006** `ui/pane` + `ui/split_tree`: render recursivo por razão, foco por direção
 - [x] **T007** Ligar o `Root` ao `core-state` (despachar eventos e `cx.notify`)
 - [x] **T008** Atalhos: nova aba, fechar aba, split vertical/horizontal, foco por direção
-  (Ctrl+T/W/D, Ctrl+Shift+D, Ctrl+Tab, Ctrl+Alt+←/→; não exercitados por falta de injetor de teclado)
+  (Ctrl+T/W/D, Ctrl+Shift+D, Ctrl+Tab, Ctrl+Alt+←/→; a troca em runtime está em T257 e a
+  captura foi validada por screenshot, não por injetor de teclado)
 
 ## Fase 2 — Repositórios e worktrees
 
@@ -48,7 +49,9 @@ verde.
 - [x] **T254** Tema em runtime: `theme::Palette` escura/clara + `sistema` seguindo a janela
 - [x] **T255** Paletas do terminal (xterm/tomorrow/solarized) e `Terminal::set_palette`
 - [x] **T256** Persistência em `~/.config/arapua/config.json` (parser tolerante, escrita atômica)
-- [ ] **T257** Idioma da interface (linha existe, desabilitada)
+- [x] **T257** Aba `atalhos`: os 17 atalhos em tabela, captura da combinação, recusa de conflito,
+  reset por linha e geral, persistido em `shortcut.<nome>` no `config.json`
+- [ ] **T258** Idioma da interface (linha existe, desabilitada)
 
 ## Fase 3.6 — Desempenho e ferramentas de `dev`
 
@@ -83,7 +86,7 @@ verde.
 - [ ] **T601** Command palette (fuzzy, recência, itens desabilitados sem contexto)
 - [ ] **T602** Inspetores (git/PR, arquivos, notificações)
 - [ ] **T603** Scripts (setup, run, archive, delete) com env vars
-- [ ] **T604** Janela de Ajustes + atalhos customizáveis
+- [ ] **T604** Janela de Ajustes (atalhos customizáveis já entregues em T257)
 
 ## Fase 8 — Forges
 

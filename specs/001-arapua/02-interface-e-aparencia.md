@@ -475,6 +475,12 @@ Regras:
 
 ## 9. Tabela de atalhos padrão
 
+A tabela abaixo é o alvo do produto (base macOS). **O que já existe** está em
+`crates/arapua/src/keymap.rs` — a adaptação para Linux é ⌘→Ctrl e ⌥→Alt — e é editável em
+Configurações → `atalhos`: a tela captura a combinação, recusa chord sem Ctrl/Alt, recusa chord
+que já é de outro atalho (mostrando o dono), volta ao padrão por linha e de uma vez, e grava em
+`shortcut.<nome>` no `config.json`. Os atalhos trocados aparecem no menu e nos tooltips.
+
 | Atalho | Ação | Customizável |
 |---|---|---|
 | `⇧⌘P` | Command Palette | sim |

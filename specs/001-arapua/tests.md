@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (32 testes, `crates/core-state/src/event.rs`)
+## core-state (33 testes, `crates/core-state/src/event.rs`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -43,7 +43,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (40 testes, `crates/terminal/src/`)
+## terminal (45 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -75,14 +75,20 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Colar envia o texto | `tests::colar_envia_o_texto` |
 | Grade acompanha o resize e ignora tamanho inválido | `tests::resize_muda_o_tamanho_da_grade`, `tests::resize_invalido_e_ignorado` |
 | Pump sem saída não marca sujo; kill sem pânico | `tests::pump_sem_saida_nao_marca_sujo`, `tests::kill_encerra_a_sessao_sem_panico` |
+| Paleta é escolha do app: as 16 cores da paleta, os presets e o nome de cada uma | `palette::tests::toda_paleta_tem_16_cores_opacas`, `palette::tests::xterm_segue_os_valores_classicos`, `palette::tests::paletas_diferem_entre_si`, `palette::tests::nome_e_rotulo_de_cada_paleta_ida_e_volta` |
+| Trocar a paleta muda a cor resolvida | `tests::trocar_a_paleta_muda_a_cor_resolvida` |
+| Terminal completo: shell roda comando e mostra saída | `tests::terminal_completo_executa_comando_e_mostra_saida` |
 | Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 
-## arapua (binário, 26 testes)
+## arapua (binário, 36 testes)
 
 | Funcionalidade | Teste |
 |---|---|
-| Strings de atalho parseiam no keymap | `keymap::tests::atalhos_de_resize_parseiam` |
+| Todo atalho padrão é um chord válido, sem repetição, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
+| Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
+| Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
+| Atalho trocado sobrevive ao arquivo; atalho ilegível ou repetido fica no padrão | `settings::tests::atalho_trocado_sobrevive_ao_arquivo`, `settings::tests::atalho_que_nao_se_le_fica_no_padrao`, `settings::tests::atalho_repetido_no_arquivo_mantem_o_primeiro`, `settings::tests::configuracao_sem_atalhos_usa_os_padroes` |
 | Área do painel vira células com a métrica da fonte | `app::tests::grid_size_converte_pixels_em_celulas`, `app::tests::grid_size_acompanha_a_metrica_medida` |
 | Grade nunca zera nem estoura; arredonda para baixo | `app::tests::grid_size_nunca_zera_nem_estoura`, `app::tests::grid_size_arredonda_para_baixo` |
 | SGR 2 (dim) mistura as cores | `ui::terminal_view::tests::blend_do_dim_fica_no_meio`, `ui::terminal_view::tests::mistura_zero_mantem_a_cor` |
