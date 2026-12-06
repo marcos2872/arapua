@@ -38,6 +38,8 @@ impl Session {
 
         let mut command = CommandBuilder::new(shell());
         command.env("TERM", "xterm-256color");
+        // Sem COLORTERM, TUIs como pi desligam cor/estilo e emoji (caem em texto puro).
+        command.env("COLORTERM", "truecolor");
         if let Some(cwd) = cwd {
             command.cwd(cwd);
         }

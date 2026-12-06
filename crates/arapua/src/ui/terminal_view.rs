@@ -5,7 +5,7 @@
 
 use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div, px, rgb};
 
-use terminal::{Cell, Grid};
+use terminal::{Attributes, Cell, Grid};
 
 use crate::theme;
 
@@ -54,7 +54,7 @@ fn line_view(cells: &[Cell], font_size: f32, focused: bool) -> Div {
         let style = Style {
             fg: cell.fg.map(terminal::Rgb::hex),
             bg: cell.bg.map(terminal::Rgb::hex),
-            bold: cell.bold,
+            attrs: cell.attrs,
             cursor: cell.cursor && focused,
         };
         let text = if cell.text.is_empty() {
@@ -86,17 +86,33 @@ fn line_view(cells: &[Cell], font_size: f32, focused: bool) -> Div {
 struct Style {
     fg: Option<u32>,
     bg: Option<u32>,
-    bold: bool,
+    attrs: Attributes,
     cursor: bool,
 }
 
 fn span(text: &str, style: Style) -> impl IntoElement {
-    // Célula do cursor desenha bloco invertido.
-    let (fg, bg) = if style.cursor {
-        (theme::TERMINAL_BG, Some(theme::TERMINAL_CURSOR))
+    let fg_default = style.fg.unwrap_or(theme::TERMINAL_FG);
+    let bg_default = style.bg.unwrap_or(theme::TERMINAL_BG);
+
+    // Inversão (SGR 7) troca as duas cores; o cursor inverte por cima de tudo.
+    let (mut fg, mut bg): (u32, Option<u32>) = if style.attrs.inverse {
+        (bg_default, Some(fg_default))
     } else {
-        (style.fg.unwrap_or(theme::TERMINAL_FG), style.bg)
+        (fg_default, style.bg)
     };
+
+    if style.attrs.faint {
+        fg = blend(fg, bg_default, 0.5);
+    }
+
+    if style.attrs.invisible {
+        fg = bg.unwrap_or(bg_default);
+    }
+
+    if style.cursor {
+        fg = theme::TERMINAL_BG;
+        bg = Some(theme::TERMINAL_CURSOR);
+    }
 
     let mut span = div()
         .text_color(rgb(fg))
@@ -106,9 +122,31 @@ fn span(text: &str, style: Style) -> impl IntoElement {
         span = span.bg(rgb(bg));
     }
 
-    if style.bold {
+    if style.attrs.bold {
         span = span.font_weight(gpui::FontWeight::BOLD);
     }
 
+    if style.attrs.italic {
+        span = span.italic();
+    }
+
+    if style.attrs.underline {
+        span = span.underline();
+    }
+
+    if style.attrs.strikethrough {
+        span = span.line_through();
+    }
+
     span
+}
+
+/// Mistura `a` em direção a `b` (0.0 = `a`, 1.0 = `b`). Usado pelo SGR 2 (dim).
+fn blend(a: u32, b: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let a = ((a >> shift) & 0xff) as f32;
+        let b = ((b >> shift) & 0xff) as f32;
+        a.mul_add(1.0 - amount, b * amount).round() as u32
+    };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }

@@ -26,6 +26,27 @@ impl Rgb {
     }
 }
 
+/// Estilos que o app mandou por SGR para a célula.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Attributes {
+    /// Negrito (SGR 1).
+    pub bold: bool,
+    /// Itálico (SGR 3).
+    pub italic: bool,
+    /// Esmaecido / dim (SGR 2).
+    pub faint: bool,
+    /// Sublinhado (SGR 4).
+    pub underline: bool,
+    /// Piscante (SGR 5).
+    pub blink: bool,
+    /// Invertido (SGR 7).
+    pub inverse: bool,
+    /// Invisível (SGR 8).
+    pub invisible: bool,
+    /// Riscado (SGR 9).
+    pub strikethrough: bool,
+}
+
 /// Uma célula da grade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
@@ -35,8 +56,8 @@ pub struct Cell {
     pub fg: Option<Rgb>,
     /// Cor de fundo, quando definida pela aplicação.
     pub bg: Option<Rgb>,
-    /// Negrito.
-    pub bold: bool,
+    /// Estilos do app para a célula.
+    pub attrs: Attributes,
     /// Célula sob o cursor.
     pub cursor: bool,
 }
@@ -208,12 +229,22 @@ impl From<RgbColor> for Rgb {
 /// Converte a célula do Ghostty no que a UI precisa.
 fn cell_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Cell {
     let text: String = cell.graphemes().unwrap_or_default().into_iter().collect();
+    let style = cell.style().ok();
 
     Cell {
         text,
         fg: cell.fg_color().ok().flatten().map(Into::into),
         bg: cell.bg_color().ok().flatten().map(Into::into),
-        bold: cell.style().map(|style| style.bold).unwrap_or(false),
+        attrs: style.map_or_else(Attributes::default, |style| Attributes {
+            bold: style.bold,
+            italic: style.italic,
+            faint: style.faint,
+            underline: style.underline != ghostty_vt::style::Underline::None,
+            blink: style.blink,
+            inverse: style.inverse,
+            invisible: style.invisible,
+            strikethrough: style.strikethrough,
+        }),
         cursor: false,
     }
 }
@@ -267,7 +298,61 @@ mod tests {
                 b: 102
             })
         );
-        assert!(cell.bold);
+        assert!(cell.attrs.bold);
+    }
+
+    #[test]
+    fn atributos_do_sgr_chegam_na_celula() {
+        let mut screen = Screen::new(20, 2).expect("tela");
+        screen.feed(b"\x1b[1;2;3;4;5;7;8;9mX\x1b[0m");
+
+        let grid = screen.grid();
+        let attrs = grid.lines[0][0].attrs;
+
+        assert!(attrs.bold && attrs.faint && attrs.italic);
+        assert!(attrs.underline && attrs.blink && attrs.inverse);
+        assert!(attrs.invisible && attrs.strikethrough);
+    }
+
+    #[test]
+    fn reset_limpa_os_atributos() {
+        let mut screen = Screen::new(20, 2).expect("tela");
+        screen.feed(b"\x1b[1;3;4mX\x1b[0mY");
+
+        let grid = screen.grid();
+
+        assert!(grid.lines[0][0].attrs.bold);
+        assert_eq!(grid.lines[0][1].attrs, Attributes::default());
+    }
+
+    #[test]
+    fn paleta_256_e_truecolor_chegam_resolvidas() {
+        let mut screen = Screen::new(20, 2).expect("tela");
+        screen.feed(b"\x1b[38;5;208mA\x1b[38;2;1;2;3mB");
+
+        let grid = screen.grid();
+
+        assert_eq!(
+            grid.lines[0][0].fg,
+            Some(Rgb {
+                r: 255,
+                g: 135,
+                b: 0
+            })
+        );
+        assert_eq!(grid.lines[0][1].fg, Some(Rgb { r: 1, g: 2, b: 3 }));
+    }
+
+    #[test]
+    fn cor_default_nao_e_inventada() {
+        let mut screen = Screen::new(20, 2).expect("tela");
+        screen.feed(b"A");
+
+        let grid = screen.grid();
+
+        // Sem SGR, a célula não carrega cor: quem decide o default é o tema da UI.
+        assert_eq!(grid.lines[0][0].fg, None);
+        assert_eq!(grid.lines[0][0].bg, None);
     }
 
     #[test]
