@@ -1,0 +1,47 @@
+name: Bug
+description: Algo não funciona como deveria
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Antes de abrir: confira `make deps` (Zig 0.17.x e driver Vulkan) e os problemas conhecidos
+        em [docs/dev.md](../blob/main/docs/dev.md).
+  - type: textarea
+    id: o-que-aconteceu
+    attributes:
+      label: O que aconteceu
+      description: Comportamento observado e o que você esperava.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir
+      placeholder: |
+        1. ARAPUA_REPO=/caminho/do/repo make dev
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Commit ou versão
+      placeholder: saída de `git log -1 --oneline`
+    validations:
+      required: true
+  - type: textarea
+    id: ambiente
+    attributes:
+      label: Ambiente
+      description: Distro, sessão (Wayland/X11), GPU e driver, `cargo -V`, `zig version`.
+      placeholder: |
+        Fedora 45, niri/Wayland, Radeon RX 580 (RADV), cargo 1.9x, zig 0.17.1
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Saída com `RUST_LOG=debug` — e o backtrace, se houver panic.
+      render: shell

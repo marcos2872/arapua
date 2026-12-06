@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Como contribuir
+    url: https://github.com/marcos2872/arapua/blob/main/CONTRIBUTING.md
+    about: Ambiente, convenções e o portão `make check` antes do PR.
+  - name: Desenvolvimento e problemas conhecidos
+    url: https://github.com/marcos2872/arapua/blob/main/docs/dev.md
+    about: Requisitos de sistema, build e falhas já mapeadas (Zig, Vulkan, xattr).

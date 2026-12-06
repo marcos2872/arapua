@@ -1,0 +1,36 @@
+name: Ideia
+description: Proposta de comportamento ou melhoria
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        O comportamento do produto é definido em [`specs/001-arapua/`](../tree/main/specs/001-arapua).
+        Se a ideia muda o que o app faz, diga qual documento precisa mudar.
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qual problema isso resolve
+      description: A situação de hoje e o incômodo, antes de qualquer solução.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Proposta
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas consideradas
+  - type: dropdown
+    id: escopo
+    attributes:
+      label: Onde isso cai
+      options:
+        - UI (crates/arapua)
+        - Estado (core-state)
+        - Git e worktrees (git-repo)
+        - Terminal e sessões (terminal)
+        - Produto / especificação
