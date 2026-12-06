@@ -88,3 +88,90 @@ pub mod anyhow_like {
     /// Resultado de terminal.
     pub type Result<T> = std::result::Result<T, Error>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn grid_text(terminal: &mut Terminal) -> String {
+        terminal
+            .grid()
+            .lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|cell| {
+                        if cell.text.is_empty() {
+                            " "
+                        } else {
+                            cell.text.as_str()
+                        }
+                    })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn pump_until(terminal: &mut Terminal, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let changed = terminal.pump();
+            let text = grid_text(terminal);
+            if text.contains(needle) || Instant::now() > deadline {
+                return text;
+            }
+            if !changed {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_completo_executa_comando_e_mostra_saida() {
+        let mut terminal = Terminal::spawn(80, 24, None).expect("abrir terminal");
+        terminal.write(b"echo arapua-integracao\n");
+
+        let text = pump_until(&mut terminal, "arapua-integracao");
+        assert!(text.contains("arapua-integracao"), "grade: {text:?}");
+    }
+
+    #[test]
+    fn resize_muda_o_tamanho_da_grade() {
+        let mut terminal = Terminal::spawn(40, 12, None).expect("abrir terminal");
+        assert_eq!(terminal.grid().cols, 40);
+
+        terminal.resize(100, 30);
+        let grid = terminal.grid();
+
+        assert_eq!(grid.cols, 100);
+        assert_eq!(grid.rows, 30);
+    }
+
+    #[test]
+    fn resize_invalido_e_ignorado() {
+        let mut terminal = Terminal::spawn(40, 12, None).expect("abrir terminal");
+        terminal.resize(0, 0);
+
+        assert_eq!(terminal.grid().cols, 40);
+    }
+
+    #[test]
+    fn pump_sem_saida_nao_marca_sujo() {
+        let mut terminal = Terminal::spawn(40, 12, None).expect("abrir terminal");
+        terminal.grid();
+
+        // Sem comando novo, nada chega da PTY.
+        assert!(!terminal.pump());
+    }
+
+    #[test]
+    fn kill_encerra_a_sessao_sem_panico() {
+        let mut terminal = Terminal::spawn(40, 12, None).expect("abrir terminal");
+        terminal.write(b"sleep 30\n");
+
+        terminal.kill();
+        terminal.grid();
+    }
+}
