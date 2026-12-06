@@ -46,7 +46,7 @@ Notas de robustez que o clone deve manter:
 
 ### 1.2 Criação de worktree (helper `wt`)
 
-O `wt` é um script (submódulo `Resources/git-wt`) invocado no formato:
+O `wt` é um script (submódulo `Resources/arapua-wt`) invocado no formato:
 
 ```
 wt --base-dir <dir> sw [--copy-ignored] [--copy-untracked] [--from <base-ref>]
@@ -67,7 +67,7 @@ wt --base-dir <dir> sw [--copy-ignored] [--copy-untracked] [--from <base-ref>]
 Antes de listar, o app testa o git (`--version` + um probe). Se falhar, entra no modo
 "ambiente bloqueado" descrito em `03` § 1.4.
 
-### 1.4 Cópia de arquivos filtrada (`agtermignore`)
+### 1.4 Cópia de arquivos filtrada (`arapuaignore`)
 
 Quando a criação de worktree copia arquivos ignorados/não rastreados, um filtro em três
 camadas pode governar a cópia (detalhe das camadas em `04` § 1.2). Contrato de
@@ -218,9 +218,9 @@ O app não implementa emulador: ele embute o núcleo Zig do Ghostty.
 - Config embutida no app, gerada em runtime, contendo keybinds que o app reserva
   (busca, troca de aba, etc.) como `unbind`, para o app controlar esses chords.
 - Config do usuário: `~/.config/ghostty/config` (lida normalmente) + opcionalmente
-  `$XDG_CONFIG_HOME/agterm/config.ghostty`, aplicada **depois** (merge) ou **no lugar**
+  `$XDG_CONFIG_HOME/arapua/config.ghostty`, aplicada **depois** (merge) ou **no lugar**
   da padrão (`ghosttyUserConfigMode`).
-- Tema: dois temas embutidos (Agterm Dark/Light) sincronizados com a aparência do app;
+- Tema: dois temas embutidos (arapua Dark/Light) sincronizados com a aparência do app;
   se o sync está desligado, vale o tema do config do Ghostty.
 - Fonte: herda o tamanho do config; zoom por superfície é lembrado.
 
@@ -248,9 +248,9 @@ ESC ] 3008 ; <start|end>=<agente> [ ; <metadata> ] ST
 - `<agente>` é o id do agente (`claude-code`, `codex`, `pi`, `omp`, `opencode`, …),
   entre 1 e 64 bytes ASCII imprimível. O app atribui o evento à **superfície que
   recebeu**; nenhum id de superfície/no worktree viaja no fio.
-- `pid` só quando o hook roda no mesmo host (gate: `AGTERM_SOCKET_PATH` presente) e o
+- `pid` só quando o hook roda no mesmo host (gate: `ARAPUA_SOCKET_PATH` presente) e o
   processo pai resolveu; serve ao sweep de liveness.
-- Emissão é um **no-op fora de uma superfície do app** (gate `AGTERM_SURFACE_ID`).
+- Emissão é um **no-op fora de uma superfície do app** (gate `ARAPUA_SURFACE_ID`).
 - `event`/`kind` duplicados invalidam o metadata; evento desconhecido é descartado.
 - Sinais não são autenticados: o pior caso é um badge/notificação espúria; texto é
   sanitizado e truncado do lado do app.
@@ -288,7 +288,7 @@ engole a saída.
 - Cada agente tem um instalador próprio, que escreve em JSON/arquivo específico do agente
   (ex.: `~/.claude/settings.json` → `hooks.SessionStart`…).
 - Cada comando instalado termina com um marcador de ownership
-  (`# agterm-managed-hook`), usado para: (a) reconhecer o que é nosso, (b) podar
+  (`# arapua-managed-hook`), usado para: (a) reconhecer o que é nosso, (b) podar
   duplicatas de versões antigas, (c) remover só o nosso na desinstalação.
 - Timeout do hook: **2 s** (é só emitir um OSC).
 - Estado de instalação é reconciliado contra o disco a cada abertura dos Ajustes
@@ -360,7 +360,7 @@ Todas as operações (`git`, `zmx`, terminal) compartilham **uma** conexão SSH:
 
 ```
 -o ControlMaster=auto
--o ControlPath=~/.ssh/agterm-%C     (%C = hash estável de user+host+porta)
+-o ControlPath=~/.ssh/arapua-%C     (%C = hash estável de user+host+porta)
 -o ControlPersist=10m
 -o ServerAliveInterval=5 -o ServerAliveCountMax=3
 ```
@@ -384,11 +384,11 @@ Todas as operações (`git`, `zmx`, terminal) compartilham **uma** conexão SSH:
 
 ### 7.1 Descoberta do app
 
-- Diretório: `/tmp/agterm-<uid>/` (permissão `0700`), um socket por processo:
+- Diretório: `/tmp/arapua-<uid>/` (permissão `0700`), um socket por processo:
   `pid-<pid>`.
 - O CLI lista os sockets, descarta os de processos mortos (probe `kill(pid,0)` com `ESRCH`)
   e escolhe o dono vivo.
-- `AGTERM_SOCKET_PATH` também é exportado nas sessões, mas está deprecado como API
+- `ARAPUA_SOCKET_PATH` também é exportado nas sessões, mas está deprecado como API
   pública.
 
 ### 7.2 Protocolo
@@ -396,7 +396,7 @@ Todas as operações (`git`, `zmx`, terminal) compartilham **uma** conexão SSH:
 Mensagens JSON de uma linha por conexão:
 
 ```jsonc
-{ "deeplink": "agterm://worktree/<id>/tab/new?input=ls&background=true" }
+{ "deeplink": "arapua://worktree/<id>/tab/new?input=ls&background=true" }
 { "query": "worktrees" }
 { "query": "tabs", "params": { "worktreeID": "<id>" } }
 ```
@@ -473,7 +473,7 @@ clone deve manter essa tabela como contrato versionado.
   janela; detecção de conflito e gravação de chord.
 - No Linux: portal `org.freedesktop.portal.GlobalShortcuts` (Wayland) ou grabs do X11;
   é uma fonte conhecida de atrito no Wayland — planeje um fallback (ex.: keybinding do
-  compositor chamando `agterm open`).
+  compositor chamando `arapua open`).
 
 ---
 
@@ -481,14 +481,14 @@ clone deve manter essa tabela como contrato versionado.
 
 Ao reimplementar, estes são os contratos que agentes e usuários vão depender:
 
-1. `agterm` CLI — nome de subcomandos, flags e formato de saída.
-2. `agterm://` deeplinks — rotas e query params.
+1. `arapua` CLI — nome de subcomandos, flags e formato de saída.
+2. `arapua://` deeplinks — rotas e query params.
 3. Variáveis de ambiente nas sessões e scripts.
 4. Formato dos arquivos de config (`config.json`, `routes.json`, `repos.json`,
-   `agterm.json`) e das camadas de `agtermignore`.
+   `arapua.json`) e das camadas de `arapuaignore`.
 5. Hooks/OSC de presença (para quem escrever integração de agente), incluindo a forma
    como o hook escreve no tty do agente.
-6. Os dois arquivos de skill (`agterm-cli.md`, `agterm-deeplinks.md`) que ensinam
+6. Os dois arquivos de skill (`arapua-cli.md`, `arapua-deeplinks.md`) que ensinam
    agentes a usar o app.
 7. Os recursos de *query* do socket (§ 7.2) — é o contrato que o próprio CLI usa; um
    agente pode falar o mesmo protocolo.

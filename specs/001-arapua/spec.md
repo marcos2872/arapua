@@ -6,7 +6,7 @@
 
 **Status**: Rascunho
 
-**Entrada**: pedido do usuário — portar todo o conteúdo de `linux-port/` (codinome *Agterm*, app macOS de referência) para uma especificação de produto, com o desenvolvimento na stack descrita em `lib.txt` (Rust + GPUI).
+**Entrada**: pedido do usuário — portar o mapeamento de origem (codinome *Agterm*, app macOS de referência, antigo `linux-port/`) para uma especificação de produto, com o desenvolvimento na stack descrita em `lib.txt` (Rust + GPUI + `libghostty`). Todo o material foi portado para esta pasta e normalizado.
 
 ---
 
@@ -29,9 +29,10 @@ Dois diferenciais sustentam o produto:
 
 **Sobre o nome**: *arapuá* (*Trigona spinipes*) é uma abelha nativa do Brasil, sem ferrão, que
 trabalha em enxame — a mesma ideia do produto: muitos agentes trabalhando em paralelo sob um
-único comando. O nome substitui o codinome `Agterm` em **todos** os identificadores técnicos:
+único comando. O nome substitui o codinome `Agterm` do app macOS de referência em **todos** os
+identificadores técnicos:
 
-| Identificador | Antes (`Agterm`) | Depois (`arapua`) |
+| Identificador | App de referência (`Agterm`) | arapua |
 |---|---|---|
 | Binário do CLI | `agterm` | `arapua` |
 | Scheme de deeplink | `agterm://` | `arapua://` |
@@ -43,49 +44,52 @@ trabalha em enxame — a mesma ideia do produto: muitos agentes trabalhando em p
 | Helper de worktree | `git-wt` | `arapua-wt` |
 
 **Fonte de verdade dos detalhes**: esta especificação define *o quê* e *por quê*. O comportamento
-fino (textos, geometria, formatos de arquivo, protocolos) está em `linux-port/` e continua valendo
-documento a documento:
+fino (textos, geometria, formatos de arquivo, protocolos) está nos documentos de referência desta
+mesma pasta, já normalizados para o nome e a stack do arapua:
 
 | Documento | O que fixa | Seções desta spec |
 |---|---|---|
-| `linux-port/01-conceitos-e-arquitetura.md` | Hierarquia do domínio, IDs, estados de atenção, hoisting da sidebar, camadas | §3, §6, FR de sidebar/agente |
-| `linux-port/02-interface-e-aparencia.md` | Layout da janela, sidebar linha a linha, tab strip, inspetores, palette, cores, atalhos, acessibilidade | FR de UI, §9 |
-| `linux-port/03-funcionalidades.md` | Catálogo funcional com as regras de comportamento | §5 (todos os FR) |
-| `linux-port/04-dados-persistencia-e-ambientes.md` | Arquivos, esquemas, env vars, migrações, robustez | FR de persistência |
-| `linux-port/05-integracoes-e-protocolos.md` | git/`wt`, `zmx`, Ghostty, hooks/OSC, forges, SSH, CLI, deeplinks | FR de integrações |
-| `linux-port/06-porte-para-linux.md` | Riscos, fases, matriz de paridade, o que não copiar | §3 (prioridades), §9 (fora de escopo) — *exceto a stack, substituída abaixo* |
+| `00-visao-geral.md` | Resumo do produto, escala do original, índice, resumo do porte | §1 |
+| `01-conceitos-e-arquitetura.md` | Hierarquia do domínio, IDs, estados de atenção, hoisting da sidebar, camadas | §5 (entidades), FR de sidebar/agente |
+| `02-interface-e-aparencia.md` | Layout da janela, sidebar linha a linha, tab strip, inspetores, palette, cores, atalhos, acessibilidade | FR de UI, FR-048 |
+| `03-funcionalidades.md` | Catálogo funcional com as regras de comportamento | §4 (todos os FR) |
+| `04-dados-persistencia-e-ambientes.md` | Arquivos, esquemas, env vars, migrações, robustez | FR-044, FR-045 |
+| `05-integracoes-e-protocolos.md` | git/`wt`, `zmx`, `libghostty`, hooks/OSC, forges, SSH, CLI, deeplinks | FR-025…FR-037, FR-041…FR-043 |
+| `06-porte-e-stack.md` | Matriz de substituição para a stack do arapua, componentes, riscos, fases, matriz de paridade, o que não copiar | §3 (prioridades), §8 (fora de escopo), §9 (riscos) |
 
 ---
 
-## 2. Stack de desenvolvimento (de `lib.txt`)
+## 2. Stack de desenvolvimento
 
-O documento `06-porte-para-linux.md` §1–§2 recomendava GTK4/libadwaita. **Esta spec substitui
-aquela decisão** pela stack do ecossistema GPUI descrita em `lib.txt`; o resto do `06` (fases,
-riscos, matriz de paridade) permanece válido.
+O documento de referência `06-porte-e-stack.md` já está normalizado para a stack escolhida:
+UI em Rust + GPUI (ecossistema do `lib.txt`) e terminal com o **`libghostty` completo**
+embutido. Nada nesta spec depende de GTK/libadwaita.
 
 | Necessidade | Escolha | Origem |
 |---|---|---|
-| Linguagem / runtime | Rust (edição 2021+, toolchain estável) | `lib.txt` §2 |
-| Framework de UI | **GPUI** (`gpui` 0.2.x + `gpui_platform`, Apache-2.0) — híbrido immediate/retained, GPU | `lib.txt` §2 |
-| Componentes | `gpui-component` (longbridge) como base; `guise`/`gpuicn`/`adabraka-ui` só se houver lacuna real | `lib.txt` §3 |
-| Núcleo de terminal | `libghostty-vt` (parser VT/estado) + render nativo em GPUI — padrão já usado por terminais do ecossistema (termy, tty7, shellwing, Shepherd) | `lib.txt` §5 (padrões) |
-| Persistência de sessão | `zmx` (processo externo, um por superfície) | `linux-port/05` §2 |
-| Assíncrono | `tokio` (I/O fora da thread de UI; estado sempre na thread de UI) | `06` §3 (contrato) |
-| Modelo de estado | store unidirecional próprio: `State` + `enum Event` + `update()` puro + `enum Command` executado por executor injetável | `06` §3 |
-| git / forges | binários `git`, `gh`, `glab` (dependências de sistema) | `linux-port/05` §1, §5 |
-| Criação de projeto | `create-gpui-app` (template *workspace*) | `lib.txt` §4 |
-| DX | `gpui-devtools` para inspeção de elementos/layout durante o desenvolvimento | `lib.txt` §3 |
+| Linguagem / runtime | Rust (edição 2021+, toolchain estável) | `06-porte-e-stack.md` §2 |
+| Framework de UI | **GPUI** (`gpui` 0.2.x + `gpui_platform`, Apache-2.0) — híbrido immediate/retained, GPU | `06-porte-e-stack.md` §2 |
+| Componentes | `gpui-component` (longbridge) como base; `guise`/`gpuicn`/`adabraka-ui` só se houver lacuna real | `06-porte-e-stack.md` §2 (componentes) |
+| Núcleo de terminal | **`libghostty` completo** (emulador + renderer + config + keybinds + temas), atrás da camada `ghostty.rs`; o arapua embute a superfície do Ghostty em vez de escrever um emulador | `06-porte-e-stack.md` §1 |
+| Persistência de sessão | `zmx` (processo externo, um por superfície) | `05-integracoes-e-protocolos.md` §2 |
+| Assíncrono | `tokio` (I/O fora da thread de UI; estado sempre na thread de UI) | `06-porte-e-stack.md` §3 (contrato) |
+| Modelo de estado | store unidirecional próprio: `State` + `enum Event` + `update()` puro + `enum Command` executado por executor injetável | `06-porte-e-stack.md` §3 |
+| git / forges | binários `git`, `gh`, `glab` (dependências de sistema) | `05-integracoes-e-protocolos.md` §1, §5 |
+| Criação de projeto | `create-gpui-app` (template *workspace*) | `06-porte-e-stack.md` §2 (criação do projeto) |
+| DX | `gpui-devtools` para inspeção de elementos/layout durante o desenvolvimento | `06-porte-e-stack.md` §2 (componentes) |
 
 Consequências arquiteturais que vêm da troca:
 
 - **Sem GTK**: não há `GtkListView`, `GMenu`, `GSubprocess` nem CSS do libadwaita. Listas viram
   listas GPUI com snapshots por linha; menus viram menus GPUI (declarativos); processos via
   `std::process`/`tokio::process`; temas via tokens do app.
-- **Terminal é surface GPUI**: o grid é renderizado no mesmo pipeline GPU da UI, o que remove o
-  risco nº 1 do `06` (IME numa `GtkGLArea`) mas cria um equivalente em GPUI — IME/texto composto
-  na superfície continua sendo o item de maior risco e é a Fase 0.
-- **Isolamento obrigatório**: `libghostty-vt` (API instável, ver `06` §5 riscos 1–2) fica atrás de
-  **uma única camada** (`ghostty.rs`) com interface própria do app.
+- **Terminal é camada nativa, não surface GPUI**: a superfície do `libghostty` é composta dentro da
+  janela GPUI (imagem/handle de GPU), com o arapua dirigindo input, foco, IME, resize e ciclo de
+  vida. O ganho é usar o emulador maduro em vez de escrever grid/scrollback; o custo é o
+  acoplamento a uma API externa e a ponte de input/IME entre GPUI e Ghostty (risco nº 1 do `06`).
+- **Isolamento obrigatório**: `libghostty` (API em evolução, ver `06-porte-e-stack.md` §5 riscos
+  1–2) fica atrás de **uma única camada** (`ghostty.rs`) com interface própria do app — nenhum
+  widget, lista ou store conhece tipos do Ghostty.
 
 ---
 
@@ -300,9 +304,9 @@ merge.
 
 ### Terminal e sessões
 
-- **FR-001**: O sistema DEVE renderizar superfície de terminal nativa acelerada por GPU
-  (`libghostty-vt` atrás de uma camada única), com grid, cursor, scrollback, seleção, copy/paste,
-  busca e zoom de fonte.
+- **FR-001**: O sistema DEVE renderizar superfície de terminal nativa acelerada por GPU usando o
+  **`libghostty` completo** atrás da camada `ghostty.rs`, com grid, cursor, scrollback, seleção,
+  copy/paste, busca e zoom de fonte.
 - **FR-002**: O sistema DEVE implementar IME e texto composto corretamente (acentos, dead keys, CJK,
   ditado) na superfície — requisito de aceite da Fase 0.
 - **FR-003**: Cada superfície DEVE ser uma sessão do daemon `zmx` identificada por UUID, reatada ao
@@ -531,12 +535,12 @@ Do `06` §7 (P2) e §8:
 
 ---
 
-## 9. Riscos herdados (do `06` §5) e a mitigação por stack
+## 9. Riscos herdados (do `06-porte-e-stack.md` §5) e a mitigação por stack
 
 | # | Risco | Mitigação |
 |---|---|---|
-| 1 | IME/texto composto na superfície | Fase 0 dedicada; testar CJK, acentos, dead keys; comparar com terminais GPUI que já embutem `libghostty-vt` |
-| 2 | API `libghostty-vt` instável | Fixar versão/vendorizar; isolar em `ghostty.rs` |
+| 1 | IME/texto composto entre GPUI e a superfície do Ghostty | Fase 0 dedicada; testar CJK, acentos, dead keys, ditado; comparar com o apprt do próprio Ghostty |
+| 2 | API `libghostty` instável | Fixar versão/vendorizar; isolar em `ghostty.rs` |
 | 3 | Restauração inconsistente | Um único caminho de hidratação + testes de propriedade |
 | 4 | Performance da sidebar | Snapshots por linha, diff por lista, throttle por frame |
 | 5 | Hotkey global no Wayland | Feature opcional, fallback do compositor |
@@ -560,17 +564,14 @@ Do `06` §7 (P2) e §8:
 - O desenvolvimento começa por `create-gpui-app --workspace`, com crates separadas por camada
   (`core-state`, `ghostty`, `sessions`, `git-repo`, `layout`, `persistence`, `ui-*`, `agent-presence`,
   `control`), cada nó testável sem abrir janela.
-- O `linux-port/` continua sendo o documento de comportamento; esta spec é o contrato de produto e
-  de prioridade.
+- O material de referência (`00-…` a `06-…`) é o documento de comportamento; esta spec é o
+  contrato de produto e de prioridade.
 
 **Pontos a esclarecer antes do plano**:
 
-1. **Núcleo de terminal**: `libghostty-vt` + render em GPUI (padrão do ecossistema, escolha desta
-   spec) **ou** embutir a superfície completa do `libghostty` (como o `06` §1 propõe para GTK)?
-   A escolha muda o esforço de IME, seleção e performance.
-2. **Estado de UI**: `state.json` único (recomendado no `04` §1.4) ou integração com GSettings?
-3. **Mapeamento final de atalhos**: a tabela do `02` §9 usa ⌘/⌥/⌃ do macOS; a conversão para
+1. **Estado de UI**: `state.json` único (recomendado no `04` §1.4) ou integração com GSettings?
+2. **Mapeamento final de atalhos**: a tabela do `02` §9 usa ⌘/⌥/⌃ do macOS; a conversão para
    Ctrl/Alt/Shift no Linux precisa de uma tabela canônica (colisões reais: `⌘W` × `⌃W`).
-4. **Licença do produto**: código aberto (o que remove FR de gate) ou comercial?
-5. **Empacotamento prioritário**: Flatpak primeiro, AppImage primeiro, ou pacote distro?
-6. **v1 inclui SSH remoto?** Esta spec o deixa fora; a criação de worktree via SSH também sai?
+3. **Licença do produto**: código aberto (o que remove FR de gate) ou comercial?
+4. **Empacotamento prioritário**: Flatpak primeiro, AppImage primeiro, ou pacote distro?
+5. **v1 inclui SSH remoto?** Esta spec o deixa fora; a criação de worktree via SSH também sai?

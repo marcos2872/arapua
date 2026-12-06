@@ -86,8 +86,8 @@ Regras para o porte:
 - o título é **derivado**, nunca editado pelo usuário: sai do mesmo `TabTitle` da aba
   focada (ver `04` § 2.3), então acompanha o título reportado pelo programa;
 - o segmento da aba usa o título **ao vivo** da aba focada, não o persistido;
-- um clone no Linux deve publicar esse mesmo texto em `AdwApplicationWindow` (ou no
-  `gtk_window_set_title`), senão listas de janelas mostram “sem título”.
+- um clone no Linux deve publicar esse mesmo texto no título da janela GPUI (via
+  `set_window_title`/equivalente da plataforma), senão listas de janelas mostram “sem título”.
 
 ## 2. Sidebar
 
@@ -319,7 +319,7 @@ Menus, na ordem:
 
 | Menu | Itens |
 |---|---|
-| **Agterm** | Sobre, Ajustes… `⌘,`, Verificar atualizações… `⌘U`, Serviços, Ocultar, Sair `⌘Q` |
+| **arapua** | Sobre, Ajustes… `⌘,`, Verificar atualizações… `⌘U`, Serviços, Ocultar, Sair `⌘Q` |
 | **Arquivo** | Novo worktree… `⌘N`, Abrir repositório ou pasta `⇧⌘O`, Adicionar repositório remoto… `⇧⌘K`, Clonar repositório… `⌥⇧⌘O`, Confirmar ação `⌘↵` |
 | **Editar** | padrão do sistema, mais Buscar/Buscar próximo/anterior/Usar seleção `⌘F/⌘G/⇧⌘G/⌘E` |
 | **Exibir** | Alternar sidebar `⌘[`, Revelar na sidebar `⇧⌘E`, Expandir/Colapsar tudo `⌃⌘]`/`⌃⌘[`, alternar cada inspetor, agrupar pinned/active, aninhar por branch, ordenar (manual/por nome), ocultar subtítulo |
@@ -373,7 +373,7 @@ estados "Default" marcados com etiqueta.
 
 ### 8.2 Temas de terminal embutidos
 
-| | Agterm Dark | Agterm Light |
+| | arapua Dark | arapua Light |
 |---|---|---|
 | fundo | `#1e1e1e` | `#ffffff` |
 | texto | `#ffffff` | `#000000` |
@@ -387,7 +387,7 @@ Regras:
 
 - O tema do terminal acompanha a aparência do app (claro/escuro), salvo se o usuário
   desligar o sync — aí vale a config do Ghostty.
-- Transparência opcional (vidro/blur) só se aplica ao tema Agterm.
+- Transparência opcional (vidro/blur) só se aplica ao tema arapua.
 - **A cromagem da janela acompanha o fundo do terminal** (mudança de background por
   escape sequence `OSC 11` re-tinta toolbar, divisores e o tint do inspetor; a
   aparência da janela também muda se o fundo ficar claro/escuro).
@@ -401,7 +401,8 @@ Regras:
 
 ### 8.4 Ícones
 
-- UI: SF Symbols (equivalente Linux: ícones simbólicos Adwaita/Breeze).
+- UI: SF Symbols (equivalente no arapua: conjunto SVG próprio, estilo simbólico, com
+  mapeamento 1:1 dos ícones usados na referência).
 - Marcas de agente: assets próprios por agente (antigravity, claude, codex, copilot,
   grok, hermes, kimi, kiro, omp, opencode, pi).
 - Marcas de forge: GitHub, GitLab.

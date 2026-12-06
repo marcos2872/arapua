@@ -1,20 +1,20 @@
-# Agterm — mapeamento completo para reimplementação no Linux
+# arapua — referência de produto e comportamento
 
-> **Nota sobre nomes.** `Agterm` é o codinome provisório do produto Linux. Ele aparece
-> nos identificadores técnicos que o produto precisa ter (binário do CLI, scheme de
-> deeplink, arquivos de config, prefixo das variáveis de ambiente, diretórios). Troque o
-> codinome em uma passada global quando a marca for definida; os documentos usam
-> *o app*, *o original* e *o clone* para falar das três coisas distintas: o produto a
-> construir, a implementação macOS de referência e o resultado do porte.
+> **Nota sobre nomes.** *arapua* (*Trigona spinipes*, abelha nativa do Brasil sem ferrão) é o
+> nome definitivo do produto. Substituiu o codinome `Agterm` do app macOS de referência em
+> todos os identificadores técnicos (binário do CLI, scheme de deeplink, arquivos de config,
+> prefixo das variáveis de ambiente, diretórios). Se algum `agterm` escapar em um documento,
+> é bug de porte. Os documentos usam *o app de referência* para a implementação macOS e
+> *o arapua* para o produto a construir.
 
 Este conjunto de documentos descreve **o que o produto faz, como se comporta e como é
 montado**, como especificação de produto e de comportamento, para permitir uma
-reimplementação do zero em Linux — sem reaproveitar uma linha do código Swift.
+reimplementação do zero em **Rust + GPUI** — sem reaproveitar uma linha do código Swift.
 
 A regra de leitura é: **nada aqui depende de Swift, SwiftUI, TCA ou AppKit** para ser
-entendido. Onde a implementação original usa uma API da Apple, o texto descreve o
-*efeito observável* primeiro e a API só como nota. O único documento que fala de
-plataforma é o `06-porte-para-linux.md`, que faz o de-para e a lista de riscos.
+entendido. Onde a implementação de referência usa uma API da Apple, o texto descreve o
+*efeito observável* primeiro e a API só como nota. O documento de plataforma é o
+`06-porte-e-stack.md`, que faz o de-para (macOS → Rust/GPUI/libghostty) e a lista de riscos.
 
 ---
 
@@ -28,7 +28,7 @@ próprio *git worktree*. A janela é um centro de comando:
 - um **painel de detalhe** com o terminal real (abas, splits, zoom);
 - três **inspetores** (git/pull request, arquivos, notificações);
 - um **command palette** que alcança praticamente toda ação;
-- um **CLI** (`agterm`) e **deeplinks** (`agterm://`) que comandam o app de fora.
+- um **CLI** (`arapua`) e **deeplinks** (`arapua://`) que comandam o app de fora.
 
 Os dois diferenciais que sustentam o resto:
 
@@ -54,11 +54,11 @@ Alvos (targets) do projeto:
 
 | Alvo | Papel |
 |---|---|
-| `agterm` | Aplicativo: cenas, agregado de estado (`AppFeature`), features, clientes, infraestrutura de terminal, menus |
+| `arapua` | Aplicativo: cenas, agregado de estado (`AppFeature`), features, clientes, infraestrutura de terminal, menus |
 | `SettingsFeature` | A janela de Ajustes (feature + views) |
 | `SettingsShared` | Biblioteca compartilhada: modelos persistidos, lógica de instalação de agentes, persistência de settings, clientes de shell/notificação/analytics |
-| `agterm-cli` | O binário `agterm` (swift-argument-parser) |
-| `Resources/git-wt` (submódulo) | Script `wt` que lista e cria worktrees com JSON |
+| `arapua-cli` | O binário `arapua` (swift-argument-parser) |
+| `Resources/arapua-wt` (submódulo) | Script `wt` que lista e cria worktrees com JSON |
 | `ThirdParty/ghostty` (submódulo) | `libghostty` — emulador/renderizador de terminal |
 | `ThirdParty/zmx` (submódulo) | Daemon de sessão persistente |
 
@@ -68,20 +68,21 @@ Alvos (targets) do projeto:
 
 | Documento | Conteúdo |
 |---|---|
+| [`spec.md`](spec.md) | **Contrato de produto**: histórias priorizadas, casos de borda, FR-001…FR-050, entidades, critérios de sucesso, fora de escopo, riscos |
 | [`01-conceitos-e-arquitetura.md`](01-conceitos-e-arquitetura.md) | Modelo de domínio (repositório → worktree → aba → painel → superfície), IDs, estados, arquitetura em camadas e fluxo de dados, convenções transversais |
 | [`02-interface-e-aparencia.md`](02-interface-e-aparencia.md) | Layout da janela, sidebar linha a linha, toolbar, tab strip, painéis, inspetores, command palette, barra de menus, janela de Ajustes, cores, tipografia, ícones, tabela completa de atalhos |
 | [`03-funcionalidades.md`](03-funcionalidades.md) | Catálogo funcional por área com as regras de comportamento (o "o quê" e o "quando") |
 | [`04-dados-persistencia-e-ambientes.md`](04-dados-persistencia-e-ambientes.md) | Arquivos, esquemas JSON, chaves de estado de UI, variáveis de ambiente, migrações, tolerância a dados corrompidos |
 | [`05-integracoes-e-protocolos.md`](05-integracoes-e-protocolos.md) | git/`wt`, `zmx` (argv, socket, leitura passiva de sessão dormente), Ghostty (OSC, temas, keybinds), hooks e protocolo de presença de agente, GitHub/GitLab, SSH remoto, socket do CLI, deeplinks, notificações, updater |
-| [`06-porte-para-linux.md`](06-porte-para-linux.md) | Matriz de tecnologia macOS → Linux, decisões em aberto, riscos, cortes sugeridos para a v1, fases de implementação e checklist de paridade |
+| [`06-porte-e-stack.md`](06-porte-e-stack.md) | Decisão de terminal (`libghostty` completo), matriz de tecnologia macOS → Rust/GPUI, modelagem de estado, componentes, riscos, fases, matriz de paridade, o que não copiar e checklist de paridade |
 
 ---
 
 ## 4. Resumo do porte (leia isto se ler só um capítulo)
 
-1. **O terminal é a parte difícil, e ela já existe no Linux.** O Ghostty é um app
-   GTK4 no Linux; o `libghostty` expõe o mesmo núcleo Zig que o Agterm usa. Um clone
-   Linux pode embutir `libghostty` numa superfície GTK (equivalente ao
+1. **O terminal é a parte difícil, e ela já existe.** O `libghostty` é o mesmo núcleo Zig
+   que o arapua usa, e o Ghostty já o compõe num app Linux (seu apprt GTK). O arapua compõe a
+   mesma superfície dentro de uma janela GPUI (equivalente ao
    `ghostty_surface_new`/`apprt`), em vez de escrever um emulador.
 2. **O `zmx` já é multiplataforma.** A persistência de sessão não precisa ser
    reinventada: é um processo externo por superfície.
@@ -107,4 +108,4 @@ Alvos (targets) do projeto:
 - Não é um guia de build do projeto original (isso está em `AGENTS.md` e no `README.md`
   da raiz).
 - Não propõe código. O `06` propõe *stack* e fases, não implementação.
-- Não cobre a landing page (`apps/agterm.sh`), que é um Worker/Next separado.
+- Não cobre a landing page (`apps/arapua.sh`), que é um Worker/Next separado.

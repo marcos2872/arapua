@@ -72,13 +72,13 @@ Regras:
 - **Upstream**: automático (git decide), sem upstream, ou ref explícita
   (`--set-upstream-to`).
 - **Diretório**: base global (`defaultWorktreeBaseDirectoryPath`) → override do repo →
-  `~/.agterm/repos/<nome-do-repo>/<branch>`. Nome e diretório pai sobrescrevem o final
+  `~/.arapua/repos/<nome-do-repo>/<branch>`. Nome e diretório pai sobrescrevem o final
   do caminho; barras na branch criam subpastas.
 - **Pré-voo**: checa se o caminho já existe e se a branch já existe; recusa com
   mensagem específica antes de tocar no disco; limpa o que criou se falhar no meio.
 - **Cópia de arquivos**: opcionalmente copia arquivos **ignorados** e/ou **não
   rastreados** do worktree principal para o novo (só local). A cópia pode ser
-  **filtrada** por um arquivo de exclusão em camadas (`agtermignore`, ver `05` § 1.4);
+  **filtrada** por um arquivo de exclusão em camadas (`arapuaignore`, ver `05` § 1.4);
   quando o filtro está ativo, quem copia é o app — não o helper `wt` — para que a
   exclusão não seja atropelada por uma cópia não filtrada.
 - **Progresso**: linha provisória na sidebar com estágios
@@ -229,9 +229,9 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 - Cada script roda numa aba própria, com título = nome do script, ícone e cor do tipo
   (`run` = verde, `test` = amarelo, `deploy` = vermelho, `lint` = azul,
   `format` = teal, `custom` = roxo).
-- Variáveis exportadas: `AGTERM_WORKTREE_PATH`, `AGTERM_ROOT_PATH`,
-  `AGTERM_SCRIPT_ID`, `AGTERM_SCRIPT_KIND`, `AGTERM_SCRIPT_SCOPE`,
-  `AGTERM_BLOCKING_SCRIPT`, `AGTERM_FILE_PATH` (open-file), `AGTERM_EXIT`.
+- Variáveis exportadas: `ARAPUA_WORKTREE_PATH`, `ARAPUA_ROOT_PATH`,
+  `ARAPUA_SCRIPT_ID`, `ARAPUA_SCRIPT_KIND`, `ARAPUA_SCRIPT_SCOPE`,
+  `ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_FILE_PATH` (open-file), `ARAPUA_EXIT`.
 - Rodar um script que já roda: foca a aba existente em vez de duplicar.
 - Parar: envia sinal para o processo; `stopRunScript` para todos os de tipo `run`.
 - Um worktree com script rodando sobe para a seção Active e mostra um ponto colorido na
@@ -312,9 +312,9 @@ Regras do formato:
 - `event` ∈ `session_start`, `session_end`, `busy`, `awaiting_input`, `idle`, `error`,
   `compacting`. Evento desconhecido é descartado; `event`/`kind` repetidos no metadata
   invalidam a mensagem (não vale o “último ganha”).
-- `pid` só vai no fio quando o hook rodou no **mesmo host** (gate: `AGTERM_SOCKET_PATH`
+- `pid` só vai no fio quando o hook rodou no **mesmo host** (gate: `ARAPUA_SOCKET_PATH`
   presente) e o pai resolveu; ele alimenta o sweep de liveness.
-- Emissão é no-op fora de uma superfície do app (gate `AGTERM_SURFACE_ID`).
+- Emissão é no-op fora de uma superfície do app (gate `ARAPUA_SURFACE_ID`).
 - Sinais não são autenticados: o pior caso é um badge/notificação espúria (texto é
   sanitizado e cortado do lado do app).
 - Origem que fala o protocolo nativamente reporta presença por **OSC 7501** (program
@@ -370,7 +370,7 @@ então o payload é seguro para o `printf` e para o parser.
 - `jumpToLatestUnread` (`⇧⌘U`): vai para a notificação não lida mais recente,
   selecionando worktree/aba/superfície; se a superfície não existe mais, avisa e mantém
   a seleção.
-- Som: 14 sons de sistema + 1 som próprio ("Agterm Classic") + "nunca".
+- Som: 14 sons de sistema + 1 som próprio ("arapua Classic") + "nunca".
 - Notificação de sistema (opcional): clicar nela segue o mesmo caminho de um deeplink.
 - Estado lido/não lido por notificação; "marcar todas como lidas" com contagem.
 - "Mover worktree notificado para o topo": opcional.
@@ -460,9 +460,9 @@ Aparência e interações estão em `02` § 4.2. As regras de comportamento são
   ordenando pastas antes de arquivos e comparando nomes de forma *natural* (números em
   ordem numérica). Simbolismo de link é resolvido: um link para pasta é expandível.
 - **Não** respeita `.gitignore`; mostra tudo exceto `.git`. O filtro de exclusão do
-  produto (`agtermignore`) pertence à cópia de arquivos na criação de worktree
+  produto (`arapuaignore`) pertence à cópia de arquivos na criação de worktree
   (`05` § 1.4), não ao inspetor.
-- Duplo-clique: roda o `open-file script` com `AGTERM_FILE_PATH`; se vazio, herda o
+- Duplo-clique: roda o `open-file script` com `ARAPUA_FILE_PATH`; se vazio, herda o
   script global; se ainda vazio, abre com o app padrão do sistema (e avisa quando
   nenhum app aceitou o arquivo).
 - Operações de arquivo são **atômicas**: renomear e substituir passam por um nome
@@ -493,20 +493,20 @@ monta e envia esse deeplink por um socket.
 ### 10.1 Comandos
 
 ```
-agterm open
-agterm worktree list|status|focus|run|stop|script list|archive|unarchive|delete|pin|unpin|appearance
-agterm tab      list|focus|new|rename|send|move|close
-agterm pane     list|focus|split|close|zoom|resize|equalize|window
-agterm surface  list|focus|split|close        (deprecated)
-agterm repo     list|open|worktree-new
-agterm settings general|notifications|worktrees|developer|shortcuts|scripts|updates|forges|github|repo …
-agterm socket
+arapua open
+arapua worktree list|status|focus|run|stop|script list|archive|unarchive|delete|pin|unpin|appearance
+arapua tab      list|focus|new|rename|send|move|close
+arapua pane     list|focus|split|close|zoom|resize|equalize|window
+arapua surface  list|focus|split|close        (deprecated)
+arapua repo     list|open|worktree-new
+arapua settings general|notifications|worktrees|developer|shortcuts|scripts|updates|forges|github|repo …
+arapua socket
 ```
 
 Regras:
 
-- Todo comando aceita **alvo por ID** ou usa o **contexto da sessão** (`$AGTERM_WORKTREE_ID`,
-  `$AGTERM_TAB_ID`, `$AGTERM_SURFACE_ID`), então rodar `agterm tab new` dentro de
+- Todo comando aceita **alvo por ID** ou usa o **contexto da sessão** (`$ARAPUA_WORKTREE_ID`,
+  `$ARAPUA_TAB_ID`, `$ARAPUA_SURFACE_ID`), então rodar `arapua tab new` dentro de
   uma aba cria a aba *naquele* worktree.
 - `--background` cria/executa sem roubar a seleção.
 - `--timeout` controla quanto tempo o CLI espera o app confirmar; padrão **180 s**,
@@ -547,7 +547,7 @@ Flags por comando (as que mais importam para um clone):
 
 ### 10.2 Deeplinks
 
-`agterm://<host>/<caminho>?query`. Rotas: `open`, `help`, `settings[/<seção>]`,
+`arapua://<host>/<caminho>?query`. Rotas: `open`, `help`, `settings[/<seção>]`,
 `settings/repo/<id>[/scripts]`, `repo/open`, `repo/worktree-new`,
 `worktree/<id>/<ação>[/<sub>]`, `activate?key=…`.
 
@@ -576,7 +576,7 @@ destrutivas. Quando a política não autoriza, o app pede confirmação num diá
 
 - **5 criações de worktree local gratuitas**; criação via SSH é ilimitada e gratuita.
 - Depois disso, criar worktree local exige licença ativa que cubra a versão.
-- Ativação por chave (`agterm://activate?key=…` ou campo em Settings → License), com a
+- Ativação por chave (`arapua://activate?key=…` ou campo em Settings → License), com a
   chave guardada no cofre de segredos do sistema (Keychain no original).
 - Licença é **por máquina**: a ativação registra a máquina; existe “desativar esta
   máquina” (para mover a licença) e “gerenciar máquinas” no portal do fornecedor.
@@ -612,8 +612,8 @@ destrutivas. Quando a política não autoriza, o app pede confirmação num diá
 
 ## 16. Skills e instalação auxiliar
 
-- O app instala uma **skill** (`Resources/Skills/agterm-cli.md`,
-  `agterm-deeplinks.md`) nos agentes que suportam skills, para que o agente saiba
+- O app instala uma **skill** (`Resources/Skills/arapua-cli.md`,
+  `arapua-deeplinks.md`) nos agentes que suportam skills, para que o agente saiba
   usar o CLI. É parte do produto: um agente precisa saber que pode criar abas/splits.
-- O app instala o binário do CLI (`/usr/local/bin/agterm` ou link para o binário
+- O app instala o binário do CLI (`/usr/local/bin/arapua` ou link para o binário
   embutido no app).

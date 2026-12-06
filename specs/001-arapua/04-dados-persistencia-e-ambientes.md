@@ -4,7 +4,7 @@ O app separa **três categorias** de estado persistido, e essa separação é de
 
 | Categoria | Onde vive | Por quê |
 |---|---|---|
-| **Configuração do usuário** (editável fora do app) | `$XDG_CONFIG_HOME/agterm/*.json` e `<repo>/agterm.json` | versionável, sincronizável, diff-ável |
+| **Configuração do usuário** (editável fora do app) | `$XDG_CONFIG_HOME/arapua/*.json` e `<repo>/arapua.json` | versionável, sincronizável, diff-ável |
 | **Curadoria de UI** (estado interno) | armazenamento de preferências do app (no macOS, `UserDefaults`) | interno, não é para editar à mão |
 | **Sessões do terminal** | processo `zmx` (fora do app) | sobrevive ao app |
 
@@ -12,33 +12,33 @@ O app separa **três categorias** de estado persistido, e essa separação é de
 
 ### 1.1 Configuração (XDG)
 
-Raiz: `$XDG_CONFIG_HOME/agterm` quando `XDG_CONFIG_HOME` for absoluto; senão
-`~/.config/agterm`.
+Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
+`~/.config/arapua`.
 
 | Arquivo | Conteúdo | Escrito por |
 |---|---|---|
 | `config.json` | `GlobalSettings` **cru** (sem wrapper) | o app |
 | `routes.json` | `{ "local": ["/path/..."], "remote": ["user@host:22/srv/x"] }` | o app |
-| `repos.json` | `{ "<repo-id>": RepositorySettings }` — fallback para repos sem `agterm.json` (notadamente remotos) | o app |
+| `repos.json` | `{ "<repo-id>": RepositorySettings }` — fallback para repos sem `arapua.json` (notadamente remotos) | o app |
 | `agents.json` | `{ "agents": [ { "agent": "claude", "path": null }, … ] }` — integrações instaladas (padrão ou pasta custom) | o app |
-| `config.ghostty` | config do Ghostty específica do Agterm (opcional, criada pelo usuário) | usuário (o app abre) |
-| `.relocated` | marcador de que a migração de `~/.agterm` foi concluída | migrador |
+| `config.ghostty` | config do Ghostty específica do arapua (opcional, criada pelo usuário) | usuário (o app abre) |
+| `.relocated` | marcador de que a migração de `~/.arapua` foi concluída | migrador |
 
 ### 1.2 Por repositório
 
-`<raiz-do-repo>/agterm.json` — `RepositorySettings` (scripts, open action, base ref,
+`<raiz-do-repo>/arapua.json` — `RepositorySettings` (scripts, open action, base ref,
 flags de cópia, forge, estratégia de merge). É a config que o usuário pode commitar.
 
-`<raiz-do-repo>/agtermignore` — filtro de exclusão **da cópia de arquivos na criação de
+`<raiz-do-repo>/arapuaignore` — filtro de exclusão **da cópia de arquivos na criação de
 worktree** (não é lista de arquivos escondidos do inspetor; o inspetor mostra tudo menos
 `.git`). Formato `.gitignore`. Três camadas, da menos para a mais específica, fundidas
 nessa ordem (última vence):
 
 | Camada | Caminho | Quem escreve |
 |---|---|---|
-| Global | `<config-base>/agtermignore` | usuário |
-| Base do repositório | `<base-dir-dos-worktrees>/agtermignore` | usuário |
-| Commitada | `<base-ref>:agtermignore` (lida por `git show`) | usuário, versionada |
+| Global | `<config-base>/arapuaignore` | usuário |
+| Base do repositório | `<base-dir-dos-worktrees>/arapuaignore` | usuário |
+| Commitada | `<base-ref>:arapuaignore` (lida por `git show`) | usuário, versionada |
 
 Regras: camadas vazias ou só com comentários são ignoradas; se **nenhuma** camada tiver
 um padrão efetivo, o filtro é “ausente” e a cópia volta ao caminho sem filtro; se
@@ -49,14 +49,14 @@ nada é preferível a vazar arquivo excluído) e o app avisa.
 
 | Caminho | Papel |
 |---|---|
-| `~/.agterm/repos/<nome-do-repo>/<branch>/` | **diretório base padrão** onde os worktrees são criados |
-| `~/.agterm/.backup/` | snapshot dos arquivos legados antes da migração |
-| `~/.agterm/settings.json` | legado (lido uma vez pela migração) |
-| `~/.agterm/sidebar.json` | legado (lido uma vez) |
-| `~/.agterm/layouts.json` | legado (lido uma vez) |
-| `~/.agterm/ghostty.config` | legado (lido uma vez) |
+| `~/.arapua/repos/<nome-do-repo>/<branch>/` | **diretório base padrão** onde os worktrees são criados |
+| `~/.arapua/.backup/` | snapshot dos arquivos legados antes da migração |
+| `~/.arapua/settings.json` | legado (lido uma vez pela migração) |
+| `~/.arapua/sidebar.json` | legado (lido uma vez) |
+| `~/.arapua/layouts.json` | legado (lido uma vez) |
+| `~/.arapua/ghostty.config` | legado (lido uma vez) |
 
-Observação: o diretório de trabalho dos worktrees continua em `~/.agterm/repos`
+Observação: o diretório de trabalho dos worktrees continua em `~/.arapua/repos`
 mesmo depois de a configuração ir para XDG. Não é um lugar de config.
 
 ### 1.4 Estado de UI (preferências)
@@ -90,7 +90,7 @@ lastCloneLocationPath
 ```
 
 > No Linux, o equivalente natural é um `state.json` único em
-> `$XDG_STATE_HOME/agterm/` (ou dconf). Recomendação: **um arquivo JSON único**, para
+> `$XDG_STATE_HOME/arapua/` (ou dconf). Recomendação: **um arquivo JSON único**, para
 > que o clone tenha apenas 2 lugares (config + estado).
 
 ## 2. Esquemas
@@ -116,7 +116,7 @@ Campos agrupados por assunto (todos com default; ausência = default):
 | Atalhos | `shortcutOverrides: { "<shortcutID>": { key, modifiers, enabled } }`, `globalToggleVisibilityHotkey` |
 | Scripts | `globalScripts: [ScriptDefinition]`, `openFileScript` |
 
-### 2.2 `RepositorySettings` (`agterm.json` / `repos.json`)
+### 2.2 `RepositorySettings` (`arapua.json` / `repos.json`)
 
 ```
 setupScript: string        archiveScript: string     deleteScript: string
@@ -202,27 +202,27 @@ ambiente**, então são contrato público (e sofrem URL-encoding nos deeplinks).
 
 | Variável | Conteúdo |
 |---|---|
-| `AGTERM_REPO_ID` | ID do repositório (deprecado, mas presente) |
-| `AGTERM_WORKTREE_ID` | ID do worktree |
-| `AGTERM_TAB_ID` | ID da aba |
-| `AGTERM_SURFACE_ID` | ID da superfície — também o **gate** de emissão de OSC de presença |
-| `AGTERM_WORKTREE_PATH` | caminho do working dir |
-| `AGTERM_ROOT_PATH` | caminho da raiz do repositório |
-| `AGTERM_SOCKET_PATH` | caminho do socket do app (usado pelos hooks; deprecado para usuários) |
+| `ARAPUA_REPO_ID` | ID do repositório (deprecado, mas presente) |
+| `ARAPUA_WORKTREE_ID` | ID do worktree |
+| `ARAPUA_TAB_ID` | ID da aba |
+| `ARAPUA_SURFACE_ID` | ID da superfície — também o **gate** de emissão de OSC de presença |
+| `ARAPUA_WORKTREE_PATH` | caminho do working dir |
+| `ARAPUA_ROOT_PATH` | caminho da raiz do repositório |
+| `ARAPUA_SOCKET_PATH` | caminho do socket do app (usado pelos hooks; deprecado para usuários) |
 
 ### 4.2 Exportadas para scripts
 
 | Variável | Conteúdo |
 |---|---|
-| `AGTERM_SCRIPT_ID` | UUID do script |
-| `AGTERM_SCRIPT_KIND` | `run`/`test`/… |
-| `AGTERM_SCRIPT_SCOPE` | `repo`/`global` |
-| `AGTERM_BLOCKING_SCRIPT` | `1` quando é setup/archive/delete |
-| `AGTERM_FILE_PATH` | caminho do arquivo (open-file script) |
-| `AGTERM_EXIT` | exit code, quando aplicável |
-| `AGTERM_SHELL_PATH`, `AGTERM_SHELL_PATH_FILE` | shell detectado / arquivo |
-| `AGTERM_CLI_PATH` | caminho do binário do CLI |
-| `AGTERM_LOG_ACTIONS` | liga log detalhado de dispatch |
+| `ARAPUA_SCRIPT_ID` | UUID do script |
+| `ARAPUA_SCRIPT_KIND` | `run`/`test`/… |
+| `ARAPUA_SCRIPT_SCOPE` | `repo`/`global` |
+| `ARAPUA_BLOCKING_SCRIPT` | `1` quando é setup/archive/delete |
+| `ARAPUA_FILE_PATH` | caminho do arquivo (open-file script) |
+| `ARAPUA_EXIT` | exit code, quando aplicável |
+| `ARAPUA_SHELL_PATH`, `ARAPUA_SHELL_PATH_FILE` | shell detectado / arquivo |
+| `ARAPUA_CLI_PATH` | caminho do binário do CLI |
+| `ARAPUA_LOG_ACTIONS` | liga log detalhado de dispatch |
 
 ### 4.3 Lidas do ambiente
 
@@ -237,11 +237,11 @@ Não são sugestões — o app sobrescreve o que o shell do usuário tentar expo
 | Variável | Por quê |
 |---|---|
 | `ZMX_DIR` | prende a sessão ao mesmo diretório de sockets que o *probe* de caminho validou; se o `.zshrc` reexportar outro valor, o socket estoura `sun_path` e o attach falha |
-| `PATH` | prefixa o diretório do CLI empacotado, para que `agterm` dentro do terminal resolva o CLI, e não o binário do app |
+| `PATH` | prefixa o diretório do CLI empacotado, para que `arapua` dentro do terminal resolva o CLI, e não o binário do app |
 
-Os IDs (`AGTERM_REPO_ID`, `AGTERM_WORKTREE_ID`) vão **percent-encoded** (conjunto
+Os IDs (`ARAPUA_REPO_ID`, `ARAPUA_WORKTREE_ID`) vão **percent-encoded** (conjunto
 `urlPathAllowed` menos `/`), porque podem carregar caminho com espaço/acento e são o
-mesmo valor que aparece no CLI e nos deeplinks. `AGTERM_SOCKET_PATH` só é exportado
+mesmo valor que aparece no CLI e nos deeplinks. `ARAPUA_SOCKET_PATH` só é exportado
 quando o socket do app existe.
 
 ## 5. Regras de robustez (copiar no clone)
@@ -272,7 +272,7 @@ quando o socket do app existe.
 
 | Migração | O que fez |
 |---|---|
-| Relocação `~/.agterm` → XDG | split de `settings.json` em `config.json` + `routes.json` + `repos.json`, pins dobrados na sidebar, backup dos arquivos antigos |
+| Relocação `~/.arapua` → XDG | split de `settings.json` em `config.json` + `routes.json` + `repos.json`, pins dobrados na sidebar, backup dos arquivos antigos |
 | Sidebar → blob + v2 | moveu pin/ordem/arquivamento para `sidebarState`, com `schemaVersion` |
 | Layouts v1 → v2 | layout plano por aba → topologia de painéis (árvore + panes + abas) |
 | IDs por path | re-chaveou repos, worktrees, settings e layouts quando o formato de ID mudou (gh-764) |
