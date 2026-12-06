@@ -18,7 +18,7 @@ pub fn terminal_view(grid: &Grid, font_size: f32) -> impl IntoElement {
         .w_full()
         .min_h(px(0.0))
         .overflow_hidden()
-        .p_2()
+        .p(px(theme::TERMINAL_PADDING))
         .font_family("monospace")
         .text_size(px(font_size))
         .line_height(px(font_size * theme::TERMINAL_LINE_RATIO));

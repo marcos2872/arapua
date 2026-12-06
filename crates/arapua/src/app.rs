@@ -1060,12 +1060,20 @@ pub fn open(cx: &mut App) {
 /// Converte a área do painel em células, com a métrica da fonte atual.
 ///
 /// A largura da célula é aproximada (0,6 em) porque a UI não mede o avanço real da fonte
-/// monoespaçada; o arredondamento para baixo evita a última coluna quebrar linha.
+/// monoespaçada. Desconta o padding interno do terminal; se sobrar 1 coluna de folga o app
+/// desenha além da área e o `overflow_hidden` corta a última coluna (números truncados).
 fn grid_size(width: f32, height: f32, font_size: f32) -> (u16, u16) {
+    let padding = theme::TERMINAL_PADDING * 2.0;
     let cell_width = (font_size * 0.6).max(1.0);
     let cell_height = (font_size * theme::TERMINAL_LINE_RATIO).max(1.0);
-    let cols = (width / cell_width).floor().max(1.0).min(u16::MAX as f32) as u16;
-    let rows = (height / cell_height).floor().max(1.0).min(u16::MAX as f32) as u16;
+    let cols = ((width - padding) / cell_width)
+        .floor()
+        .max(1.0)
+        .min(u16::MAX as f32) as u16;
+    let rows = ((height - padding) / cell_height)
+        .floor()
+        .max(1.0)
+        .min(u16::MAX as f32) as u16;
     (cols, rows)
 }
 
@@ -1211,7 +1219,7 @@ mod tests {
     #[test]
     fn grid_size_converte_pixels_em_celulas() {
         // 10 px de fonte: célula de 6 px de largura e 14 px de altura (ratio 1.4).
-        assert_eq!(grid_size(600.0, 300.0, 10.0), (100, 21));
+        assert_eq!(grid_size(616.0, 316.0, 10.0), (100, 21));
     }
 
     #[test]
@@ -1222,7 +1230,7 @@ mod tests {
 
     #[test]
     fn grid_size_arredonda_para_baixo() {
-        // 59 px não cabem uma coluna de 6 px extra.
-        assert_eq!(grid_size(59.0, 14.0, 10.0), (9, 1));
+        // 59 px menos 16 de padding = 43 px: cabem 7 colunas de 6 px.
+        assert_eq!(grid_size(59.0, 14.0, 10.0), (7, 1));
     }
 }

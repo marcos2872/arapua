@@ -48,6 +48,8 @@ pub const TERMINAL_LINE_RATIO: f32 = 1.4;
 
 /// Largura padrão da sidebar.
 pub const SIDEBAR_WIDTH: f32 = 260.0;
+/// Padding interno do terminal, em pixels (usado no desenho e no cálculo de colunas).
+pub const TERMINAL_PADDING: f32 = 8.0;
 /// Largura mínima da sidebar.
 pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
 /// Largura máxima da sidebar.
