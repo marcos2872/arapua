@@ -5,7 +5,7 @@
 //! o `update` devolve `Command`s que o `Root` encaminha.
 
 use core_state::{
-    Axis, Bucket, Command, Direction, Event, Layout, Pane, RepoId, RepoKind, State, TabId,
+    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, State, TabId,
     WorktreeEntry, WorktreeId, update,
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
@@ -52,8 +52,10 @@ pub struct Root {
     dialog: Option<Dialog>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
-    /// Tamanho medido de cada painel (pixels → células), preenchido no layout.
-    pending_sizes: Rc<RefCell<HashMap<u64, (u16, u16)>>>,
+    /// Área medida de cada painel, em pixels (para medir célula sob o mouse).
+    pane_bounds: Rc<RefCell<HashMap<u64, gpui::Bounds<gpui::Pixels>>>>,
+    /// Seleção de texto na aba.
+    selection: Option<Selection>,
     /// Largura atual da sidebar (arrastável).
     sidebar_width: f32,
     /// Arrasto do divisor da sidebar: última posição X.
@@ -91,7 +93,8 @@ impl Root {
             focus: cx.focus_handle(),
             dialog: None,
             terminals: HashMap::new(),
-            pending_sizes: Rc::new(RefCell::new(HashMap::new())),
+            pane_bounds: Rc::new(RefCell::new(HashMap::new())),
+            selection: None,
             sidebar_width: theme::SIDEBAR_WIDTH,
             sidebar_drag: None,
             blink_start: std::time::Instant::now(),
@@ -387,6 +390,23 @@ impl Root {
         if self.dialog.is_some() {
             self.dialog_key(&event.keystroke, cx);
             return;
+        }
+
+        // Copiar/colar do terminal. O backend não reporta Shift, então aceitamos também Ctrl+C
+        // quando há seleção (sem seleção, Ctrl+C continua indo para o shell como SIGINT).
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.control {
+            match keystroke.key.as_str() {
+                "c" if keystroke.modifiers.shift || self.selection.is_some() => {
+                    self.copy_selection(cx);
+                    return;
+                }
+                "v" if keystroke.modifiers.shift => {
+                    self.paste_clipboard(cx);
+                    return;
+                }
+                _ => {}
+            }
         }
 
         let Some(bytes) = terminal::key_to_bytes(&chord_of(&event.keystroke)) else {
@@ -1089,15 +1109,24 @@ impl Root {
     /// Os dois precisam ter o mesmo tamanho: TUIs (pi, lazydocker, btop) desenham com
     /// posicionamento absoluto e qualquer divergência quebra as molduras.
     fn apply_pending_sizes(&mut self) {
-        if self.pending_sizes.borrow().is_empty() {
+        if self.pane_bounds.borrow().is_empty() {
             return;
         }
 
         let sizes: Vec<(u64, (u16, u16))> = self
-            .pending_sizes
+            .pane_bounds
             .borrow()
             .iter()
-            .map(|(pane, size)| (*pane, *size))
+            .map(|(pane, bounds)| {
+                (
+                    *pane,
+                    grid_size(
+                        f32::from(bounds.size.width),
+                        f32::from(bounds.size.height),
+                        self.font_size,
+                    ),
+                )
+            })
             .collect();
 
         for pane in self.state.layout.panes() {
@@ -1117,10 +1146,113 @@ impl Root {
         }
     }
 
+    /// Célula (linha, coluna) sob uma posição do mouse, no painel dado.
+    fn cell_at(&self, pane: PaneId, position: gpui::Point<gpui::Pixels>) -> Option<(u16, u16)> {
+        let bounds = *self.pane_bounds.borrow().get(&pane.get())?;
+        let cell_w = (self.font_size * 0.6).max(1.0);
+        let cell_h = (self.font_size * theme::TERMINAL_LINE_RATIO).max(1.0);
+        let x = f32::from(position.x - bounds.origin.x) - theme::TERMINAL_PADDING;
+        let y = f32::from(position.y - bounds.origin.y) - theme::TERMINAL_PADDING;
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        Some(((y / cell_h).floor() as u16, (x / cell_w).floor() as u16))
+    }
+
+    /// Texto da seleção atual, preservando as quebras de linha.
+    fn selection_text(&mut self) -> Option<String> {
+        let Selection {
+            tab,
+            anchor: inicio,
+            end: fim,
+        } = self.selection?;
+        let (inicio, fim) = if inicio <= fim {
+            (inicio, fim)
+        } else {
+            (fim, inicio)
+        };
+        let grid = self.terminal_for(tab).grid();
+
+        let mut text = String::new();
+        for (linha, cells) in grid.lines.iter().enumerate() {
+            let linha = linha as u16;
+            if linha < inicio.0 || linha > fim.0 {
+                continue;
+            }
+            let de = if linha == inicio.0 { inicio.1 } else { 0 };
+            let ate = if linha == fim.0 {
+                fim.1.min(cells.len().saturating_sub(1) as u16)
+            } else {
+                cells.len().saturating_sub(1) as u16
+            };
+            let mut trecho = String::new();
+            for cell in cells
+                .iter()
+                .take(usize::from(ate) + 1)
+                .skip(usize::from(de))
+            {
+                if cell.text.is_empty() {
+                    trecho.push(' ');
+                } else {
+                    trecho.push_str(&cell.text);
+                }
+            }
+            text.push_str(trecho.trim_end());
+            if linha < fim.0 {
+                text.push('\n');
+            }
+        }
+
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.selection_text() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let Some(tab) = self.focused_tab() else {
+            return;
+        };
+        let terminal = self.terminal_for(tab);
+        terminal.write(text.as_bytes());
+        terminal.scroll_to_bottom();
+    }
+
     fn pane_content(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
         let pane_id = pane.id;
-        let focus = cx.listener(move |this, _, _, cx| {
+        let focus = cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
             this.dispatch(Event::FocusPane(pane_id), cx);
+            // Clique inicia uma nova seleção (arrastar amplia em on_mouse_move).
+            if let Some(cell) = this.cell_at(pane_id, event.position)
+                && let Some(tab) = this.state.layout.pane(pane_id).and_then(|p| p.selected)
+            {
+                this.selection = Some(Selection {
+                    tab,
+                    anchor: cell,
+                    end: cell,
+                });
+            }
+        });
+        let drag = cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+            if event.pressed_button != Some(gpui::MouseButton::Left) {
+                return;
+            }
+            let Some(selection) = this.selection else {
+                return;
+            };
+            if let Some(cell) = this.cell_at(pane_id, event.position) {
+                this.selection = Some(Selection {
+                    end: cell,
+                    ..selection
+                });
+                cx.notify();
+            }
         });
 
         let content = match pane.selected {
@@ -1130,7 +1262,19 @@ impl Root {
                 let focused = self.state.focused == Some(pane.id);
                 // Pisca de 530 ms, como o Ghostty; só quando o app pediu (DECSCUSR).
                 let blink_on = (self.blink_start.elapsed().as_millis() / 530).is_multiple_of(2);
-                terminal_view(&grid, self.font_size, focused, blink_on).into_any_element()
+                let selection =
+                    self.selection
+                        .filter(|selection| selection.tab == tab)
+                        .map(|selection| {
+                            let ((r0, c0), (r1, c1)) = (selection.anchor, selection.end);
+                            if (r0, c0) <= (r1, c1) {
+                                (r0, c0, r1, c1)
+                            } else {
+                                (r1, c1, r0, c0)
+                            }
+                        });
+                terminal_view(&grid, self.font_size, focused, blink_on, selection)
+                    .into_any_element()
             }
             None => div()
                 .flex()
@@ -1143,9 +1287,8 @@ impl Root {
                 .into_any_element(),
         };
 
-        let sizes = self.pending_sizes.clone();
+        let bounds_map = self.pane_bounds.clone();
         let measured = pane_id.get();
-        let font_size = self.font_size;
         div()
             .flex()
             .flex_1()
@@ -1154,6 +1297,7 @@ impl Root {
             .bg(rgb(theme::TERMINAL_BG))
             .cursor_text()
             .on_mouse_down(gpui::MouseButton::Left, focus)
+            .on_mouse_move(drag)
             .child(content)
             .on_scroll_wheel(
                 cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
@@ -1184,18 +1328,19 @@ impl Root {
             .on_children_prepainted(move |bounds, _, _| {
                 // O conteúdo do painel é o último filho pintado: a área dele é a grade.
                 if let Some(bounds) = bounds.last() {
-                    sizes.borrow_mut().insert(
-                        measured,
-                        grid_size(
-                            f32::from(bounds.size.width),
-                            f32::from(bounds.size.height),
-                            font_size,
-                        ),
-                    );
+                    bounds_map.borrow_mut().insert(measured, *bounds);
                 }
             })
             .into_any_element()
     }
+}
+
+/// Seleção de texto: aba, âncora e extremidade, em (linha, coluna).
+#[derive(Debug, Clone, Copy)]
+struct Selection {
+    tab: TabId,
+    anchor: (u16, u16),
+    end: (u16, u16),
 }
 
 /// Converte o `Keystroke` do GPUI no chord puro que a crate `terminal` entende.

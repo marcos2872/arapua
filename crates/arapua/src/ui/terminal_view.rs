@@ -29,6 +29,7 @@ pub fn terminal_view(
     font_size: f32,
     focused: bool,
     blink_on: bool,
+    selection: Option<(u16, u16, u16, u16)>,
 ) -> impl IntoElement {
     let mut view = div()
         .flex()
@@ -42,12 +43,18 @@ pub fn terminal_view(
         .text_size(px(font_size))
         .line_height(px(font_size * theme::TERMINAL_LINE_RATIO));
 
-    for line in &grid.lines {
+    for (row, line) in grid.lines.iter().enumerate() {
         let shape = grid.cursor.map(|cursor| {
             let pisca_apagado = cursor.blinking && !blink_on;
             (cursor.shape, pisca_apagado)
         });
-        view = view.child(line_view(line, font_size, focused, shape));
+        view = view.child(line_view(
+            line,
+            font_size,
+            focused,
+            shape,
+            selection.map(|(r0, c0, r1, c1)| (row as u16, r0, c0, r1, c1)),
+        ));
     }
 
     view
@@ -58,6 +65,7 @@ fn line_view(
     font_size: f32,
     focused: bool,
     cursor_shape: Option<(CursorShape, bool)>,
+    selection: Option<(u16, u16, u16, u16, u16)>,
 ) -> Div {
     // Célula vazia no fim da linha não precisa desenhar espaço — mas o cursor precisa.
     let mut end = cells.len();
@@ -78,13 +86,20 @@ fn line_view(
     let mut run = String::new();
     let mut run_style: Option<Style> = None;
 
-    for cell in &cells[..end] {
+    for (col, cell) in cells[..end].iter().enumerate() {
         let style = Style {
             fg: cell.fg.map(terminal::Rgb::hex),
             bg: cell.bg.map(terminal::Rgb::hex),
             attrs: cell.attrs,
             cursor: cell.cursor && focused,
             cursor_shape: cursor_shape.unwrap_or((CursorShape::Block, false)),
+            selected: selection.is_some_and(|(row, r0, c0, r1, c1)| {
+                let col = col as u16;
+                row > r0 && row < r1
+                    || (row == r0 && row == r1 && col >= c0 && col <= c1)
+                    || (row == r0 && col >= c0)
+                    || (row == r1 && col <= c1)
+            }),
         };
         let text = if cell.text.is_empty() {
             " "
@@ -118,6 +133,7 @@ struct Style {
     attrs: Attributes,
     cursor: bool,
     cursor_shape: (CursorShape, bool),
+    selected: bool,
 }
 
 fn span(text: &str, style: Style) -> impl IntoElement {
@@ -156,6 +172,10 @@ fn span(text: &str, style: Style) -> impl IntoElement {
     let mut span = div()
         .text_color(rgb(fg))
         .child(SharedString::from(text.to_owned()));
+
+    if style.selected && !style.cursor {
+        bg = Some(theme::SELECTION_BG);
+    }
 
     if let Some(bg) = bg {
         span = span.bg(rgb(bg));
