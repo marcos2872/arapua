@@ -70,6 +70,7 @@ ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar p
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
 ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts
                                           # abre a camada de UI para screenshot
+ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badges, popover)
 ARAPUA_PROFILE=1 make dev                 # imprime o tempo de cada quadro no stderr
 ```
 
@@ -202,6 +203,43 @@ Ação destrutiva vinda de link (apagar worktree) pede confirmação em diálogo
 ```json
 { "automatedActionPolicy": "cliOnly" }   // cliOnly (padrão) | never | always
 ```
+
+## 2.4 Agentes: presença e notificações
+
+O badge e a notificação vêm de `OSC 3008`/`OSC 7501` no stream da aba — nada de socket. Quem emite é
+o hook do agente, instalado por agente:
+
+```sh
+./target/debug/arapua agents list                # agente, estado, arquivo (TSV)
+./target/debug/arapua agents install              # instala os quatro (claude, codex, opencode, pi)
+./target/debug/arapua agents install claude       # só um
+./target/debug/arapua agents remove claude        # tira só o que é nosso
+```
+
+| Agente | Arquivo | Mecanismo |
+|---|---|---|
+| Claude | `~/.claude/settings.json` | hooks por evento (JSON) |
+| Codex | `~/.codex/hooks.json` | hooks por evento (JSON); o Codex pede confiança em `/hooks` na primeira vez |
+| OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS |
+| Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
+
+Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arapua-managed-hook`):
+é por ele que a instalação é podável e o `remove` não toca no que é de terceiro. O script emissor
+fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o
+tty= -p $PPID`), nunca em stdout — o agente engole stdout.
+
+Conferir à mão, dentro de uma aba do app:
+
+```sh
+printf '\033]3008;start=teste;event=awaiting_input\033\\' > /dev/$(ps -o tty= -p $$ | tr -d ' ')
+printf '\033]7501;blocked\007'                                  # status de programa
+```
+
+O primeiro acende o badge (e a linha sobe para a seção `ativas`); o segundo faz o mesmo pelo canal
+do `OSC 7501`, que não tem id de agente (só o ponto de estado). As chaves que ligam/desligam isso
+estão em `config.json` (`agentPresenceBadgesEnabled`, `inAppNotificationsEnabled`,
+`muteNotificationsForActiveSurface`, `richAgentNotificationsEnabled`,
+`notificationRetentionLimit`) e ainda não têm linha na tela de Configurações.
 
 ## 3. Qualidade antes de commitar
 

@@ -273,6 +273,9 @@ consiste em escrever hooks/plugins no diretório de configuração do agente:
 
 - O instalador é **idempotente** e **podável**: remove duplicatas antigas e preserva
   hooks que não são dele (reconhecimento por "ownership" do comando).
+- **Neste clone**: a fase 6 entrega quatro deles — Claude e Codex (hooks em JSON, marcador
+  `arapua-managed-hook`) e OpenCode e Pi (plugin/extensão TS própria) — via
+  `arapua agents list|install|remove`. Os outros sete entram com o mesmo instalador.
 - Desinstalar remove apenas o que o app escreveu.
 - Cada agente tem uma grade de **capacidades** que indica o que ele suporta:
   badge de atividade, badge ocioso, badge "precisa de input", detecção de erro,

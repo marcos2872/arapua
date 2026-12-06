@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (48 testes, `crates/core-state/src/event.rs`)
+## core-state (75 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -41,6 +41,14 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba`, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
 | Maior id percorre a árvore inteira | `maior_id_percorre_a_arvore_inteira` |
 
+| Presença: `start`/`end` do `3008`, `event`/`pid`, `kind=notify` com base64, campo repetido e agente inválido descartados | `agente::tests::{start_sem_evento_e_session_start, end_marca_fim_e_traz_pid, evento_desconhecido_e_descartado, campo_repetido_invalida_a_mensagem, agente_fora_do_formato_e_descartado, notify_rico_decodifica_titulo_e_corpo, notify_sem_titulo_ou_com_base64_torto_e_descartado}` |
+| Presença: base64 e sanitização (limites de 160/1000 escalares, sem caractere de controle) | `agente::tests::{base64_vai_e_volta, sanitizar_corta_e_troca_controle}` |
+| Presença: criar/trocar/remover registro, `error` pegajoso até turno novo ou foco, `7501` só notifica na mudança | `agente::tests::{presenca_cria_troca_e_remove_o_registro, erro_e_pegajoso_ate_turno_novo_ou_foco, status_de_programa_notifica_so_na_mudanca, status_desconhecido_e_descartado}` |
+| Presença: liveness poupa quem não tem pid; registro inválido do disco é descartado; atenção só para aguardando/erro | `agente::tests::{liveness_poupa_quem_nao_tem_pid, registro_invalido_do_disco_e_descartado, precisa_de_atencao_so_para_aguardando_e_erro}` |
+| Notificações: carrinho do `OSC 9` × notify rico (0,5 s nos dois sentidos), ConEmu não é notificação | `notificacoes::tests::{osc9_espera_meio_segundo_antes_de_disparar, notify_rico_descarta_o_osc9_do_mesmo_evento, depois_do_rico_o_osc9_fica_calado_por_meio_segundo, osc9_em_formato_conemu_nao_e_notificacao}` |
+| Notificações: retenção por worktree (poda e ilimitado), lido/não lido, mais recente não lida | `notificacoes::tests::{retencao_poda_a_worktree_e_poupa_as_outras, ilimitado_nao_poda, lidas_e_nao_lidas_por_worktree, ultima_nao_lida_e_a_mais_recente}` |
+| Notificações: fechar aba/worktree tira do histórico, intervalo de 3 s do `7501`, texto sanitizado | `notificacoes::tests::{fechar_aba_e_apagar_worktree_tiram_do_historico, osc7501_tem_intervalo_de_tres_segundos, texto_de_fora_e_sanitizado_e_truncado}` |
+
 ## git-repo (8 testes, `crates/git-repo/src/lib.rs`)
 
 | Funcionalidade | Teste |
@@ -52,7 +60,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (47 testes, `crates/terminal/src/`)
+## terminal (49 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -91,11 +99,14 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Terminal completo: shell roda comando e mostra saída | `tests::terminal_completo_executa_comando_e_mostra_saida` |
 | Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
+| Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 46 testes)
+## arapua (binário, 51 testes)
 
 | Funcionalidade | Teste |
 |---|---|
+| Chaves de agente e notificação ida e volta; retenção inválida cai no padrão e `0` é ilimitado | `settings::tests::{chaves_de_agente_e_notificacao_vao_e_voltem, retencao_invalida_cai_no_padrao_e_zero_e_ilimitado}` |
+| Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate, OpenCode escolhe `plugin/`/`plugins/` | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_gate, opencode_usa_o_diretorio_que_existe}` |
 | Todo atalho padrão é um chord válido, sem repetição, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
@@ -116,7 +127,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 
-## persistence (29 testes, `crates/persistence/src/`)
+## persistence (37 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -127,6 +138,10 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Escrita atômica cria diretório, não deixa `.tmp` e preserva symlink | `arquivo::tests::{escrita_cria_o_diretorio_e_troca_o_conteudo, escrita_preserva_symlink_de_dotfiles, escrita_json_ida_e_volta}` |
 | `state.json`: ida e volta, registro ruim descartado, campo desconhecido ignorado, futura só lê | `estado::tests::{ida_e_volta_completa, registro_que_nao_decodifica_e_descartado_sem_derrubar_o_arquivo, campo_desconhecido_e_ignorado, versao_mais_nova_nao_pode_ser_regravada, arquivo_corrompido_avisa_e_preserva_os_bytes, arquivo_ausente_vem_como_padrao_grauavel}` |
 | `routes.json`: ida e volta, chave ausente/desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
+
+| `agents.json`: ida e volta, instalar é idempotente, remover tira o agente, registro ruim descartado | `agentes::tests::agents_json_ida_e_volta_e_registro_ruim_descartado` |
+| Hooks em JSON: instalar em arquivo vazio, instalar duas vezes, preserva terceiro, poda versão antiga | `agentes::tests::{instala_em_arquivo_novo_e_e_idempotente, preserva_hook_de_terceiro_e_chaves_desconhecidas, poda_duplicata_de_versao_antiga}` |
+| Hooks em JSON: `remove` só tira o nosso, JSON inválido é erro sem escrever, três estados de instalação, comando com marcador | `agentes::tests::{remove_so_o_que_e_nosso, json_invalido_e_erro_sem_texto_novo, estado_distingue_instalado_de_atualizado_e_de_ausente, comando_leva_o_marcador_e_o_script}` |
 
 ## sessions (36 testes, `crates/sessions/src/`)
 
@@ -181,7 +196,10 @@ de nomes longos, abrir/fechar worktree de verdade no git.
   tecla + modificadores (2 testes) e a sequência de bytes é coberta em `screen` (6 testes).
 - Pintura da grade (`ui/terminal_view.rs`) depende de `Window` + `TextSystem`: a posição de cada
   trecho é `coluna × largura` (sem avanço natural do texto), validada por screenshot.
-- Presença de agente (fase 6) ainda não existe — não há o que cobrir.
+- A UI de presença (badge na linha e na aba, seção `ativas`, popover) depende de janela: validada
+  por screenshot com `ARAPUA_UI_DEMO_AGENTES=1`.
+- O despacho `sessions::Evento` → `Event` no `Root::sinal` (aba viva e aba dormente) roda no laço de
+  quadro e não é testado: a crate do binário não roda sem display.
 - O despacho do socket dentro do `Root` (tradução `Acao` → `Event`) roda no laço de quadro: é
   validado à mão com o app aberto (`arapua tab new`, `arapua tab list`, deeplink `settings`), não
   por teste — a crate do binário não roda sem display.

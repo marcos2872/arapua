@@ -31,16 +31,16 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 264):
+Testes individualizados (`make test` roda os 306):
 
 ```sh
 cargo test -p control               # socket, protocolo, deeplinks, CLI, política (50)
-cargo test -p core-state            # estado, layout, eventos, nomes (48)
+cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (75)
 cargo test -p git-repo              # worktrees com git real (8)
-cargo test -p persistence           # XDG, leitura tolerante, escrita atômica, state.json (29)
+cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (37)
 cargo test -p sessions              # zmx, frames do socket, OSC (36)
-cargo test -p terminal              # PTY, grade, paleta, teclado (47)
-cargo test -p arapua                # métrica da grade, tema, configuração, atalhos, Sobre (46)
+cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (49)
+cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (51)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -54,6 +54,7 @@ ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspe
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
 ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
 ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts   # camada de UI para screenshot
+ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, `ativas`, popover)
 ```
 
 Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo o patch do
@@ -94,13 +95,14 @@ Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
 | `main.rs` | despacho por `argv`: subcomando/URL é o CLI (`control::cli`), sem argumento é a janela; boot do `Application` |
 | `app.rs` | `Root`: dono do `State`, das telas, dos terminais e dos arrastos (≈2k linhas — é o arquivo grande do repo) |
 | `app/controle.rs` | filho de `app`: atende o socket, traduz `control::Acao` → `core_state::Event` e monta o env `ARAPUA_*` das sessões |
+| `agente.rs` | instalador dos agentes (`arapua agents`): script `sh`, plugin do OpenCode, extensão do Pi e o merge nos JSON de hook |
 | `actions.rs` | ações de teclado (`actions!` do GPUI), sem payload |
 | `keymap.rs` | registro dos atalhos: nome, rótulo, chord padrão, `apply`/`resolve` |
 | `settings.rs` | preferências: leitura/escrita do JSON (sem serde) e limites de cada valor |
 | `about.rs` | dados do Sobre, vindos do `Cargo.toml` (`CARGO_PKG_*`) |
 | `theme.rs` | `Palette` escura/clara, medidas e pilha de fontes — única fonte de cor e medida |
 | `assets.rs` | `AssetSource` que serve os SVGs embutidos (`assets/icons/*.svg`) |
-| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `chip`, `icon`, `icon_button`, `status_bar`, `tooltip` |
+| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `chip`, `icon`, `icon_button`, `status_bar`, `tooltip`, `agent_badge`, `notifications` |
 
 Fluxo de dados (contrato de `specs/001-arapua/plan.md`):
 
@@ -155,6 +157,16 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   sem argumento abre a janela. O CLI monta um deeplink e o manda pelo socket
   `$XDG_RUNTIME_DIR/arapua/pid-<pid>`; o `Root` drena no laço de 8 ms (`atender_controle`) e
   responde na mesma conexão. Um pedido que não cabe numa URL não cabe no CLI.
+- **Agentes e notificações (fase 6)**: presença vem do stream (`OSC 3008`/`OSC 7501`) lido pelo
+  mesmo scanner da aba dormente; o modelo mora em `core-state::agente` (por aba, `Tab.agents` no
+  `state.json`, gravado no flush do quit) e as notificações em `core-state::notificacoes` (memória do
+  processo: quatro fontes, carrinho de 0,5 s entre `OSC 9` e notify rico, retenção por worktree,
+  lido/não lido). `Root::sinal` é a única tradução `sessions::Evento` → `Event`, usada pela aba viva
+  e pela dormente. Badge, seção `ativas` e popover ficam em `ui/agent_badge` e `ui/notifications`.
+- **Hooks de agente**: `arapua agents list|install|remove` (em `main.rs`, antes do GPUI) escreve o
+  script em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e instala em Claude/Codex (JSON com hooks,
+  podável pelo marcador `arapua-managed-hook`) e em OpenCode/Pi (módulo TS nosso). O hook escreve no
+  **tty do processo pai**, nunca em stdout.
 - **Sessão recebe `ARAPUA_*`** (`terminal_for` → `app/controle.rs::ambiente_da_sessao`):
   `ARAPUA_TAB_ID`, `ARAPUA_SURFACE_ID`, `ARAPUA_WORKTREE_ID` (caminho percent-encoded),
   `ARAPUA_WORKTREE_PATH`, `ARAPUA_REPO_ID`, `ARAPUA_ROOT_PATH`, `ARAPUA_SOCKET_PATH`,
