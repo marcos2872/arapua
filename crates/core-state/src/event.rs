@@ -342,13 +342,20 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                     .or_else(|| layout.panes().first().map(|pane| pane.id));
 
                 match restauracao.worktree {
-                    Some(worktree) => {
-                        state.layouts.insert(worktree, layout);
-                    }
-                    None => {
+                    // Layout de worktree ativa mora em `State::layout`, não no mapa: senão a
+                    // restauração guardaria o layout certo no lugar que ninguém desenha.
+                    Some(worktree) if state.selected_worktree == Some(worktree) => {
                         state.layout = layout;
                         state.focused = foco;
                     }
+                    Some(worktree) => {
+                        state.layouts.insert(worktree, layout);
+                    }
+                    None if state.selected_worktree.is_none() => {
+                        state.layout = layout;
+                        state.focused = foco;
+                    }
+                    None => {}
                 }
 
                 state.avancar_para(maior);
@@ -1145,6 +1152,35 @@ mod tests {
 
     // ---- restauração de layout (fase 4) ----
 
+    /// Abre `/tmp/api` e carrega a worktree principal; devolve o id dela.
+    fn worktree_carregada(state: &mut State) -> WorktreeId {
+        let comandos = update(
+            state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/api"),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &comandos[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            outro => panic!("esperava LoadWorktrees, veio {outro:?}"),
+        };
+        update(
+            state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![WorktreeEntry {
+                    name: "main".to_owned(),
+                    path: PathBuf::from("/tmp/api"),
+                    branch: Some("main".to_owned()),
+                    is_main: true,
+                }],
+            },
+        );
+
+        state.repositories[0].worktrees[0].id
+    }
+
     fn arvore_restaurada() -> Layout {
         let um = Tab::new(TabId::from_raw(10), "bash");
         let dois = Tab::new(TabId::from_raw(11), "vim");
@@ -1322,6 +1358,31 @@ mod tests {
             !comandos.contains(&Command::SaveState),
             "selecionar a aba já ativa é no-op"
         );
+    }
+
+    #[test]
+    fn restaurar_a_worktree_ativa_troca_o_layout_que_esta_na_tela() {
+        let mut state = State::new();
+        let worktree = worktree_carregada(&mut state);
+        update(&mut state, Event::SelectWorktree(worktree));
+        let ativo_antes = state.layout.clone();
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: Some(worktree),
+                layout: arvore_restaurada(),
+                foco: Some(PaneId::from_raw(21)),
+            }),
+        );
+
+        assert_eq!(
+            state.layout.maior_id(),
+            21,
+            "o layout restaurado entrou na tela"
+        );
+        assert_ne!(state.layout, ativo_antes);
+        assert_eq!(state.focused, Some(PaneId::from_raw(21)));
     }
 
     #[test]

@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+core-state = { path = "../core-state" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

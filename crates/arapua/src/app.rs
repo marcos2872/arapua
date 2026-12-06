@@ -5,10 +5,18 @@
 //! o `update` devolve `Command`s que o `Root` encaminha.
 
 use core_state::{
-    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, State, TabId,
-    WorktreeEntry, WorktreeId, update,
+    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, Restauracao,
+    State, TabId, WorktreeEntry, WorktreeId, update,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
@@ -59,6 +67,10 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(60);
 /// Sem essa janela a medição de fps misturaria "custo de desenho" com "esperando evento" e o
 /// número cairia para ~24 fps com o app ocioso.
 const ACTIVITY_WINDOW: Duration = Duration::from_millis(300);
+/// Espera antes de gravar o layout: um arrasto de divisor pede gravação a cada quadro.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
+/// Teto da espera: arrasto que não termina não pode adiar a gravação para sempre.
+const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
 /// Pisca do cursor, no ritmo do Ghostty.
 const BLINK_INTERVAL_MS: u64 = 530;
 /// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
@@ -132,6 +144,18 @@ pub struct Root {
     last_activity: Option<std::time::Instant>,
     /// O app está ocioso (sem atividade recente) no quadro atual.
     idle: bool,
+    /// Layouts gravados que ainda esperam a worktree aparecer no boot.
+    restauracao: Option<Estado>,
+    /// O `state.json` pode ser regravado (arquivo de versão mais nova bloqueia).
+    estado_gravavel: bool,
+    /// Há mudança de layout para gravar.
+    pending_save: bool,
+    /// Quando a gravação pendente vence.
+    save_due: Option<Instant>,
+    /// Quando a gravação pendente foi pedida pela primeira vez (teto de [`SAVE_MAX_DELAY`]).
+    save_requested_at: Option<Instant>,
+    /// Repositórios como estavam na última gravação de `routes.json`.
+    routes_saved: Vec<PathBuf>,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -224,6 +248,12 @@ impl Root {
             sizes_changed_at: None,
             last_activity: None,
             idle: false,
+            restauracao: None,
+            estado_gravavel: true,
+            pending_save: false,
+            save_due: None,
+            save_requested_at: None,
+            routes_saved: Vec::new(),
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -231,11 +261,49 @@ impl Root {
             crate::log_warn!("configuração não pôde ser gravada: {error}");
         }
 
-        for path in repositories_from_env() {
+        // Estado gravado: o layout raiz entra agora; os das worktrees esperam o git responder
+        // (o id da worktree só existe depois de `git worktree list`).
+        let (estado, gravavel, aviso) = Estado::carregar();
+        root.estado_gravavel = gravavel;
+        if let Some(aviso) = aviso {
+            crate::log_warn!("{aviso}");
+        }
+        if let Some(raiz) = &estado.root {
+            root.dispatch(
+                Event::Restore(Restauracao {
+                    worktree: None,
+                    layout: raiz.layout.clone(),
+                    foco: raiz.focused,
+                }),
+                cx,
+            );
+        }
+        let mut restauracao = estado;
+        restauracao.root = None;
+        root.restauracao = Some(restauracao);
+
+        // `ARAPUA_REPO` (atalho de dev) e `routes.json` (repositórios da última sessão).
+        let (rotas, aviso_rotas) = Rotas::carregar();
+        if let Some(aviso) = aviso_rotas {
+            crate::log_warn!("{aviso}");
+        }
+        let mut caminhos = repositories_from_env();
+        for caminho in rotas.local {
+            if !caminhos.contains(&caminho) {
+                caminhos.push(caminho);
+            }
+        }
+
+        for path in caminhos {
+            if !path.exists() {
+                crate::log_warn!("repositório sumiu do disco: {}", path.display());
+                continue;
+            }
             let kind = classify(&path);
             crate::log_info!("abrindo repositório {}", path.display());
             root.dispatch(Event::OpenRepository { path, kind }, cx);
         }
+        root.routes_saved = caminhos_dos_repositorios(&root.state);
 
         // Preview de UI: abre o diálogo de apagar na primeira worktree.
         if std::env::var_os("ARAPUA_UI_DEMO_DIALOG").is_some()
@@ -331,6 +399,7 @@ impl Root {
                     .update(cx, |root, cx| {
                         root.refresh_blink(cx);
                         root.refresh_idle(cx);
+                        root.save_state_if_due();
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
@@ -746,9 +815,169 @@ impl Root {
             crate::log_error!("{erro}");
         }
 
+        self.restore_pending_layouts(cx);
+        self.save_routes_if_changed();
         self.forget_closed_terminals();
         self.refresh_context();
         cx.notify();
+    }
+
+    /// Aplica os layouts gravados cujas worktrees já apareceram no boot e seleciona a que estava
+    /// ativa.
+    ///
+    /// O id da worktree só existe depois da resposta do git, então a restauração não pode ser
+    /// síncrona com `Root::new`.
+    fn restore_pending_layouts(&mut self, cx: &mut Context<Self>) {
+        let Some(mut restauracao) = self.restauracao.take() else {
+            return;
+        };
+
+        let mut pendentes = BTreeMap::new();
+        for (caminho, gravado) in std::mem::take(&mut restauracao.worktrees) {
+            match self.worktree_por_caminho(&caminho) {
+                Some(worktree) => self.dispatch(
+                    Event::Restore(Restauracao {
+                        worktree: Some(worktree),
+                        layout: gravado.layout,
+                        foco: gravado.focused,
+                    }),
+                    cx,
+                ),
+                None => {
+                    pendentes.insert(caminho, gravado);
+                }
+            }
+        }
+        restauracao.worktrees = pendentes;
+
+        if let Some(caminho) = restauracao.selected_worktree.take()
+            && let Some(worktree) = self.worktree_por_caminho(&caminho)
+        {
+            self.dispatch(Event::SelectWorktree(worktree), cx);
+        }
+
+        if !restauracao.worktrees.is_empty() || restauracao.selected_worktree.is_some() {
+            self.restauracao = Some(restauracao);
+        }
+    }
+
+    /// Id da worktree pelo caminho do diretório de trabalho.
+    fn worktree_por_caminho(&self, caminho: &Path) -> Option<WorktreeId> {
+        self.state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == caminho)
+            .map(|worktree| worktree.id)
+    }
+
+    /// `routes.json` acompanha a lista de repositórios abertos.
+    fn save_routes_if_changed(&mut self) {
+        let atuais = caminhos_dos_repositorios(&self.state);
+        if atuais == self.routes_saved {
+            return;
+        }
+
+        self.routes_saved = atuais.clone();
+        let rotas = Rotas { local: atuais };
+        if let Err(erro) = rotas.salvar() {
+            crate::log_warn!("repositórios não puderam ser gravados: {erro}");
+        }
+    }
+
+    /// Marca o layout como sujo e agenda a gravação (debounce com teto).
+    fn request_save(&mut self) {
+        let agora = Instant::now();
+        if !self.pending_save {
+            self.save_requested_at = Some(agora);
+        }
+
+        self.save_due = Some(proxima_gravacao(
+            agora,
+            self.save_requested_at.unwrap_or(agora),
+        ));
+        self.pending_save = true;
+    }
+
+    /// Grava o estado quando o debounce vence.
+    fn save_state_if_due(&mut self) {
+        if !self.estado_gravavel || !self.pending_save {
+            return;
+        }
+
+        let agora = Instant::now();
+        let vence = self.save_due.unwrap_or(agora);
+        let limite = self
+            .save_requested_at
+            .map(|pedido| pedido + SAVE_MAX_DELAY)
+            .unwrap_or(vence);
+
+        if agora < vence && agora < limite {
+            return;
+        }
+
+        self.pending_save = false;
+        self.save_due = None;
+        self.save_requested_at = None;
+
+        match self.snapshot_estado().salvar() {
+            Ok(()) => crate::log_debug!("estado gravado"),
+            Err(erro) => crate::log_warn!("estado não pôde ser gravado: {erro}"),
+        }
+    }
+
+    /// O que vai para o `state.json` agora: layouts por worktree, foco e a worktree ativa.
+    fn snapshot_estado(&self) -> Estado {
+        let mut estado = Estado::default();
+        // Layouts gravados de worktrees que ainda não apareceram no boot não podem ser perdidos
+        // por uma gravação intermediária: eles entram e o estado atual sobrescreve os que conhece.
+        let mut worktrees = self
+            .restauracao
+            .as_ref()
+            .map(|restauracao| restauracao.worktrees.clone())
+            .unwrap_or_default();
+
+        match self.state.selected_worktree.and_then(|id| {
+            self.state
+                .worktree_location(id)
+                .map(|(_, worktree)| worktree.path.clone())
+        }) {
+            Some(caminho) => {
+                worktrees.insert(
+                    caminho.clone(),
+                    Gravado {
+                        layout: self.state.layout.clone(),
+                        focused: self.state.focused,
+                    },
+                );
+                estado.selected_worktree = Some(caminho);
+            }
+            None => {
+                estado.root = Some(Gravado {
+                    layout: self.state.layout.clone(),
+                    focused: self.state.focused,
+                });
+            }
+        }
+
+        for (id, layout) in &self.state.layouts {
+            if Some(*id) == self.state.selected_worktree {
+                continue;
+            }
+            let Some((_, worktree)) = self.state.worktree_location(*id) else {
+                continue;
+            };
+            worktrees.insert(
+                worktree.path.clone(),
+                Gravado {
+                    layout: layout.clone(),
+                    focused: None,
+                },
+            );
+        }
+
+        estado.worktrees = worktrees;
+        estado
     }
 
     /// Executa um comando. Hoje é aqui que o I/O mora; quando os clients entrarem, cada `Command`
@@ -774,8 +1003,10 @@ impl Root {
                     }],
                 }
             }
-            // A gravação do estado entra no commit de persistência (T302/T303).
-            Command::SaveState => Vec::new(),
+            Command::SaveState => {
+                self.request_save();
+                Vec::new()
+            }
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
                     Ok(()) => vec![Event::ReloadWorktrees],
@@ -991,6 +1222,19 @@ impl Root {
 
     fn on_previous_pane(&mut self, _: &PreviousPane, _: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Event::CycleFocus(Direction::Previous), cx);
+    }
+}
+
+impl Drop for Root {
+    /// Fechar a janela grava o que ficou pendente do debounce.
+    fn drop(&mut self) {
+        if !self.pending_save || !self.estado_gravavel {
+            return;
+        }
+
+        if let Err(erro) = self.snapshot_estado().salvar() {
+            crate::log_warn!("estado não pôde ser gravado ao sair: {erro}");
+        }
     }
 }
 
@@ -2453,6 +2697,21 @@ fn worktrees_base_directory() -> std::path::PathBuf {
     )
 }
 
+/// Quando gravar: `SAVE_DEBOUNCE` depois do último pedido, mas nunca mais de `SAVE_MAX_DELAY`
+/// depois do primeiro — arrasto contínuo pede gravação a cada quadro.
+fn proxima_gravacao(agora: Instant, primeiro: Instant) -> Instant {
+    (agora + SAVE_DEBOUNCE).min(primeiro + SAVE_MAX_DELAY)
+}
+
+/// Caminhos dos repositórios abertos, na ordem da sidebar.
+fn caminhos_dos_repositorios(state: &State) -> Vec<PathBuf> {
+    state
+        .repositories
+        .iter()
+        .map(|repo| repo.path.clone())
+        .collect()
+}
+
 /// Classifica o caminho usando o git (I/O de leitura, rápido).
 fn classify(path: &std::path::Path) -> RepoKind {
     match git_repo::classify(path) {
@@ -2485,7 +2744,7 @@ pub fn assets() -> Assets {
 
 #[cfg(test)]
 mod tests {
-    use super::grid_size;
+    use super::{SAVE_DEBOUNCE, SAVE_MAX_DELAY, grid_size, proxima_gravacao};
     use crate::ui::terminal_view::CellMetrics;
 
     fn celula(width: f32, height: f32) -> CellMetrics {
@@ -2514,5 +2773,24 @@ mod tests {
     fn grid_size_acompanha_a_metrica_medida() {
         // Fonte de 0,5 em: 13 px de fonte → 6,5 px de célula. Cabe uma coluna a menos que 0,6 em.
         assert_eq!(grid_size(1000.0, 100.0, celula(6.5, 18.2)), (151, 4));
+    }
+
+    #[test]
+    fn gravacao_espera_o_debounce() {
+        let agora = std::time::Instant::now();
+
+        assert_eq!(proxima_gravacao(agora, agora), agora + SAVE_DEBOUNCE);
+    }
+
+    #[test]
+    fn gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo() {
+        let primeiro = std::time::Instant::now();
+        let agora = primeiro + SAVE_MAX_DELAY - std::time::Duration::from_millis(50);
+
+        assert_eq!(
+            proxima_gravacao(agora, primeiro),
+            primeiro + SAVE_MAX_DELAY,
+            "o teto vence o debounce para o arrasto não adiar a gravação indefinidamente"
+        );
     }
 }
