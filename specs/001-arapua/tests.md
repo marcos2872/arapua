@@ -31,6 +31,15 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Remover repositório conserta seleção e preserva os outros | `remover_repositorio_sai_do_app_e_conserta_a_selecao`, `remover_repositorio_preserva_a_worktree_de_outro` |
 | Falha do git vira erro na barra de status | `falha_de_criacao_vira_erro_na_barra_de_status` |
 | Nome automático `<adjetivo>-<animal>` determinístico | `crates/core-state/src/names.rs` (2 testes) |
+| Restaurar layout reconstrói árvore, abas e foco | `restaurar_reconstroi_arvore_abas_e_foco` |
+| Restaurar avança o contador acima do maior id (aba nova não colide) | `restaurar_avanca_o_contador_acima_do_maior_id` |
+| Restaurar descarta layout com id repetido ou id zero | `restaurar_descarta_layout_com_id_repetido`, `restaurar_descarta_layout_com_id_zero` |
+| Restaurar normaliza razão e foco inexistente cai no primeiro painel | `restaurar_normaliza_razao_e_foco_inexistente` |
+| Restaurar layout de worktree não troca o ativo; o da ativa troca | `restaurar_layout_de_worktree_nao_troca_o_ativo`, `restaurar_a_worktree_ativa_troca_o_layout_que_esta_na_tela` |
+| Mutação de layout pede gravação; no-op não pede | `evento_que_muda_layout_pede_para_gravar`, `evento_que_nao_muda_layout_nao_pede_para_gravar` |
+| Forma do layout no disco é estável; campo que falta usa o padrão | `layout_no_disco_tem_forma_estavel`, `layout_com_campo_faltando_usa_o_padrao` |
+| Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba`, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
+| Maior id percorre a árvore inteira | `maior_id_percorre_a_arvore_inteira` |
 
 ## git-repo (8 testes, `crates/git-repo/src/lib.rs`)
 
@@ -43,7 +52,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (45 testes, `crates/terminal/src/`)
+## terminal (46 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -81,7 +90,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 
-## arapua (binário, 36 testes)
+## arapua (binário, 42 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -100,6 +109,35 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Fonte da interface limitada; config antiga sem a chave usa o padrão | `settings::tests::fonte_do_app_e_limitada_ao_intervalo`, `settings::tests::configuracao_antiga_sem_fonte_do_app_usa_o_padrao` |
 | Registro: filtro por nível, teto de 1000 linhas e carimbo `mm:ss.mmm` | `log::tests::{filtro_por_nivel, registro_guarda_o_que_recebe_e_respeita_o_teto, carimbo_em_minutos_segundos_e_milesimos}` |
 | Métrica de emergência segue o ratio do tema | `ui::terminal_view::tests::metrica_de_emergencia_segue_o_ratio_do_tema` |
+| Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |
+| Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
+
+## persistence (29 testes, `crates/persistence/src/`)
+
+| Funcionalidade | Teste |
+|---|---|
+| XDG absoluto ganha do home; relativo é ignorado; sem home nem XDG não há caminho | `caminhos::tests::{xdg_absoluto_ganha_do_home, xdg_relativo_e_ignorado, sem_home_e_sem_xdg_nao_ha_onde_gravar, xdg_absoluto_dispensa_home}` |
+| Arquivo ausente ≠ ilegível (ilegível nunca é sobrescrito) | `arquivo::tests::{arquivo_ausente_nao_e_erro, arquivo_ilegivel_nao_e_sobrescrito}` |
+| Corrompido vai para `*.corrupt` com os bytes; rotação não sobrescreve anterior | `arquivo::tests::{arquivo_corrompido_vai_para_corrupt_e_o_padrao_vale, rotacao_nao_sobrescreve_corrupt_anterior, rotacao_de_arquivo_inexistente_nao_cria_nada}` |
+| `schemaVersion` mais nova é somente leitura e não é rotacionada | `arquivo::tests::{versao_mais_nova_e_somente_leitura, versao_mais_nova_que_nao_decodifica_nao_e_rotacionada}` |
+| Escrita atômica cria diretório, não deixa `.tmp` e preserva symlink | `arquivo::tests::{escrita_cria_o_diretorio_e_troca_o_conteudo, escrita_preserva_symlink_de_dotfiles, escrita_json_ida_e_volta}` |
+| `state.json`: ida e volta, registro ruim descartado, campo desconhecido ignorado, futura só lê | `estado::tests::{ida_e_volta_completa, registro_que_nao_decodifica_e_descartado_sem_derrubar_o_arquivo, campo_desconhecido_e_ignorado, versao_mais_nova_nao_pode_ser_regravada, arquivo_corrompido_avisa_e_preserva_os_bytes, arquivo_ausente_vem_como_padrao_grauavel}` |
+| `routes.json`: ida e volta, chave ausente/desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
+
+## sessions (36 testes, `crates/sessions/src/`)
+
+| Funcionalidade | Teste |
+|---|---|
+| Nome da sessão por aba é estável; argv tem o binário na frente | `nome_da_sessao_e_estavel_e_legivel`, `args_do_attach_sao_argv_com_o_binario_na_frente` |
+| Escolha do binário: `ARAPUA_ZMX`, instalação local, `PATH` | `client::tests::{arpuado_ganha_de_tudo, sem_binario_e_sem_path_nao_ha_zmx, acha_no_path_quando_existe}` |
+| `sun_path`: caminho longo desliga a sessão | `client::tests::caminho_longo_demais_desliga_a_sessao` |
+| `socket_dir` vem da saída de `zmx version` | `client::tests::{socket_dir_vem_da_linha_da_versao, versao_sem_linha_de_socket_nao_inventa_caminho}` |
+| Timeout de 5 s mata o filho; código de saída vira erro com stderr; stdout grande não trava | `client::tests::{comando_lento_e_morto_no_tempo, codigo_diferente_de_zero_vira_falhou_com_stderr, stdout_grande_nao_trava_o_filho, binario_inexistente_vira_erro_de_io, stdout_do_comando_de_sucesso_volta}` |
+| Frame: inteiro, partido, dois no mesmo chunk, tag desconhecida | `frame::tests::{le_um_frame_inteiro, le_frame_partido_em_dois_chunks, le_dois_frames_no_mesmo_chunk, tag_desconhecida_vira_outra_e_init_e_reconhecida, payload_vazio_e_frame_valido}` |
+| Versão de protocolo diferente e payload acima do teto desalinham | `frame::tests::{versao_diferente_desalinha_em_vez_de_virar_lixo, tamanho_absurdo_desalinha}` |
+| OSC: título com BEL e com ST, sino, cwd, notificação, presença, fim de comando | `osc::tests::{titulo_com_bel, titulo_com_st, sino_fora_de_sequencia, osc7_vira_diretorio_sem_host, notificacao_presenca_e_fim_de_comando}` |
+| OSC: sequência partida, gigante descartada, CSI/escape ignorados, código desconhecido | `osc::tests::{sequencia_partida_entre_chamadas, sequencia_gigante_e_descartada_sem_engolir_a_seguinte, csi_e_escape_solto_sao_ignorados, escape_dentro_da_sequencia_nao_termina_errado, codigo_desconhecido_nao_gera_evento}` |
+| Leitor passivo contra socket de mentira: título, tags ignoradas, socket ausente | `passivo::tests::{le_titulo_de_sessao_dormente, frames_de_outras_tags_nao_viram_evento, socket_que_nao_existe_nao_derruba_o_app}` |
 
 ## Sem teste (depende de janela/entrada — validado à mão por screenshot)
 

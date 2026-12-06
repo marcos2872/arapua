@@ -66,14 +66,16 @@ verde.
 Plano detalhado (contratos do `zmx` verificados, schema do `state.json`, testes e commits):
 [fase-4-plano.md](fase-4-plano.md).
 
-- [ ] **T301** `crates/sessions`: attach/cria sessão `zmx`, timeout de 5 s
-  (empacotar o release 1.0.2 no `make deps`, degradar para sessão não persistente sem ele)
-- [ ] **T302** `crates/persistence`: `config.json`, `state.json`, layouts v2 (decodificação tolerante)
+- [x] **T301** `crates/sessions`: attach/cria sessão `zmx`, timeout de 5 s (`make zmx` empacota o
+  release 1.0.2 com sha256; sem ele a aba abre e a barra avisa que não persiste)
+- [x] **T302** `crates/persistence`: `config.json`, `state.json`, layouts v2 (decodificação tolerante)
   (caminhos XDG, escrita atômica, `*.corrupt`, `schemaVersion` futura em somente leitura)
-- [ ] **T303** Restaurar layout no boot e salvar no quit
-  (inclui `routes.json` para reabrir os repositórios; save coalescido a 300 ms + flush ao fechar)
-- [ ] **T304** Leitor passivo de sessão dormente (título, sino, presença)
-  (socket + frames do `zmx`, varredura de OSC, hibernação de 5 min com as 3 worktrees recentes)
+- [x] **T303** Restaurar layout no boot e salvar no quit
+  (`routes.json` reabre os repositórios; gravação com debounce de 300 ms e teto de 2 s, flush no
+  `Drop`; identidade por caminho, não por id de worktree)
+- [x] **T304** Leitor passivo de sessão dormente (título, sino, presença)
+  (socket + frames do `zmx`, varredura de OSC, hibernação de 5 min preservando as 3 worktrees
+  recentes; presença/`OSC 3008` só é capturada, o modelo de badge é da fase 6)
 
 ## Fase 5 — Controle externo
 

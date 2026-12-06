@@ -210,6 +210,19 @@ Cada commit fecha com `make check` verde.
 | Salvar durante hibernação gravando vazio | Regra 9 do `04`: grava o registro existente, nunca zera |
 | Socket em caminho longo (> 106 bytes) | Checagem de `sun_path` no boot como no `05` §2: acima do limite, desliga o wrapping e avisa |
 
+## 9.1 Estado da entrega
+
+Feito: T301–T304. Desvios do plano original, decididos durante a implementação:
+
+| Plano | O que de fato ficou | Por quê |
+|---|---|---|
+| Persistir `cwd` por aba | **não persistido** | a sessão do `zmx` guarda o `cwd` do shell; sem `zmx` a aba abre no diretório da worktree. Guardar o caminho só valeria para semear sessão nova |
+| Foco por worktree no arquivo | foco só do layout ativo | `select_worktree` já joga o foco no primeiro painel a cada troca, então persistir por worktree seria prometer o que a sessão não faz |
+| `zoom` por superfície | já é `font_size` global em `config.json` | o zoom ainda não é por painel (fase 7) |
+| Empacotar `zmx` | release 1.0.2 com sha256 | compilar puxaria ghostty por git para o mesmo binário |
+| Estado com `id` de worktree | chave é o **caminho** | id é do processo (`04` §3) |
+| Hibernação "5 min oculta" | + regra das 3 worktrees recentes (FR-005) | na prática uma máquina com 1 worktree nunca hiberna: é o que a spec pede |
+
 ## 10. Fora desta fase
 
 - Env `ARAPUA_*` nas sessões e o `PATH` do CLI (fase 5, junto do socket de controle) — o wrapping

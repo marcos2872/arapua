@@ -108,6 +108,43 @@ reinício rápido, não hot-swap de código. Se `cargo-watch` não estiver insta
 cargo install cargo-watch
 ```
 
+## 2.2 Sessões persistentes (`zmx`)
+
+`make zmx` (e `make deps`) empacota o `zmx` **1.0.2** em `~/.local/share/arapua/bin/zmx`,
+conferindo o sha256 do release publicado. Compilar da fonte puxa `ghostty` e `translate_c` por git
+(~20 min, cache Zig de ~1 GB) para chegar no mesmo binário; se precisar, o upstream é
+`github.com/neurosnap/zmx` e a exigência é Zig 0.17.
+
+```sh
+make zmx                                   # instala/atualiza o pacote
+~/.local/share/arapua/bin/zmx version      # mostra socket_dir e log_dir
+~/.local/share/arapua/bin/zmx ls           # sessões vivas: name, pid, clients, created, cwd
+```
+
+Cada aba roda `zmx attach app-<tabid> <shell>`. `ARAPUA_ZMX=/caminho/falso` simula a máquina sem
+`zmx`: a aba abre normal e a barra de status avisa que não persiste.
+
+Validar à mão (é o que a fase 4 mudou):
+
+```sh
+./target/debug/arapua &                    # abre uma aba; a sessão aparece em `zmx ls --short`
+~/.local/share/arapua/bin/zmx send app-0000000000000006 'echo marca
+'
+pkill -x arapua                            # a sessão continua viva
+./target/debug/arapua &                    # reabre com o scrollback e o layout de antes
+rm -rf ~/.local/state/arapua ~/.config/arapua/routes.json   # começa do zero
+```
+
+Hibernação (aba oculta de worktree não recente, 5 min por padrão):
+
+```sh
+ARAPUA_HIBERNATE_MS=2000 ARAPUA_UI_DEMO_HIBERNATE=1 ./target/debug/arapua
+# na aba dev do registro: "aba N hibernou (sessão viva, sem renderizador)"
+```
+
+O `state.json` fica em `$XDG_STATE_HOME/arapua/` (ou `~/.local/state/arapua/`): dá para semeá-lo
+para testar restauração sem passar pelo mouse.
+
 ## 3. Qualidade antes de commitar
 
 ```sh
