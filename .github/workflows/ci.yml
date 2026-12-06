@@ -40,3 +40,36 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - run: make check
+
+  # Portão de cobertura exigido pelo ruleset da main. Só as crates de domínio entram na
+  # métrica: a UI do GPUI não roda sem display. Mesmo comando do `make coverage-check`.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: bibliotecas de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev \
+            libx11-dev libx11-xcb-dev
+
+      - name: zig ${{ env.ZIG_VERSION }}
+        run: |
+          curl -sSfL -o zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          tar -xJf zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: rust estável
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo install cargo-llvm-cov --locked
+
+      - run: make coverage-check

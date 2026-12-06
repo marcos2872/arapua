@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release fmt fmt-check lint test check deps coverage clean
+.PHONY: help dev watch build release fmt fmt-check lint test check deps coverage coverage-check clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -62,6 +62,13 @@ coverage: ## cobertura de linhas por crate (cargo-llvm-cov)
 	@command -v cargo-llvm-cov >/dev/null 2>&1 \
 		|| { printf 'cargo-llvm-cov não encontrado. Instale com:\n  rustup component add llvm-tools-preview\n  cargo install cargo-llvm-cov\n'; exit 1; }
 	$(CARGO) llvm-cov --workspace --summary-only
+
+# A UI do GPUI não roda sem display, então fica fora da métrica; exige 80% do resto.
+coverage-check: ## falha se a cobertura das crates de domínio ficar abaixo de 80%
+	@command -v cargo-llvm-cov >/dev/null 2>&1 \
+		|| { printf 'cargo-llvm-cov não encontrado. Instale com:\n  rustup component add llvm-tools-preview\n  cargo install cargo-llvm-cov\n'; exit 1; }
+	$(CARGO) llvm-cov --workspace --summary-only \
+		--ignore-filename-regex 'crates/arapua/src' --fail-under-lines 80
 
 clean: ## remove os artefatos de build
 	$(CARGO) clean
