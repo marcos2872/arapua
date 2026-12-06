@@ -282,6 +282,25 @@ mod tests {
         assert!(cabe(Path::new("/run/user/1000/zmx/app-0001")));
     }
 
+    /// `executar_com` com uma repetição no `ETXTBSY`.
+    ///
+    /// O script é escrito na hora; enquanto outro teste forka, o filho herda o fd de escrita por um
+    /// instante e o `exec` responde "Text file busy" (os error 26). Repetir não esconde nada: o
+    /// comportamento testado (timeout, saída, código) é o mesmo.
+    fn executar(
+        binario: &std::path::Path,
+        acao: &'static str,
+        args: &[&OsStr],
+        limite: Duration,
+    ) -> Result<String, Erro> {
+        match super::executar_com(binario, acao, args, limite) {
+            Err(Erro::Io(erro)) if erro.contains("os error 26") => {
+                super::executar_com(binario, acao, args, limite)
+            }
+            resultado => resultado,
+        }
+    }
+
     fn script(dir: &std::path::Path, corpo: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
 
@@ -297,7 +316,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let binario = script(dir.path(), "printf 'app-1\napp-2\n'");
 
-        let saida = super::executar_com(&binario, "ls", &[], super::TIMEOUT).expect("rodou");
+        let saida = executar(&binario, "ls", &[], super::TIMEOUT).expect("rodou");
 
         assert_eq!(saida, "app-1\napp-2\n");
     }
@@ -307,7 +326,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let binario = script(dir.path(), "echo 'sessão não existe' >&2; exit 3");
 
-        let erro = super::executar_com(&binario, "kill", &[], super::TIMEOUT).expect_err("falhou");
+        let erro = executar(&binario, "kill", &[], super::TIMEOUT).expect_err("falhou");
 
         let texto = erro.to_string();
         assert!(texto.contains("kill"), "{texto}");
@@ -320,10 +339,13 @@ mod tests {
         let binario = script(dir.path(), "sleep 10");
 
         let inicio = std::time::Instant::now();
-        let erro = super::executar_com(&binario, "kill", &[], Duration::from_millis(150))
-            .expect_err("estourou");
+        let erro =
+            executar(&binario, "kill", &[], Duration::from_millis(150)).expect_err("estourou");
 
-        assert!(matches!(erro, Erro::TempoEsgotado("kill")));
+        assert!(
+            matches!(erro, Erro::TempoEsgotado("kill")),
+            "erro inesperado: {erro:?}"
+        );
         // Folgado de propósito: o que importa é não esperar os 10 s do filho, e a máquina pode
         // estar carregada pelo resto do `cargo test` (o limite é 150 ms).
         assert!(
@@ -342,15 +364,14 @@ mod tests {
 
         // Orçamento folgado: o ponto do teste é o deadlock (que não termina nunca), não a
         // velocidade de 4000 `echo` numa máquina carregada pelo resto do `cargo test`.
-        let saida =
-            super::executar_com(&binario, "ls", &[], Duration::from_secs(30)).expect("rodou");
+        let saida = executar(&binario, "ls", &[], Duration::from_secs(30)).expect("rodou");
 
         assert_eq!(saida.lines().count(), 4000);
     }
 
     #[test]
     fn binario_inexistente_vira_erro_de_io() {
-        let erro = super::executar_com(
+        let erro = executar(
             Path::new("/caminho/que/nao/existe/zmx"),
             "ls",
             &[],
