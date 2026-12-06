@@ -1,8 +1,14 @@
 # AGENTS.md
 
 Guia para agentes que trabalham neste repositório. Tudo aqui foi conferido no `Makefile`,
-`Cargo.toml` e nos arquivos citados. O CI (`.github/workflows/ci.yml`) roda exatamente o
-`make check` em push para `main` e em PRs.
+`Cargo.toml`, no código de `crates/` e em `specs/001-arapua/`. O CI (`.github/workflows/ci.yml`)
+roda exatamente o `make check` (`fmt-check` + `clippy -D warnings` + testes) em push para `main` e
+em PRs.
+
+**Estado**: `0.1.0`, em desenvolvimento inicial. Já existe a janela inteira — sidebar de
+repositórios/worktrees, splits e abas, terminal real (PTY + Ghostty), menu, Sobre, Configurações e
+tema claro/escuro. O que falta está em `specs/001-arapua/tasks.md`; o que foi entregue no terminal
+está em `specs/001-arapua/terminal-fidelidade.md`.
 
 ## Comandos
 
@@ -23,14 +29,16 @@ a lista viva).
 | `make coverage` | `cargo llvm-cov --workspace --summary-only` (precisa de `cargo-llvm-cov` + `llvm-tools-preview`) |
 | `make clean` | `cargo clean` |
 
-Testes individualizados:
+Testes individualizados (`make test` roda os 109):
 
 ```sh
-cargo test -p core-state            # regras de estado (33 testes)
-cargo test -p git-repo              # leitura de worktrees com git real (8)
-cargo test -p terminal              # PTY + grade + teclado (40)
-cargo test -p arapua                # métrica da grade, tema, configuração e Sobre (23)
+cargo test -p core-state            # estado, layout, eventos, nomes (33)
+cargo test -p git-repo              # worktrees com git real (8)
+cargo test -p terminal              # PTY, grade, paleta, teclado (45)
+cargo test -p arapua                # métrica da grade, tema, configuração, Sobre, atalhos (23)
 ```
+
+Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
 
 Variáveis de desenvolvimento usadas pelo binário:
 
@@ -50,7 +58,7 @@ Cargo workspace com quatro crates (`Cargo.toml` → `members`):
 
 ```text
 crates/
-├── arapua/       binário: boot, Root (composição e laço Event→Command→Event), ui/*
+├── arapua/       binário: boot, Root (composição, laço Event→Command→Event, telas), ui/*
 ├── core-state/   State, Event, Command, update() puro — sem I/O, sem GPUI
 ├── git-repo/     repositórios e worktrees via binário git (leitura e mutação)
 └── terminal/     PTY (portable-pty) + emulador libghostty-vt (crate ghostty-vt) + input
@@ -59,16 +67,36 @@ vendor/xattr/     patch local de dependência transitiva do GPUI ([patch.crates-
 
 Regra de dependência: `arapua` conhece as outras três; **nenhuma crate de baixo conhece GPUI**.
 
+Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
+
+| Arquivo | Papel |
+|---|---|
+| `main.rs` | boot: `Application`, assets, janela e `Root` |
+| `app.rs` | `Root`: dono do `State`, das telas, dos terminais e dos arrastos (≈2k linhas — é o arquivo grande do repo) |
+| `actions.rs` | ações de teclado (`actions!` do GPUI), sem payload |
+| `keymap.rs` | binding dos `ctrl-*` no contexto `Arapua` |
+| `settings.rs` | preferências: leitura/escrita do JSON (sem serde) e limites de cada valor |
+| `about.rs` | dados do Sobre, vindos do `Cargo.toml` (`CARGO_PKG_*`) |
+| `theme.rs` | `Palette` escura/clara, medidas e pilha de fontes — única fonte de cor e medida |
+| `assets.rs` | `AssetSource` que serve os SVGs embutidos (`assets/icons/*.svg`) |
+| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `chip`, `icon`, `icon_button`, `status_bar` |
+
 Fluxo de dados (contrato de `specs/001-arapua/plan.md`):
 
 ```text
-Event ──► update(&mut State, Event) -> Vec<Command> ──► Root executa o I/O ──► Event(s)
+Event ──► update(&mut State, Event) -> Vec<Command> ──► Root::run executa o I/O ──► Event(s)
 ```
 
-- Toda mutação é um `Event` nomeado com payload; `update` é puro.
+- Toda mutação de domínio é um `Event` nomeado com payload; `update` é puro.
 - I/O vive em `Command` (`LoadWorktrees`, `CreateWorktree`, `RemoveWorktree`) e é executado em
-  `Root::run` — quando os clients existirem, cada `Command` vira uma chamada injetável.
-- Componentes em `crates/arapua/src/ui/*` desenham e recebem callbacks; não guardam regra.
+  `Root::run`, que chama `git_repo::{worktrees, create_worktree, remove_worktree}` e devolve o
+  `Event` de resultado (erro de integração vira `State::last_error`). Abrir repositório e montar o
+  diálogo de worktree nova usam `git_repo::{classify, default_branch}`.
+- Componentes em `crates/arapua/src/ui/*` desenham e recebem callbacks/dados prontos; não guardam
+  regra nem leem o `State`. Interação volta como enum de ação do componente (ex.:
+  `SettingsAction`, `MenuAction`).
+- `core-state` **não** sabe de: preferências, overlay aberto, terminal vivo, seleção de texto,
+  largura da sidebar, arrasto de divisor. Isso é estado de tela e mora no `Root`.
 
 Modelo de domínio (detalhado em `specs/001-arapua/01-conceitos-e-arquitetura.md`):
 
@@ -79,21 +107,43 @@ Repositório → Worktree → Layout (árvore binária de splits) → Pane → T
 Cada worktree tem **o seu layout** (`State::layouts`) e, portanto, as suas abas e sessões de
 terminal; trocar a worktree selecionada troca o layout ativo.
 
-Documentação de produto/comportamento vive em `specs/001-arapua/` (`spec.md`, `plan.md`,
-`tasks.md`, `tests.md` e os documentos de referência `00`–`06`). O mapa de cobertura de testes
-fica em `specs/001-arapua/tests.md`.
+## Telas, terminal e configuração
+
+- **Camadas modais** (`Root::overlay`): confirmação (`Dialog`), menu principal, Sobre e
+  Configurações. Configurações ocupa o lugar do workspace; as outras flutuam por cima, com camada
+  transparente de tela cheia atrás (clique fora fecha). Tecla com overlay aberto vai para
+  `Root::overlay_key`, nunca para a PTY.
+- **Terminais**: um `terminal::Terminal` por `TabId`, criado sob demanda em `Root::terminal_for`.
+  O laço de leitura da PTY roda a cada `POLL_INTERVAL_MS` (8 ms — é a latência da digitação) e a
+  pisca do cursor a cada `BLINK_INTERVAL_MS` (530 ms, ritmo do Ghostty).
+- **Terminal é adaptador, não emulador**: quem interpreta escape sequence é o `ghostty-vt`; aqui só
+  se converte o snapshot (`terminal::Grid`) em desenho, e se devolve à PTY o que o app pediu — o
+  `pump` reescreve as respostas de query (DA, OSC 4/10/11, kitty, CPR), o OSC 52 e o bracketed paste
+  saem pelo próprio `Terminal`. As decisões e o que ainda falta estão em
+  `specs/001-arapua/terminal-fidelidade.md`.
+- **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
+  `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
+  `font_size`, `app_font_size` e `default_path`. Sem serde de propósito: são poucas chaves e o
+  parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai no default sem
+  derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.
+- **Tema**: `Settings::theme` escolhe `theme::Palette::DARK`/`LIGHT`; `sistema` acompanha
+  `WindowAppearance` por assinatura. Componentes recebem `&Palette`, nunca hex solto.
 
 ## Convenções
 
 - **Formatação e lint**: `rustfmt` padrão; lints do workspace em `Cargo.toml`
-  (`unsafe_code = "forbid"`, `clippy::all` como warning, que `make lint` promove a erro).
-  Nunca commitar com `make check` vermelho.
+  (`unsafe_code = "forbid"`, `missing_debug_implementations` e `clippy::all` como warning, que
+  `make lint` promove a erro). Nunca commitar com `make check` vermelho.
 - **`unsafe` é proibido no workspace**. Qualquer FFI futuro deve ficar isolado numa crate própria
   com justificativa no `lib.rs` (exceção prevista em `specs/001-arapua/plan.md`).
-- **Cores e medidas**: sempre de `crates/arapua/src/theme.rs`. Nada de hex ou `px` solto nos
-  componentes.
+- **Cores e medidas**: sempre de `crates/arapua/src/theme.rs` (`Palette` + constantes). Nada de hex
+  ou `px` solto nos componentes.
 - **Componentes de UI**: função que devolve elemento (ou struct com `render`), recebendo dados
   prontos e callbacks; nada de I/O nem de leitura direta do `State`.
+- **Ação de teclado**: declarar em `actions.rs` (macro `actions!`) e bindar em `keymap.rs` no
+  contexto `Arapua`. Chord que é atalho do app não vaza para o shell (`APP_SHORTCUTS` em `app.rs`
+  precisa acompanhar). O backend Wayland **não reporta `Shift`** no chord: não conte com
+  `ctrl-shift-*` (por isso copiar aceita `Ctrl+Shift+C` e `Ctrl+C` com seleção).
 - **Id de elemento**: sempre único. Botões repetidos por painel/linha usam o id do dono
   (`format!("pane-new-tab-{}", pane_id.get())`) — id fixo em elementos repetidos faz o clique cair
   no primeiro (`ElementId` compartilhado).
@@ -106,9 +156,16 @@ fica em `specs/001-arapua/tests.md`.
 - **Commits**: Conventional Commits em português (`tipo(escopo): resumo no presente`), corpo
   explicando o porquê; um commit por assunto. Guia de contribuição em `CONTRIBUTING.md`.
 - **Testes**: regra de negócio mora em `core-state`/`git-repo`/`terminal` e tem teste lá; UI é
-  validada no app. Testes de git e de PTY usam `tempfile` e shell reais.
-- **Antes de mudar comportamento**, confira o documento correspondente em `specs/001-arapua/`:
-  ele é o contrato de produto, não só referência.
+  validada no app (screenshot com `ARAPUA_UI_DEMO_*`) ou por função pura testável (métrica, blend,
+  parser de configuração). Testes de git e de PTY usam `tempfile` e shell reais. Ao criar teste,
+  registre-o na tabela de `specs/001-arapua/tests.md` — hoje a seção do terminal lista menos testes
+  do que existem (faltam os das paletas).
+- **Antes de mudar comportamento**, confira o documento correspondente em `specs/001-arapua/`
+  (`02` interface, `03` funcionalidades, `04` dados, `05` integrações, `terminal-fidelidade`
+  terminal): ele é o contrato de produto, não só referência.
+- **Dependências**: GPUI e `ghostty-vt` são a stack (ver `specs/001-arapua/06-porte-e-stack.md`);
+  não reescreva emulador de terminal nem widget que o GPUI já tem. Não mexa em `vendor/xattr/` sem
+  subir a versão do `xattr` que o `gpui_http_client` puxa.
 
 ## Memória do projeto
 
