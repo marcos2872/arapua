@@ -209,11 +209,13 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
 
             state.repositories[index].worktrees = worktrees;
 
-            if state.selected_worktree.is_none() {
-                state.selected_worktree = state.repositories[index]
+            if state.selected_worktree.is_none()
+                && let Some(first) = state.repositories[index]
                     .worktrees
                     .first()
-                    .map(|worktree| worktree.id);
+                    .map(|worktree| worktree.id)
+            {
+                state.select_worktree(first);
             }
         }
         Event::TogglePin(id) => {
@@ -300,12 +302,13 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                 .collect();
         }
         Event::SelectWorktree(id) => {
-            if state
+            let exists = state
                 .repositories
                 .iter()
-                .any(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id))
-            {
-                state.selected_worktree = Some(id);
+                .any(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id));
+
+            if exists {
+                state.select_worktree(id);
             }
         }
         Event::AdjustSplit { pane, delta } => {
@@ -804,6 +807,38 @@ mod tests {
 
         update(&mut state, Event::ReloadWorktrees);
         assert_eq!(state.last_error, None);
+    }
+
+    #[test]
+    fn cada_worktree_tem_o_seu_layout_e_as_suas_abas() {
+        let (mut state, _, ids) = com_worktrees();
+        let primeira = ids[0];
+        let segunda = ids[1];
+
+        // A primeira worktree já vem selecionada com uma aba.
+        let pane_primeira = first_pane(&state);
+        assert_eq!(state.layout.pane(pane_primeira).unwrap().tabs.len(), 1);
+        update(&mut state, Event::NewTab(pane_primeira));
+        assert_eq!(state.layout.pane(pane_primeira).unwrap().tabs.len(), 2);
+
+        // A segunda nasce com layout próprio: um painel, uma aba.
+        update(&mut state, Event::SelectWorktree(segunda));
+        let panes = state.layout.panes();
+        assert_eq!(panes.len(), 1);
+        assert_eq!(panes[0].tabs.len(), 1);
+        let pane_segunda = panes[0].id;
+        assert_ne!(pane_segunda, pane_primeira);
+
+        update(&mut state, Event::NewTab(pane_segunda));
+        update(&mut state, Event::NewTab(pane_segunda));
+        assert_eq!(state.layout.pane(pane_segunda).unwrap().tabs.len(), 3);
+
+        // Voltar restaura o layout (e as abas) de cada worktree.
+        update(&mut state, Event::SelectWorktree(primeira));
+        assert_eq!(state.layout.pane(pane_primeira).unwrap().tabs.len(), 2);
+
+        update(&mut state, Event::SelectWorktree(segunda));
+        assert_eq!(state.layout.pane(pane_segunda).unwrap().tabs.len(), 3);
     }
 
     #[test]

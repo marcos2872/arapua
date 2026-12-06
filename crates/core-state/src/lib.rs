@@ -7,6 +7,8 @@
 //! Regras desta crate: nenhum I/O, nenhuma dependência de UI, `update` puro. Tudo o que sai daqui
 //! e toca o mundo é `Command`, executado por quem chama.
 
+use std::collections::HashMap;
+
 mod event;
 mod id;
 mod layout;
@@ -22,8 +24,10 @@ pub use repo::{Bucket, RepoKind, Repository, Worktree, WorktreeEntry};
 /// Estado completo do app.
 #[derive(Debug, Clone, Default)]
 pub struct State {
-    /// Topologia de painéis e abas.
+    /// Topologia de painéis e abas da worktree ativa.
     pub layout: Layout,
+    /// Layout guardado de cada worktree que não está ativa.
+    pub layouts: HashMap<WorktreeId, Layout>,
     /// Painel com foco.
     pub focused: Option<PaneId>,
     /// Repositórios na sidebar, na ordem de entrada.
@@ -78,6 +82,34 @@ impl State {
     }
 
     /// Cria uma aba com o título dado (o chamador numera dentro do painel).
+    /// Layout novo: um painel com uma aba.
+    pub(crate) fn fresh_layout(&mut self) -> Layout {
+        let pane = self.new_pane_id();
+        let tab = self.new_tab("terminal 1");
+        Layout::leaf(pane, tab)
+    }
+
+    /// Troca a worktree ativa, guardando o layout da anterior e recuperando o da nova.
+    ///
+    /// Cada worktree tem o seu layout (e, portanto, as suas abas e sessões de terminal):
+    /// `specs/001-arapua/01-conceitos-e-arquitetura.md` §1.
+    pub(crate) fn select_worktree(&mut self, id: WorktreeId) {
+        if self.selected_worktree == Some(id) {
+            return;
+        }
+
+        if let Some(previous) = self.selected_worktree {
+            self.layouts.insert(previous, self.layout.clone());
+        }
+
+        self.selected_worktree = Some(id);
+        self.layout = match self.layouts.remove(&id) {
+            Some(layout) => layout,
+            None => self.fresh_layout(),
+        };
+        self.focused = self.layout.panes().first().map(|pane| pane.id);
+    }
+
     pub(crate) fn new_tab(&mut self, title: impl Into<String>) -> Tab {
         let id = self.new_tab_id();
         Tab::new(id, title)

@@ -133,6 +133,27 @@ impl Root {
             .fold(false, |changed, tick| changed | tick)
     }
 
+    /// Atualiza o contexto da barra de título com a worktree selecionada.
+    fn refresh_context(&mut self) {
+        let Some(selected) = self.state.selected_worktree else {
+            self.context = None;
+            return;
+        };
+
+        let Some((repo, worktree)) = self.state.worktree_location(selected) else {
+            self.context = None;
+            return;
+        };
+
+        let branch = if repo.kind == RepoKind::Folder {
+            "pasta".to_owned()
+        } else {
+            worktree.detail()
+        };
+
+        self.context = Some(WorktreeContext::new(&worktree.name, &branch));
+    }
+
     /// Diretório de trabalho do terminal: o da worktree selecionada.
     fn worktree_directory(&self) -> Option<std::path::PathBuf> {
         let selected = self.state.selected_worktree?;
@@ -237,6 +258,7 @@ impl Root {
             self.dispatch_many(follow_up, cx);
         }
 
+        self.refresh_context();
         cx.notify();
     }
 
