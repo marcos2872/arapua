@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>arapua — mark</title>
+<style>
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; }
+  section { display: flex; align-items: center; gap: 32px; padding: 24px 32px; flex-wrap: wrap; }
+  .dark { background: #0E0E10; color: #F2A33C; }
+  .light { background: #FAF7F2; color: #B4600B; }
+  .tray { background: #2B2B2E; color: #FFFFFF; }
+  svg.mark, svg.icon { display: block; overflow: visible; fill: none; }
+  svg.icon rect { fill: #0E0E10; }
+  svg.mark { stroke: currentColor; fill: none; stroke-width: 22; stroke-linecap: round; stroke-linejoin: round; }
+  svg.tray16 { stroke-width: 48; }
+  code { opacity: .6; font: 11px ui-monospace, monospace; }
+  .col { display: grid; gap: 12px; justify-items: center; }
+  .bx { width: 24px; height: 24px; background: #202024; }
+</style>
+
+<svg style="display:none" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 1024 1024">
+    <path d="M417 294.8 332 442H162L77 294.8 162 147.6H332Z"/>
+    <path d="M417 729.2 332 876.4H162L77 729.2 162 582H332Z"/>
+    <path d="M947 512 862 659.2H692L607 512 692 364.8H862Z"/>
+    <path d="M417 294.8H512V729.2H417"/>
+    <path d="M512 512H607"/>
+  </symbol>
+  <symbol id="icon" viewBox="0 0 1024 1024">
+    <rect width="1024" height="1024" rx="200" fill="#0E0E10" stroke="none"/>
+    <g stroke="#F2A33C">
+      <path d="M417 294.8 332 442H162L77 294.8 162 147.6H332Z"/>
+      <path d="M417 729.2 332 876.4H162L77 729.2 162 582H332Z"/>
+      <path d="M947 512 862 659.2H692L607 512 692 364.8H862Z"/>
+      <path d="M417 294.8H512V729.2H417"/>
+      <path d="M512 512H607"/>
+    </g>
+  </symbol>
+</svg>
+
+<section class="dark">
+  <svg class="mark" width="512" height="512" viewBox="0 0 1024 1024"><use href="#mark"/></svg>
+  <svg class="icon" width="512" height="512" viewBox="0 0 1024 1024"><use href="#icon"/></svg>
+</section>
+
+<section class="light">
+  <svg class="mark" width="256" height="256" viewBox="0 0 1024 1024"><use href="#mark"/></svg>
+  <svg class="icon" width="256" height="256" viewBox="0 0 1024 1024"><use href="#icon"/></svg>
+</section>
+
+<section class="dark">
+  <div class="col"><svg class="mark" width="128" height="128" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>128</code></div>
+  <div class="col"><svg class="mark" width="64" height="64" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>64</code></div>
+  <div class="col"><svg class="mark" width="32" height="32" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>32</code></div>
+  <div class="col"><svg class="mark" width="24" height="24" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>24</code></div>
+  <div class="col"><svg class="mark" width="16" height="16" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>16</code></div>
+  <div class="col"><svg class="icon" width="32" height="32" viewBox="0 0 1024 1024"><use href="#icon"/></svg><code>icon 32</code></div>
+  <div class="col"><svg class="icon" width="16" height="16" viewBox="0 0 1024 1024"><use href="#icon"/></svg><code>icon 16</code></div>
+</section>
+
+<section class="tray">
+  <div class="col"><svg class="mark" width="24" height="24" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>tray 24 (sw 20)</code></div>
+  <div class="col"><svg class="mark tray16" width="24" height="24" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>tray 24 (sw 48)</code></div>
+  <div class="col"><svg class="mark tray16" width="16" height="16" viewBox="0 0 1024 1024"><use href="#mark"/></svg><code>tray 16 (sw 48)</code></div>
+</section>
