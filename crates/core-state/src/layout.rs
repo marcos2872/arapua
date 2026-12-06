@@ -4,7 +4,10 @@
 //! lista de abas e a sua aba selecionada — não existe "lista de abas do worktree"
 //! (`specs/001-arapua/01-conceitos-e-arquitetura.md` §4).
 
-use crate::id::{PaneId, TabId, WorktreeId};
+use crate::{
+    agente::Agente,
+    id::{PaneId, TabId, WorktreeId},
+};
 use serde::{Deserialize, Serialize};
 
 /// Direção de um split.
@@ -37,6 +40,10 @@ pub struct Tab {
     /// Título exibido (custom > reportado > automático, ver `01` §4).
     #[serde(default)]
     pub title: String,
+    /// Agentes presentes nesta superfície, para o badge sobreviver ao relançamento
+    /// (`04` §2.3; eles só emitem `session_start` uma vez por processo).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<Agente>,
 }
 
 impl Tab {
@@ -45,6 +52,7 @@ impl Tab {
         Self {
             id,
             title: title.into(),
+            agents: Vec::new(),
         }
     }
 }

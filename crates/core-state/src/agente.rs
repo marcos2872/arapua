@@ -1,0 +1,632 @@
+//! Presença de agente (`OSC 3008`) e status de programa (`OSC 7501`).
+//!
+//! O sinal chega cru do stream (`sessions::osc`) e é interpretado aqui: o app atribui o evento à
+//! superfície que o recebeu, então nada de id de worktree vem no fio.
+//! `specs/001-arapua/05-integracoes-e-protocolos.md` §4 e `03-funcionalidades.md` §5.2.
+
+use serde::{Deserialize, Serialize};
+
+/// Maior id de agente aceito, em bytes (`05` §4.2).
+pub const TAMANHO_MAX_ID: usize = 64;
+/// Teto do título de notificação, em escalares.
+pub const LIMITE_TITULO: usize = 200;
+/// Teto do corpo de notificação, em escalares.
+pub const LIMITE_CORPO: usize = 1000;
+/// Id do registro de `OSC 7501`: o protocolo não diz qual agente falou.
+pub const ID_PROGRAMA: &str = "";
+
+/// Estado de atenção de um agente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presenca {
+    /// Sem trabalho pendente.
+    Ocioso,
+    /// Trabalhando.
+    Trabalhando,
+    /// Esperando o usuário (permissão, pergunta, `blocked`).
+    Aguardando,
+    /// Falhou (pegajoso até novo turno, `session_start` ou foco).
+    Erro,
+    /// Compactando o contexto (transiente).
+    Compactando,
+}
+
+impl Presenca {
+    /// Nome estável (log e teste).
+    #[must_use]
+    pub fn nome(self) -> &'static str {
+        match self {
+            Self::Ocioso => "ocioso",
+            Self::Trabalhando => "trabalhando",
+            Self::Aguardando => "aguardando",
+            Self::Erro => "erro",
+            Self::Compactando => "compactando",
+        }
+    }
+}
+
+/// De onde veio o registro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origem {
+    /// `OSC 3008`, do hook ou do próprio agente.
+    Osc3008,
+    /// `OSC 7501`, program status.
+    Osc7501,
+}
+
+/// Presença de um agente numa superfície.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agente {
+    /// Id do agente (`claude-code`, `codex`, …); vazio no registro de `OSC 7501`.
+    pub id: String,
+    /// Estado atual.
+    pub estado: Presenca,
+    /// Pids conhecidos, para o sweep de liveness. Vazio nunca é varrido.
+    #[serde(default)]
+    pub pids: Vec<u32>,
+    /// Canal que registrou.
+    pub origem: Origem,
+    /// O usuário já olhou (foco na superfície); o estado de origem continua guardado.
+    #[serde(default)]
+    pub reconhecido: bool,
+}
+
+impl Agente {
+    /// Registro novo, ainda não reconhecido.
+    #[must_use]
+    pub fn novo(id: impl Into<String>, estado: Presenca, origem: Origem) -> Self {
+        Self {
+            id: id.into(),
+            estado,
+            pids: Vec::new(),
+            origem,
+            reconhecido: false,
+        }
+    }
+
+    /// Precisa de atenção (aguardando ou erro ainda não vistos).
+    #[must_use]
+    pub fn precisa_de_atencao(&self) -> bool {
+        !self.reconhecido && matches!(self.estado, Presenca::Aguardando | Presenca::Erro)
+    }
+}
+
+/// Evento de presença do `OSC 3008`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventoPresenca {
+    /// Sessão do agente começou.
+    SessionStart,
+    /// Sessão do agente terminou.
+    SessionEnd,
+    /// Trabalhando.
+    Busy,
+    /// Esperando o usuário.
+    AwaitingInput,
+    /// Ocioso.
+    Idle,
+    /// Erro.
+    Error,
+    /// Compactando.
+    Compacting,
+}
+
+impl EventoPresenca {
+    /// Evento pelo nome do protocolo; desconhecido é `None` (descartado).
+    #[must_use]
+    pub fn do_nome(nome: &str) -> Option<Self> {
+        Some(match nome {
+            "session_start" => Self::SessionStart,
+            "session_end" => Self::SessionEnd,
+            "busy" => Self::Busy,
+            "awaiting_input" => Self::AwaitingInput,
+            "idle" => Self::Idle,
+            "error" => Self::Error,
+            "compacting" => Self::Compacting,
+            _ => return None,
+        })
+    }
+
+    fn presenca(self) -> Presenca {
+        match self {
+            Self::SessionStart | Self::SessionEnd | Self::Idle => Presenca::Ocioso,
+            Self::Busy => Presenca::Trabalhando,
+            Self::AwaitingInput => Presenca::Aguardando,
+            Self::Error => Presenca::Erro,
+            Self::Compacting => Presenca::Compactando,
+        }
+    }
+}
+
+/// Status de programa do `OSC 7501`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Novo estado do registro.
+    Estado(Presenca),
+    /// `clear`: o registro sai.
+    Limpar,
+}
+
+/// O que o `OSC 3008` trouxe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sinal {
+    /// Presença de um agente.
+    Presenca {
+        /// Id do agente.
+        agente: String,
+        /// Evento.
+        evento: EventoPresenca,
+        /// Pid do agente, quando o hook rodou no mesmo host.
+        pid: Option<u32>,
+        /// `end=` no fio: o agente saiu.
+        fim: bool,
+    },
+    /// Notificação rica (`kind=notify`), já sem base64 e sanitizada.
+    Notificacao {
+        /// Título.
+        titulo: String,
+        /// Corpo.
+        corpo: String,
+    },
+}
+
+/// Interpreta o corpo de um `OSC 3008`.
+///
+/// `None` para mensagem inválida: agente fora do formato, `event`/`kind` repetidos, evento
+/// desconhecido, base64 torto. Nada disso derruba o app — é sinal de terceiro.
+#[must_use]
+pub fn interpretar_3008(corpo: &str) -> Option<Sinal> {
+    let mut campos = corpo.split(';');
+    let cabeca = campos.next()?;
+
+    let (fim, agente) = if let Some(id) = cabeca.strip_prefix("start=") {
+        (false, id)
+    } else {
+        let id = cabeca.strip_prefix("end=")?;
+        (true, id)
+    };
+
+    if !id_valido(agente) {
+        return None;
+    }
+
+    let mut evento = None;
+    let mut pid = None;
+    let mut kind = None;
+    let mut titulo = None;
+    let mut corpo_notificacao = None;
+
+    for campo in campos {
+        let (chave, valor) = campo.split_once('=')?;
+        match chave {
+            "event" if evento.replace(EventoPresenca::do_nome(valor)?).is_some() => return None,
+            "pid" if pid.replace(valor.parse::<u32>().ok()?).is_some() => return None,
+            "kind" if kind.replace(valor).is_some() => return None,
+            "title" if titulo.replace(valor).is_some() => return None,
+            "body" if corpo_notificacao.replace(valor).is_some() => return None,
+            _ => {}
+        }
+    }
+
+    if let Some(kind) = kind {
+        if kind != "notify" {
+            return None;
+        }
+
+        let titulo = base64(titulo?)?;
+        let corpo = match corpo_notificacao {
+            Some(texto) => base64(texto)?,
+            None => String::new(),
+        };
+
+        return Some(Sinal::Notificacao {
+            titulo: sanitizar(&titulo, LIMITE_TITULO),
+            corpo: sanitizar(&corpo, LIMITE_CORPO),
+        });
+    }
+
+    Some(Sinal::Presenca {
+        agente: agente.to_owned(),
+        evento: evento.unwrap_or(if fim {
+            EventoPresenca::SessionEnd
+        } else {
+            EventoPresenca::SessionStart
+        }),
+        pid,
+        fim,
+    })
+}
+
+/// Interpreta o corpo de um `OSC 7501`.
+#[must_use]
+pub fn interpretar_7501(corpo: &str) -> Option<Status> {
+    Some(match corpo.trim() {
+        "working" => Status::Estado(Presenca::Trabalhando),
+        "blocked" => Status::Estado(Presenca::Aguardando),
+        "done" | "idle" => Status::Estado(Presenca::Ocioso),
+        "error" => Status::Estado(Presenca::Erro),
+        "clear" => Status::Limpar,
+        _ => return None,
+    })
+}
+
+/// Aplica um sinal de presença à lista de agentes da superfície.
+pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) {
+    let Sinal::Presenca {
+        agente,
+        evento,
+        pid,
+        fim,
+    } = sinal
+    else {
+        return;
+    };
+
+    if *fim || *evento == EventoPresenca::SessionEnd {
+        agentes.retain(|registro| registro.origem != Origem::Osc3008 || registro.id != *agente);
+        return;
+    }
+
+    let estado = evento.presenca();
+
+    match agentes
+        .iter_mut()
+        .find(|registro| registro.origem == Origem::Osc3008 && registro.id == *agente)
+    {
+        Some(registro) => {
+            // `error` é pegajoso: só um turno novo (ou `session_start`) o limpa (FR-026).
+            let limpa = estado == Presenca::Trabalhando || *evento == EventoPresenca::SessionStart;
+            if registro.estado != Presenca::Erro || limpa {
+                registro.estado = estado;
+                registro.reconhecido = false;
+            }
+            if let Some(pid) = pid
+                && !registro.pids.contains(pid)
+            {
+                registro.pids.push(*pid);
+            }
+        }
+        None => {
+            let mut novo = Agente::novo(agente.clone(), estado, Origem::Osc3008);
+            novo.pids.extend(pid);
+            agentes.push(novo);
+        }
+    }
+}
+
+/// Aplica um status de programa (`OSC 7501`) ao registro da superfície.
+///
+/// Devolve o estado novo quando ele merece notificação (`done`, `blocked`, `error`).
+pub fn aplicar_status(agentes: &mut Vec<Agente>, status: Status) -> Option<Presenca> {
+    let registro = agentes
+        .iter()
+        .position(|registro| registro.origem == Origem::Osc7501);
+
+    match status {
+        Status::Limpar => {
+            if let Some(indice) = registro {
+                agentes.remove(indice);
+            }
+            None
+        }
+        Status::Estado(estado) => {
+            let notifica = match registro {
+                Some(indice) => {
+                    let anterior = agentes[indice].estado;
+                    agentes[indice].estado = estado;
+                    agentes[indice].reconhecido = false;
+                    anterior != estado
+                }
+                None => {
+                    agentes.push(Agente::novo(ID_PROGRAMA, estado, Origem::Osc7501));
+                    true
+                }
+            };
+
+            (notifica
+                && matches!(
+                    estado,
+                    Presenca::Ocioso | Presenca::Aguardando | Presenca::Erro
+                ))
+            .then_some(estado)
+        }
+    }
+}
+
+/// Marca como reconhecidos os agentes de uma superfície (foco explícito, FR-026).
+pub fn reconhecer<'a>(agentes: impl IntoIterator<Item = &'a mut Agente>) {
+    for registro in agentes {
+        registro.reconhecido = true;
+    }
+}
+
+/// Remove os registros cujos pids morreram; registro sem pid nunca é varrido (FR-029).
+pub fn varrer(agentes: &mut Vec<Agente>, vivo: impl Fn(u32) -> bool) {
+    agentes
+        .retain(|registro| registro.pids.is_empty() || registro.pids.iter().any(|pid| vivo(*pid)));
+}
+
+/// Descarta registros inválidos vindos do disco (`04` §5.8).
+pub fn sanear(agentes: &mut Vec<Agente>) {
+    agentes.retain(|registro| match registro.origem {
+        Origem::Osc3008 => id_valido(&registro.id),
+        Origem::Osc7501 => registro.id.is_empty(),
+    });
+}
+
+/// Sanitiza texto de fora: sem caracteres de controle, quebra de linha vira espaço, tamanho
+/// limitado em escalares (FR-031).
+#[must_use]
+pub fn sanitizar(texto: &str, limite: usize) -> String {
+    let mut saida = String::with_capacity(texto.len().min(limite));
+
+    for caractere in texto.chars() {
+        if saida.chars().count() >= limite {
+            break;
+        }
+
+        saida.push(if caractere.is_control() || caractere == '\t' {
+            ' '
+        } else {
+            caractere
+        });
+    }
+
+    saida.trim().to_owned()
+}
+
+/// Id de agente: 1 a 64 bytes ASCII imprimível (`05` §4.2).
+fn id_valido(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= TAMANHO_MAX_ID
+        && id.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+}
+
+/// Decodifica base64 padrão (`A-Z`, `a-z`, `0-9`, `+`, `/`, `=` no fim).
+///
+/// Os dois sinais do `OSC 3008` não pagam uma dependência nova; qualquer byte inválido descarta a
+/// mensagem inteira.
+#[must_use]
+pub fn base64(texto: &str) -> Option<String> {
+    let texto = texto.trim_end_matches('=');
+    let mut bytes = Vec::with_capacity(texto.len() * 3 / 4);
+    let mut acumulado = 0u32;
+    let mut bits = 0u32;
+
+    for caractere in texto.bytes() {
+        let valor = match caractere {
+            b'A'..=b'Z' => caractere - b'A',
+            b'a'..=b'z' => caractere - b'a' + 26,
+            b'0'..=b'9' => caractere - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b' ' | b'\n' | b'\r' => continue,
+            _ => return None,
+        };
+
+        acumulado = (acumulado << 6) | u32::from(valor);
+        bits += 6;
+
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((acumulado >> bits) as u8);
+            acumulado &= (1 << bits) - 1;
+        }
+    }
+
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Agente, EventoPresenca, ID_PROGRAMA, Origem, Presenca, Sinal, Status, aplicar,
+        aplicar_status, base64, interpretar_3008, interpretar_7501, reconhecer, sanear, sanitizar,
+        varrer,
+    };
+
+    fn presenca(evento: &str, pid: Option<u32>) -> Sinal {
+        Sinal::Presenca {
+            agente: "claude-code".into(),
+            evento: EventoPresenca::do_nome(evento).expect("evento"),
+            pid,
+            fim: false,
+        }
+    }
+
+    #[test]
+    fn start_sem_evento_e_session_start() {
+        assert_eq!(
+            interpretar_3008("start=claude-code"),
+            Some(Sinal::Presenca {
+                agente: "claude-code".into(),
+                evento: EventoPresenca::SessionStart,
+                pid: None,
+                fim: false,
+            })
+        );
+    }
+
+    #[test]
+    fn end_marca_fim_e_traz_pid() {
+        assert_eq!(
+            interpretar_3008("end=codex;event=session_end;pid=4242"),
+            Some(Sinal::Presenca {
+                agente: "codex".into(),
+                evento: EventoPresenca::SessionEnd,
+                pid: Some(4242),
+                fim: true,
+            })
+        );
+    }
+
+    #[test]
+    fn evento_desconhecido_e_descartado() {
+        assert_eq!(interpretar_3008("start=x;event=dormindo"), None);
+    }
+
+    #[test]
+    fn campo_repetido_invalida_a_mensagem() {
+        assert_eq!(interpretar_3008("start=x;event=busy;event=idle"), None);
+        assert_eq!(
+            interpretar_3008("start=x;kind=notify;kind=notify;title=YQ=="),
+            None
+        );
+    }
+
+    #[test]
+    fn agente_fora_do_formato_e_descartado() {
+        assert_eq!(interpretar_3008("start=;event=busy"), None);
+        assert_eq!(interpretar_3008("start=com espaço"), None);
+        let longo = "a".repeat(65);
+        assert_eq!(interpretar_3008(&format!("start={longo}")), None);
+    }
+
+    #[test]
+    fn notify_rico_decodifica_titulo_e_corpo() {
+        // "precisa" / "permissão para rodar"
+        assert_eq!(
+            interpretar_3008(
+                "start=claude-code;kind=notify;title=cHJlY2lzYQ==;body=cGVybWlzc8OjbyBwYXJhIHJvZGFy"
+            ),
+            Some(Sinal::Notificacao {
+                titulo: "precisa".into(),
+                corpo: "permissão para rodar".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn notify_sem_titulo_ou_com_base64_torto_e_descartado() {
+        assert_eq!(interpretar_3008("start=x;kind=notify"), None);
+        assert_eq!(interpretar_3008("start=x;kind=notify;title=@@@"), None);
+        assert_eq!(interpretar_3008("start=x;kind=outro;title=YQ=="), None);
+    }
+
+    #[test]
+    fn base64_vai_e_volta() {
+        assert_eq!(base64("YQ==").as_deref(), Some("a"));
+        assert_eq!(base64("YWI=").as_deref(), Some("ab"));
+        assert_eq!(base64("YXJhcHVh").as_deref(), Some("arapua"));
+        assert_eq!(base64("$$"), None);
+    }
+
+    #[test]
+    fn sanitizar_corta_e_troca_controle() {
+        assert_eq!(sanitizar("a\nb\tc\u{7}", 10), "a b c");
+        assert_eq!(sanitizar(&"x".repeat(300), 200).chars().count(), 200);
+    }
+
+    #[test]
+    fn presenca_cria_troca_e_remove_o_registro() {
+        let mut agentes = Vec::new();
+
+        aplicar(&mut agentes, &presenca("session_start", None));
+        assert_eq!(agentes[0].estado, Presenca::Ocioso);
+
+        aplicar(&mut agentes, &presenca("busy", Some(7)));
+        assert_eq!(agentes[0].estado, Presenca::Trabalhando);
+        assert_eq!(agentes[0].pids, vec![7]);
+
+        aplicar(&mut agentes, &presenca("session_end", None));
+        assert!(agentes.is_empty(), "fim da sessão tira o registro");
+    }
+
+    #[test]
+    fn erro_e_pegajoso_ate_turno_novo_ou_foco() {
+        let mut agentes = Vec::new();
+        aplicar(&mut agentes, &presenca("error", None));
+
+        aplicar(&mut agentes, &presenca("awaiting_input", None));
+        assert_eq!(agentes[0].estado, Presenca::Erro, "erro não sai por idle");
+
+        reconhecer(agentes.iter_mut());
+        assert!(agentes[0].reconhecido);
+
+        aplicar(&mut agentes, &presenca("busy", None));
+        assert_eq!(agentes[0].estado, Presenca::Trabalhando);
+        assert!(!agentes[0].reconhecido, "turno novo pede atenção de novo");
+    }
+
+    #[test]
+    fn status_de_programa_notifica_so_na_mudanca() {
+        let mut agentes = Vec::new();
+        let awaiti = interpretar_7501("blocked").expect("status");
+
+        assert_eq!(
+            aplicar_status(&mut agentes, awaiti),
+            Some(Presenca::Aguardando)
+        );
+        assert_eq!(agentes[0].estado, Presenca::Aguardando);
+        assert_eq!(agentes[0].id, ID_PROGRAMA);
+        assert_eq!(
+            aplicar_status(&mut agentes, Status::Estado(Presenca::Aguardando)),
+            None,
+            "repetir o mesmo estado não notifica"
+        );
+
+        assert_eq!(
+            aplicar_status(&mut agentes, Status::Estado(Presenca::Ocioso)),
+            Some(Presenca::Ocioso)
+        );
+        assert_eq!(aplicar_status(&mut agentes, Status::Limpar), None);
+        assert!(agentes.is_empty());
+    }
+
+    #[test]
+    fn status_desconhecido_e_descartado() {
+        assert_eq!(interpretar_7501("dormindo"), None);
+        assert_eq!(
+            interpretar_7501("working"),
+            Some(Status::Estado(Presenca::Trabalhando))
+        );
+        assert_eq!(interpretar_7501("clear"), Some(Status::Limpar));
+    }
+
+    #[test]
+    fn liveness_poupa_quem_nao_tem_pid() {
+        let mut agentes = vec![
+            {
+                let mut agente = Agente::novo("vivo", Presenca::Trabalhando, Origem::Osc3008);
+                agente.pids = vec![10];
+                agente
+            },
+            {
+                let mut agente = Agente::novo("morto", Presenca::Ocioso, Origem::Osc3008);
+                agente.pids = vec![11];
+                agente
+            },
+            Agente::novo("ssh", Presenca::Aguardando, Origem::Osc3008),
+        ];
+
+        varrer(&mut agentes, |pid| pid == 10);
+
+        let ids: Vec<&str> = agentes.iter().map(|agente| agente.id.as_str()).collect();
+        assert_eq!(ids, vec!["vivo", "ssh"]);
+    }
+
+    #[test]
+    fn registro_invalido_do_disco_e_descartado() {
+        let mut agentes = vec![
+            Agente::novo("", Presenca::Ocioso, Origem::Osc3008),
+            Agente::novo("claude-code", Presenca::Ocioso, Origem::Osc3008),
+            Agente::novo(ID_PROGRAMA, Presenca::Aguardando, Origem::Osc7501),
+        ];
+
+        sanear(&mut agentes);
+
+        assert_eq!(agentes.len(), 2);
+    }
+
+    #[test]
+    fn precisa_de_atencao_so_para_aguardando_e_erro() {
+        let mut agente = Agente::novo("claude-code", Presenca::Aguardando, Origem::Osc3008);
+        assert!(agente.precisa_de_atencao());
+
+        agente.reconhecido = true;
+        assert!(!agente.precisa_de_atencao());
+
+        let ocioso = Agente::novo("claude-code", Presenca::Ocioso, Origem::Osc3008);
+        assert!(!ocioso.precisa_de_atencao());
+    }
+}
