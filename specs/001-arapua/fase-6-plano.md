@@ -135,10 +135,12 @@ Comando instalado em cada evento — o marcador de ownership fecha a linha:
 | Claude | hooks em JSON | `~/.claude/settings.json` (`hooks`) | `SessionStart`→`session_start`, `UserPromptSubmit`→`busy`, `Notification`→`awaiting_input`, `Stop`→`idle`, `SessionEnd`→`session_end` | `Notification`, `Stop` |
 | Codex | hooks em JSON | `~/.codex/hooks.json` (`hooks`) | `SessionStart`→`session_start`, `UserPromptSubmit`→`busy`, `Stop`→`idle`, `SessionEnd`→`session_end` | `Stop` |
 | OpenCode | plugin TS/JS (arquivo nosso) | `~/.config/opencode/plugins/arapua.ts` (V1: `…/plugin/arapua.ts`) | evento `session.created`→`session_start`, `session.idle`→`idle`, `session.error`→`error` | `session.idle`, `session.error` |
-| Pi | extensão TS (arquivo nosso) | `~/.pi/agent/extensions/arapua.ts` | `session_start`→`session_start`, `agent_start`→`busy`, `agent_end`→`idle`, `session_shutdown`→`session_end` | `agent_end` |
+| Pi | extensão TS (arquivo nosso) | `~/.pi/agent/extensions/arapua.ts` | `session_start`→`session_start`, `agent_start`→`busy`, `ui_prompt_start`→`awaiting_input`, `agent_settled`→`idle`, `session_shutdown`→`session_end` | `agent_settled` |
 
 Os quatro escrevem no mesmo canal: `OSC 3008` no stream do terminal, com `ARAPUA_SURFACE_ID` de
-gate. O script em `sh` serve Claude e Codex (hooks de comando, stdin com o JSON do evento); nos dois
+gate. No Pi, `agent_settled` (e não `agent_end`) é o "parou de verdade": depois de um `agent_end` o
+Pi ainda pode repetir, compactar ou puxar mensagem da fila, e `ui_prompt_start` é o momento em que
+ele espera o usuário. O script em `sh` serve Claude e Codex (hooks de comando, stdin com o JSON do evento); nos dois
 agentes de módulo quem emite é o próprio plugin/extensão, com `process.stdout.write` e base64 do
 `Buffer` — o `pid` vai como `process.pid`, e o `notify` sai da última mensagem do assistente que o
 evento carrega.

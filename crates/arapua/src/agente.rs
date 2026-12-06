@@ -131,35 +131,65 @@ export const ArapuaPresence = async () => ({
 "#;
 
 /// Extensão do Pi (`~/.pi/agent/extensions`), carregada no boot do agente.
+///
+/// `agent_settled` é o sinal de "parou de verdade" (o `agent_end` pode ser seguido de retry,
+/// compactação ou mensagem na fila); `ui_prompt_start` é o momento em que o Pi espera o usuário.
 const EXTENSAO_PI: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
 const AGENTE = "pi";
 
-function emitir(pi, evento, titulo, corpo) {
+function escapar(texto) {
+  return String(texto).slice(0, 160).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+}
+
+function emitir(evento, titulo, corpo) {
   if (!process.env.ARAPUA_SURFACE_ID) return;
 
-  const pid = process.env.ARAPUA_SOCKET_PATH ? process.pid : "";
+  const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
   process.stdout.write(
-    "\u001b]3008;start=" + AGENTE + ";event=" + evento +
-      (pid ? ";pid=" + pid : "") + "\u001b\\",
+    "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\",
   );
 
   if (!titulo) return;
-  const b64 = (texto) => Buffer.from(texto, "utf8").toString("base64");
+  const b64 = (texto) => Buffer.from(String(texto), "utf8").toString("base64");
   process.stdout.write(
-    "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" +
-      b64(String(titulo).slice(0, 160)) + ";body=" + b64(String(corpo || titulo).slice(0, 1000)) +
-      "\u001b\\",
+    "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(escapar(titulo)) +
+      ";body=" + b64(escapar(corpo || titulo)) + "\u001b\\",
   );
 }
 
+function ultimoTexto(mensagens) {
+  if (!Array.isArray(mensagens)) return "";
+  for (let i = mensagens.length - 1; i >= 0; i -= 1) {
+    const mensagem = mensagens[i];
+    if (!mensagem || mensagem.role !== "assistant") continue;
+    const conteudo = mensagem.content;
+    if (typeof conteudo === "string") return conteudo;
+    if (Array.isArray(conteudo)) {
+      return conteudo
+        .filter((parte) => parte && parte.type === "text" && typeof parte.text === "string")
+        .map((parte) => parte.text)
+        .join(" ");
+    }
+  }
+  return "";
+}
+
 export default function arapuaPresence(pi) {
-  pi.on("session_start", () => emitir(pi, "session_start"));
-  pi.on("agent_start", () => emitir(pi, "busy"));
+  let ultima = "";
+
+  pi.on("session_start", () => emitir("session_start"));
+  pi.on("agent_start", () => emitir("busy"));
   pi.on("agent_end", (event) => {
-    const ultima = event?.message?.content ?? event?.lastMessage;
-    emitir(pi, "idle", typeof ultima === "string" ? ultima : undefined);
+    ultima = ultimoTexto(event && event.messages);
   });
-  pi.on("session_shutdown", () => emitir(pi, "session_end"));
+  pi.on("ui_prompt_start", (event) =>
+    emitir("awaiting_input", event && event.title, event && event.kind),
+  );
+  pi.on("agent_settled", (event) => {
+    const abortado = event && event.aborted;
+    emitir("idle", abortado ? "" : ultima);
+  });
+  pi.on("session_shutdown", () => emitir("session_end"));
 }
 "#;
 
