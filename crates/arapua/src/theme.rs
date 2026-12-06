@@ -118,6 +118,8 @@ pub const TERMINAL_LINE_RATIO: f32 = 1.4;
 pub const SIDEBAR_WIDTH: f32 = 260.0;
 /// Padding interno do terminal, em pixels (usado no desenho e no cálculo de colunas).
 pub const TERMINAL_PADDING: f32 = 8.0;
+/// Diâmetro da marca de agente e do ponto de não lida.
+pub const AGENT_BADGE_SIZE: f32 = 14.0;
 /// Largura mínima da sidebar.
 pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
 /// Largura máxima da sidebar.

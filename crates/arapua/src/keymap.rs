@@ -10,9 +10,9 @@
 use gpui::{App, KeyBinding, Keystroke};
 
 use crate::actions::{
-    CloseTab, CopySelection, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings,
-    PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
-    ZoomIn, ZoomOut,
+    CloseTab, CopySelection, GrowHeight, GrowWidth, JumpToLatestUnread, NewTab, NextPane, NextTab,
+    OpenSettings, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown,
+    SplitRight, ZoomIn, ZoomOut,
 };
 
 /// Identificador do contexto de teclado da janela principal.
@@ -55,11 +55,13 @@ pub enum Shortcut {
     PasteClipboard,
     /// Abre as configurações.
     OpenSettings,
+    /// Vai para a notificação não lida mais recente.
+    JumpToLatestUnread,
 }
 
 impl Shortcut {
     /// Todos os atalhos, na ordem da tela de Configurações.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::NewTab,
         Self::CloseTab,
         Self::SplitRight,
@@ -77,6 +79,7 @@ impl Shortcut {
         Self::CopySelection,
         Self::PasteClipboard,
         Self::OpenSettings,
+        Self::JumpToLatestUnread,
     ];
 
     /// Nome estável no arquivo de configuração (`shortcut.<nome>`).
@@ -100,6 +103,7 @@ impl Shortcut {
             Self::CopySelection => "copy_selection",
             Self::PasteClipboard => "paste_clipboard",
             Self::OpenSettings => "open_settings",
+            Self::JumpToLatestUnread => "jump_to_latest_unread",
         }
     }
 
@@ -124,6 +128,7 @@ impl Shortcut {
             Self::CopySelection => "copiar seleção",
             Self::PasteClipboard => "colar",
             Self::OpenSettings => "configurações",
+            Self::JumpToLatestUnread => "ir para a não lida",
         }
     }
 
@@ -148,6 +153,9 @@ impl Shortcut {
             Self::CopySelection => "ctrl-shift-c",
             Self::PasteClipboard => "ctrl-shift-v",
             Self::OpenSettings => "ctrl-,",
+            // `02` §9 pede `⇧⌘U`; o backend Wayland não reporta `Shift` no chord, então o padrão é
+            // `Ctrl+Alt+U` (`AGENTS.md`).
+            Self::JumpToLatestUnread => "ctrl-alt-u",
         }
     }
 
@@ -180,6 +188,7 @@ impl Shortcut {
             Self::CopySelection => KeyBinding::new(chord, CopySelection, context),
             Self::PasteClipboard => KeyBinding::new(chord, PasteClipboard, context),
             Self::OpenSettings => KeyBinding::new(chord, OpenSettings, context),
+            Self::JumpToLatestUnread => KeyBinding::new(chord, JumpToLatestUnread, context),
         }
     }
 }

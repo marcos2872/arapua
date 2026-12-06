@@ -116,9 +116,12 @@ pub fn empty_state(palette: &Palette, message: impl Into<SharedString>) -> impl 
 }
 
 /// Linha de worktree (ou de pasta), com as ações da linha à direita.
+///
+/// `id` é o id do elemento: a mesma worktree pode aparecer em duas seções (ativas e a do
+/// repositório), e id repetido faz o clique cair sempre na primeira (`AGENTS.md`).
 pub fn row(
     palette: &Palette,
-    key: u64,
+    id: impl Into<SharedString>,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     selected: bool,
@@ -132,7 +135,7 @@ pub fn row(
     };
 
     div()
-        .id(ElementId::Name(format!("worktree-row-{key}").into()))
+        .id(ElementId::Name(id.into()))
         .flex()
         .flex_col()
         .gap_1()

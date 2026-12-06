@@ -42,5 +42,7 @@ actions!(
         CopySelection,
         /// Cola no terminal (Ctrl+Shift+V).
         PasteClipboard,
+        /// Vai para a notificação não lida mais recente (Ctrl+Alt+U).
+        JumpToLatestUnread,
     ]
 );

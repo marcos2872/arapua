@@ -338,8 +338,10 @@ mod tests {
             "i=0; while [ $i -lt 4000 ]; do echo construir; i=$((i+1)); done",
         );
 
+        // Orçamento folgado: o ponto do teste é o deadlock (que não termina nunca), não a
+        // velocidade de 4000 `echo` numa máquina carregada pelo resto do `cargo test`.
         let saida =
-            super::executar_com(&binario, "ls", &[], Duration::from_secs(5)).expect("rodou");
+            super::executar_com(&binario, "ls", &[], Duration::from_secs(30)).expect("rodou");
 
         assert_eq!(saida.lines().count(), 4000);
     }

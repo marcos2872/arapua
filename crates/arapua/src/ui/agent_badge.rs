@@ -1,0 +1,86 @@
+//! Marca de agente: um chip curto com a inicial do agente, colorido pelo estado de atenção.
+//!
+//! Não há asset de marca por agente (e não vale desenhar marca de terceiro): o que carrega
+//! informação é o **estado**, então a inicial + a cor dizem tudo num espaço de 14 px.
+//! `specs/001-arapua/02-interface-e-aparencia.md` §2.3 e §3.2.
+
+use gpui::{
+    ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px, rgb,
+};
+
+use core_state::agente::{Agente, Presenca};
+
+use crate::{
+    theme::{self, Palette},
+    ui::tooltip,
+};
+
+/// Cor do estado (só da paleta).
+#[must_use]
+pub fn cor(palette: &Palette, presenca: Presenca) -> u32 {
+    match presenca {
+        Presenca::Trabalhando => palette.accent,
+        Presenca::Aguardando => palette.warning,
+        Presenca::Erro => palette.danger,
+        Presenca::Ocioso => palette.text_muted,
+        Presenca::Compactando => palette.text_muted,
+    }
+}
+
+/// Rótulo do estado na dica e na acessibilidade.
+#[must_use]
+pub fn rotulo(presenca: Presenca) -> &'static str {
+    match presenca {
+        Presenca::Trabalhando => "trabalhando",
+        Presenca::Aguardando => "aguardando você",
+        Presenca::Erro => "erro",
+        Presenca::Ocioso => "ocioso",
+        Presenca::Compactando => "compactando",
+    }
+}
+
+/// Marca de um agente. `chave` compõe o id do elemento (precisa ser única na tela).
+pub fn marca(
+    palette: &Palette,
+    chave: impl Into<SharedString>,
+    agente: &Agente,
+) -> impl IntoElement {
+    let cor = rgb(cor(palette, agente.estado));
+    let inicial = agente
+        .id
+        .chars()
+        .next()
+        .filter(|_| !agente.id.is_empty())
+        .map(|letra| SharedString::from(letra.to_uppercase().to_string()));
+    let chave = chave.into();
+    let dica = format!(
+        "{} · {}",
+        if agente.id.is_empty() {
+            "programa"
+        } else {
+            &agente.id
+        },
+        rotulo(agente.estado)
+    );
+
+    let chip = div()
+        .id(ElementId::Name(
+            format!("agente-{chave}-{}", agente.id).into(),
+        ))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(theme::AGENT_BADGE_SIZE))
+        .rounded(px(theme::AGENT_BADGE_SIZE / 2.0))
+        .bg(cor)
+        .text_size(px(9.0))
+        .text_color(rgb(palette.background))
+        .tooltip(tooltip::hint(dica, *palette));
+
+    match inicial {
+        // `OSC 7501` não diz qual agente falou: o registro vira ponto de estado.
+        None => chip,
+        Some(inicial) => chip.child(inicial),
+    }
+}

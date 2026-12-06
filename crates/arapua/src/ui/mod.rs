@@ -5,11 +5,13 @@
 //! store quando ele existir.
 
 pub mod about;
+pub mod agent_badge;
 pub mod chip;
 pub mod dialog;
 pub mod icon;
 pub mod icon_button;
 pub mod menu;
+pub mod notifications;
 pub mod settings;
 pub mod sidebar;
 pub mod status_bar;

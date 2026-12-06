@@ -13,13 +13,14 @@ use crate::{
     },
 };
 
-/// Aba com título e botão de fechar.
+/// Aba com título, marca de agente e botão de fechar.
 ///
-/// `key` identifica a aba para o `ElementId`; os callbacks carregam a ação de verdade.
+/// `key` identifica a aba para o `ElementId`; `title` já vem montado (título + badge) porque a
+/// marca de agente é do app, não do componente. Os callbacks carregam a ação de verdade.
 pub fn tab(
     palette: &Palette,
     key: u64,
-    title: impl Into<SharedString>,
+    title: impl IntoElement,
     close_hint: impl Into<SharedString>,
     selected: bool,
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -56,7 +57,7 @@ pub fn tab(
         .cursor_pointer()
         .hover(|style| style.bg(rgb(palette.surface_hover)))
         .on_click(on_select)
-        .child(title.into())
+        .child(title)
         .child(
             div()
                 .id(ElementId::Name(format!("tab-close-{key}").into()))
