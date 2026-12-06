@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/arapua"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# GPUI 0.2.x: o backend de plataforma (Wayland/X11/Win32/Metal) vem nos features do próprio crate.
+gpui = "0.2"
+
+# `xattr 0.2.3` (via zed-async-tar -> gpui_http_client) não compila com libc >= 0.2.186 no
+# Linux: ver vendor/xattr/src/sys/mod.rs.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

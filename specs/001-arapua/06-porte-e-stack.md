@@ -39,7 +39,7 @@ base e a Fase 0 continua válida com outro renderizador).
 | Necessidade | macOS (referência) | arapua (Rust + GPUI) |
 |---|---|---|
 | Janela / app | SwiftUI `App`, `NSWindow` | `gpui_platform::application()` + `App::open_window` (GPUI) |
-| Criação do projeto | Xcode + SwiftPM | `create-gpui-app --workspace` (template workspace) |
+| Criação do projeto | Xcode + SwiftPM | Cargo workspace próprio (`crates/arapua`), com `gpui` 0.2 do crates.io; `create-gpui-app` fica de lado por depender do git do monorepo do Zed |
 | Layout 3 colunas | `NavigationSplitView` | `div().flex()` do GPUI + `Resizable`/`Sidebar` do `gpui-component` |
 | Lista da sidebar | `List(.sidebar)` + seções | Lista virtualizada do `gpui-component` com **snapshot por linha** (`Entity` própria, `cx.notify()` só na linha que mudou) |
 | Toolbar | `NSToolbar` | `h_flex` + `Button`/`IconButton`/`DropdownMenu` do `gpui-component` |

@@ -75,7 +75,7 @@ embutido. Nada nesta spec depende de GTK/libadwaita.
 | Assíncrono | `tokio` (I/O fora da thread de UI; estado sempre na thread de UI) | `06-porte-e-stack.md` §3 (contrato) |
 | Modelo de estado | store unidirecional próprio: `State` + `enum Event` + `update()` puro + `enum Command` executado por executor injetável | `06-porte-e-stack.md` §3 |
 | git / forges | binários `git`, `gh`, `glab` (dependências de sistema) | `05-integracoes-e-protocolos.md` §1, §5 |
-| Criação de projeto | `create-gpui-app` (template *workspace*) | `06-porte-e-stack.md` §2 (criação do projeto) |
+| Estrutura do projeto | Cargo workspace próprio, `gpui` 0.2 do crates.io (o template `create-gpui-app` depende do git do monorepo do Zed) | `docs/dev.md`, `Cargo.toml` |
 | DX | `gpui-devtools` para inspeção de elementos/layout durante o desenvolvimento | `06-porte-e-stack.md` §2 (componentes) |
 
 Consequências arquiteturais que vêm da troca:
@@ -561,7 +561,7 @@ Do `06` §7 (P2) e §8:
 
 - O produto é alvo **Linux desktop** (X11 + Wayland), com Rust estável; sem suporte macOS na v1.
 - `git`, `gh`/`glab` e `zmx` são dependências de sistema (não são reimplementados).
-- O desenvolvimento começa por `create-gpui-app --workspace`, com crates separadas por camada
+- A base é um Cargo workspace (`make dev`/`make watch`), com crates separadas por camada
   (`core-state`, `ghostty`, `sessions`, `git-repo`, `layout`, `persistence`, `ui-*`, `agent-presence`,
   `control`), cada nó testável sem abrir janela.
 - O material de referência (`00-…` a `06-…`) é o documento de comportamento; esta spec é o
