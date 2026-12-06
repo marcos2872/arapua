@@ -72,6 +72,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Shift+Tab manda backtab | `screen::tests::shift_tab_manda_backtab` |
 | Alt prefixa ESC | `screen::tests::alt_prefixa_escape` |
 | Ctrl vira byte de controle (letra e espaço) | `screen::tests::ctrl_vira_byte_de_controle` |
+| Ctrl+letra continua saindo com o protocolo kitty ligado | `screen::tests::ctrl_letra_sobrevive_ao_protocolo_kitty` |
 | F5 vira sequência de função | `screen::tests::f5_vira_sequencia_de_funcao` |
 | Setas respeitam DECCKM | `screen::tests::seta_respeita_modo_de_cursor_de_aplicacao` |
 | Tecla sem saída não escreve nada | `screen::tests::tecla_sem_saida_nao_escreve_nada` |

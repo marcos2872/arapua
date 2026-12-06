@@ -153,6 +153,40 @@ fn key_of_char(name: &str) -> Key {
     }
 }
 
+/// Letra de uma tecla A–Z do encoder (o inverso de [`key_of_letter`]).
+#[must_use]
+pub fn letter_of(key: Key) -> Option<char> {
+    Some(match key {
+        Key::A => 'a',
+        Key::B => 'b',
+        Key::C => 'c',
+        Key::D => 'd',
+        Key::E => 'e',
+        Key::F => 'f',
+        Key::G => 'g',
+        Key::H => 'h',
+        Key::I => 'i',
+        Key::J => 'j',
+        Key::K => 'k',
+        Key::L => 'l',
+        Key::M => 'm',
+        Key::N => 'n',
+        Key::O => 'o',
+        Key::P => 'p',
+        Key::Q => 'q',
+        Key::R => 'r',
+        Key::S => 's',
+        Key::T => 't',
+        Key::U => 'u',
+        Key::V => 'v',
+        Key::W => 'w',
+        Key::X => 'x',
+        Key::Y => 'y',
+        Key::Z => 'z',
+        _ => return None,
+    })
+}
+
 /// A–Z do encoder (o enum não guarda o caractere, então a tabela é a própria enum).
 fn key_of_letter(letter: char) -> Key {
     match letter {

@@ -239,6 +239,19 @@ impl Screen {
 
         let mut bytes = Vec::with_capacity(8);
         self.key_encoder.encode_to_vec(event, &mut bytes).ok();
+
+        // O encoder do `ghostty-vt` devolve vazio para Ctrl+letra sem texto no evento quando o
+        // app liga o protocolo kitty (o pi liga as flags 1+2+4) — e a tecla some. O protocolo
+        // mantém essas teclas no mapeamento antigo, então o byte de controle é a resposta certa.
+        // shortcut: Ctrl+I e Ctrl+M seguem mudos nesse estado (o protocolo os trata como
+        // ambíguos com Tab/Enter e exigiria CSI-u); trocar quando o `ghostty-vt` codificar o
+        // evento sem `utf8`.
+        if bytes.is_empty()
+            && let Some(byte) = legacy_control_byte(event)
+        {
+            bytes.push(byte);
+        }
+
         bytes
     }
 
@@ -591,6 +604,23 @@ fn cell_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Cell {
     }
 }
 
+/// Byte de controle do mapeamento antigo (`Ctrl+V` → 0x16), quando a tecla é letra.
+fn legacy_control_byte(event: &key::Event) -> Option<u8> {
+    let mods = event.mods();
+    if !mods.contains(key::Mods::CTRL)
+        || mods.intersects(key::Mods::SHIFT | key::Mods::ALT | key::Mods::SUPER)
+    {
+        return None;
+    }
+
+    let letra = crate::input::letter_of(event.key())?;
+    if matches!(letra, 'i' | 'm') {
+        return None;
+    }
+
+    Some(letra as u8 - b'a' + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,6 +879,22 @@ mod tests {
                 &KeyChord::new("space", Some(" ")).with_control()
             ),
             vec![0x00]
+        );
+    }
+
+    #[test]
+    fn ctrl_letra_sobrevive_ao_protocolo_kitty() {
+        let mut screen = Screen::new(10, 2).expect("tela");
+        // É o que o pi manda ao subir: flags 1 (disambiguate) + 2 (eventos) + 4 (teclas alternativas).
+        screen.feed(b"\x1b[>7u\x1b[?u");
+
+        assert_eq!(
+            key_bytes(&mut screen, &KeyChord::new("v", Some("v")).with_control()),
+            vec![0x16]
+        );
+        assert_eq!(
+            key_bytes(&mut screen, &KeyChord::new("c", Some("c")).with_control()),
+            vec![0x03]
         );
     }
 
