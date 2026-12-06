@@ -3,6 +3,25 @@
 Tudo o que é preciso para compilar, rodar e iterar no arapua nesta máquina (Fedora 45, Wayland
 via niri). Para o *produto* e o comportamento, veja `specs/001-arapua/`.
 
+## 0. Onde ficam os arquivos do app
+
+Tudo o que o arapua grava no sistema, e quem lê cada arquivo:
+
+| Arquivo | Conteúdo | Lido/gravado por |
+|---|---|---|
+| `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-t"`, um por linha) | `crates/arapua/src/settings.rs` |
+| `$XDG_CONFIG_HOME/arapua/routes.json` (ou `~/.config/arapua/routes.json`) | repositórios abertos (`{"local": ["/caminho", …]}`), reabertos no boot | `crates/persistence/src/rotas.rs` |
+| `$XDG_STATE_HOME/arapua/state.json` (ou `~/.local/state/arapua/state.json`) | layout de cada worktree (splits, painéis, abas, títulos, foco) e a worktree selecionada | `crates/persistence/src/estado.rs` |
+| `~/.local/share/arapua/bin/zmx` | o daemon das sessões persistentes, instalado por `make zmx` | `crates/sessions/src/client.rs` |
+| `$XDG_RUNTIME_DIR/zmx/` (aqui `/run/user/1000/zmx`) | sockets das sessões vivas, um por aba; some no logout | `zmx` |
+| `~/.local/state/zmx/logs/` | log de cada sessão do `zmx` | `zmx` |
+| `~/.arapua/repos/<repo>/<branch>/` | diretório base padrão das worktrees criadas pelo app (`ARAPUA_WORKTREES_DIR` muda) | `crates/arapua/src/app.rs` |
+
+`config.json` e `state.json` são independentes de propósito: apagar o segundo zera o layout (e só
+ele), apagar o primeiro volta às preferências de fábrica. Arquivo ilegível **não** é sobrescrito;
+corrompido é movido para `<nome>.corrupt` antes de o app cair no padrão. Os dois aceitam edição à
+mão com o app fechado — a gravação é atômica (temporário + rename) e não quebra symlink de dotfiles.
+
 ## 1. Requisitos
 
 | Item | Como conferir | Observação |
