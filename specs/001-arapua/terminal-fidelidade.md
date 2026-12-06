@@ -6,20 +6,28 @@ aplicação (pi, lazydocker, btop, vim, htop), não para um conjunto de casos co
 Regra de ouro: nada de lista de estilos "suportados". O que o `ghostty-vt` diz que a célula é, nós
 desenhamos. O nosso código é adaptador, não emulador.
 
-## Lacunas medidas
+## Situação medida
 
-| Requisito | Hoje | Alvo |
-|---|---|---|
-| Cores 16/256/truecolor, default fg/bg | paleta xterm embutida; `Cell.fg/bg` resolvidos | idem |
-| Respostas a query (DA, OSC 10/11, kitty, DECRQM, CPR) | devolvidas à PTY pelo `pump` | idem |
-| bold, dim, italic, underline, blink, reverse, strikethrough, hidden | só bold | todos, lidos do emulador |
-| Largura de célula (CJK, emoji, combinantes) | a largura reportada pelo emulador (2 colunas + espaçador) | idem, no desenho |
-| Fallback de fonte (emoji, símbolos, nerd font) | mono do tema → Noto Color Emoji → Symbols 2 → DejaVu | idem, com o avanço forçado na coluna |
-| Cursor: forma (bloco/barra/sublinhado), blink, cor | bloco, depende do app | DECSCUSR + pisca + cor do tema, sempre visível na aba focada |
-| Scrollback | não existe | histórico + scroll por roda/teclado |
-| Seleção, copiar/colar | não existe | seleção por célula, Ctrl+Shift+C/V + seleção primária |
-| Mouse (clique, roda, arrasto) | não repassado | modos do xterm repassados ao app |
-| Hyperlinks (OSC 8), clipboard (OSC 52) | não existe | repassar ao emulador |
+O que já fecha com o terminal nativo, e o que ainda não. "Fechado" aqui quer dizer que o
+emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
+
+| Requisito | Situação |
+|---|---|
+| Cores 16/256/truecolor, default fg/bg | fechado: `Cell.fg/bg` resolvidos; 16 cores xterm fixas (decisão 2) |
+| Respostas a query (DA1/DA2, OSC 4/10/11, kitty, DECRQM, CPR) | fechado: `pump` devolve o `PtyWrite` à PTY |
+| bold, dim, italic, underline, reverse, strikethrough, hidden | fechado |
+| blink de **texto** (SGR 5) | falta: `Attributes::blink` é lido e não usado no desenho |
+| Largura de célula (CJK, emoji, combinantes) | fechado: 2 colunas + espaçador, que não é desenhado |
+| Alinhamento da grade | fechado: métrica medida na fonte e avanço forçado por coluna |
+| Fallback de fonte (emoji, símbolos, nerd font) | fechado: mono do tema → Noto Color Emoji → Symbols 2 → DejaVu |
+| Cursor: forma (bloco/barra/sublinhado/vazado), pisca, cor, foco | fechado (DECSCUSR + pisca de 530 ms) |
+| Scrollback | fechado: viewport deslocável e volta ao fim ao digitar |
+| Seleção, copiar/colar | fechado por célula + Ctrl+Shift+C/V + *bracketed paste*; **seleção primária falta** |
+| Mouse (clique, arrasto, roda) | fechado: repassado ao app quando ele pede |
+| Teclado | fechado: encoder da crate (Alt, F1–F12, Shift+Tab, Ctrl+Espaço, DECCKM, kitty) |
+| OSC 52 (clipboard) | fechado |
+| OSC 8 (hyperlinks por célula) | falta: precisa de `GridRef::hyperlink_uri` e abrir no clique |
+| IME / composição de texto | falta |
 
 ## Decisões
 
@@ -40,39 +48,43 @@ desenhamos. O nosso código é adaptador, não emulador.
 
 ## Estado
 
-- [x] 1. Atributos completos + paleta + default fg/bg (`07a1280`)
+- [x] 1. Atributos completos + paleta xterm + default fg/bg (`07a1280`, paleta xterm em `84818a3`)
 - [x] 2. Fonte com fallback de emoji/símbolos (`e984b92`)
-- [x] 3. Cursor nativo (forma, pisca, foco) (`de025de`)
+- [x] 3. Cursor nativo: forma, pisca e foco (`de025de`; pisca no laço de leitura em `0f0deb7`)
 - [x] 4. Scrollback e volta ao fim ao digitar (`02860b8`)
-- [x] 5. Seleção, copiar e colar (`0ec8bc4`)
-- [x] 6a. Mouse repassado ao app quando ele pede (`954654a`)
+- [x] 5. Seleção, copiar e colar (`0ec8bc4`; *bracketed paste* em `0f0deb7`)
+- [x] 6a. Mouse repassado ao app: clique, arrasto e roda (`954654a`; roda em `0f0deb7`)
 - [x] 6b. OSC 52: clipboard do app para o sistema (`ded7185`)
-- [ ] 6c. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
+- [x] 7. Respostas a query do app (DA1/DA2, OSC 4/10/11, kitty, DECRQM, CPR) e cores do tema
+  (`84818a3`)
+- [x] 8. Render fiel: métrica medida na fonte, avanço forçado por coluna, espaçador de glifo
+  largo, desenho em `canvas` e snapshot incremental (`0f0deb7`)
+- [x] 9. Teclado pelo encoder da crate: Alt, F1–F12, Shift+Tab, Ctrl+Espaço, DECCKM, kitty
+  (`0f0deb7`)
+- [x] 10. Ciclo de vida: aba fechada derruba o shell, falha de PTY vira mensagem, `pump` com teto
+  por tick, resize igual não refaz trabalho (`0f0deb7`)
+- [ ] 11. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
+- [ ] 12. Pisca de texto (SGR 5) e IME
 
-### Fechado na revisão de protocolo (2026-12-14)
+## Revisão de 2026-12-14: o que estava errado e por quê
 
-- **Respostas ao app**: o emulador entrega o que o programa pergunta como `Event::PtyWrite`
-  (DA1/DA2, OSC 10/11 de cor, kitty keyboard, DECRQM, posição do cursor). Antes a fila de eventos
-  só era lida para OSC 52 e **as respostas eram descartadas** — sem elas, agentes (pi, opencode,
-  claude) e bibliotecas (Ink, ratatui, crossterm) concluem "terminal burro" e desligam cor e
-  estilo. Agora `pump` devolve os bytes para a PTY na hora.
-- **Cores do tema**: `Terminal::set_colors` alimenta o default fg/bg e o esquema escuro, para o
-  OSC 10/11 reportar as cores reais da UI.
-- **Paleta**: as 16 cores ANSI são as da xterm (decisão 2), não os tons do Ghostty — com a paleta
-  Gruvbox o verde e o amarelo do git ficavam quase iguais.
-
-### Fechado na revisão de render (2026-12-14)
-
-- **Alinhamento**: a largura da célula vem de `TextSystem::advance` (não de 0,6 em chutado) e o
+- **Respostas ao app (o que travava agente).** O emulador entrega o que o programa pergunta como
+  `Event::PtyWrite` — DA1/DA2, OSC 4/10/11, kitty keyboard, DECRQM, posição do cursor — mas a fila
+  de eventos só era lida para OSC 52 e **as respostas eram descartadas**. Sem resposta, agentes
+  (pi, opencode, claude) e bibliotecas (Ink, ratatui, crossterm) concluem "terminal burro" e
+  desligam cor, estilo e cursor. Agora `pump` escreve a resposta na PTY na hora, e `set_colors`
+  alimenta o OSC 10/11 com as cores da UI.
+- **Paleta.** As 16 cores ANSI passaram a ser as da xterm (decisão 2). Com a paleta do Ghostty
+  (Gruvbox) o verde e o amarelo do `git diff` saíam quase iguais — parecia "sem cor".
+- **Alinhamento.** A largura da célula vem de `TextSystem::advance` (não de 0,6 em chutado) e o
   desenho usa `shape_line(..., Some(largura))`, forçando cada glifo na sua coluna. Célula de
   continuação de glifo largo não é desenhada (a crate manda "do not render").
-- **Desenho**: um único `canvas` pinta fundos/cursor/seleção como retângulos e o texto como
+- **Desenho.** Um único `canvas` pinta fundos/cursor/seleção como retângulos e o texto como
   `ShapedLine` por trecho, em vez de uma `div` por trecho (eram ~9.300 por quadro numa tela cheia).
-- **Snapshot**: só as linhas que o `RenderState` marca como sujas são reconstruídas; sem mudança,
-  o quadro custa ~2 µs (era ~1,3 ms).
-- **Teclado, cola e mouse**: encoder do `ghostty-vt` (Alt, F1–F12, Shift+Tab, DECCKM, kitty),
-  *bracketed paste* e roda repassada a quem pede mouse.
-- **Pisca do cursor**: agenda no laço de leitura (530 ms), sem segundo timer.
+- **Snapshot.** Só as linhas que o `RenderState` marca como sujas são reconstruídas: sem mudança,
+  um quadro custa ~2 µs (era ~1,3 ms).
+- **Latência e ciclo de vida.** Poll de 8 ms (era 30), pisca agendada no próprio laço, `pump` com
+  teto por tick, aba fechada derruba o shell e falha de PTY vira mensagem em vez de panic.
 
 ## Ordem de execução
 
@@ -85,9 +97,17 @@ por screenshot no app.
 4. Scrollback e viewport.
 5. Seleção, copiar e colar.
 6. Mouse e hyperlinks/OSC 52.
+7. Respostas a query do app e cores do tema (sem isso nenhum agente liga cor).
+8. Render fiel (métrica da célula, glifo largo, canvas, snapshot incremental).
+9. Teclado pelo encoder da crate.
 
 ## Critérios de pronto
 
 - `pi`, `lazydocker`, `btop`, `vim` e `htop` desenhados sem diferença visível do terminal do sistema.
 - Nenhum estilo descartado em silêncio: se o emulador reporta, o desenho mostra.
-- Regressão coberta por teste para cada item acima (grade, atributos, cursor, scroll, seleção).
+- Regressão coberta por teste para cada item acima (grade, atributos, cursor, scroll, seleção,
+  respostas de query).
+- Um app que pergunta capabilities (DA1, OSC 10/11, kitty) recebe resposta e escolhe o próprio
+  tema — vale para qualquer agente, não para uma lista de casos conhecidos.
+- 16 cores ANSI iguais às da xterm: um `git diff` mostra verde e vermelho, não dois tons de
+  amarelo.

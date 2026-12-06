@@ -87,8 +87,9 @@ Componentes recebem dados prontos e callbacks; nunca leem o `State` diretamente.
 
 ### FFI (`crates/ghostty`, fase posterior)
 
-`Terminal::new(cols, rows)`, `feed(bytes)`, `grid() -> Snapshot` (células, cursor, modos) e
-`resize`. Nenhum tipo do Ghostty sai da crate.
+`Terminal::spawn(cols, rows, cwd)`, `feed`/`pump`, `grid() -> Grid` (células, cursor, quebra de
+linha), `resize`, `key`/`paste` e `mouse`. Quase nenhum tipo do Ghostty sai da crate: a exceção é
+o evento de mouse (`mouse::Action`/`mouse::Button`), que atravessa a fronteira em `Terminal::mouse`.
 
 ## Fases de entrega
 

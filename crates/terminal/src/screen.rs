@@ -450,6 +450,8 @@ impl Screen {
 
         self.terminal.set_default_fg_color(Some(rgb(fg))).ok();
         self.terminal.set_default_bg_color(Some(rgb(bg))).ok();
+        // shortcut: o tema do app é só escuro hoje (FR-006 pede claro também), quando o tema
+        // ganhar variante clara o esquema passa a vir de quem chama.
         self.terminal
             .set_color_scheme(Some(ghostty_vt::terminal::ColorScheme::Dark));
     }
