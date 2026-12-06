@@ -8,8 +8,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
-    ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
+    CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings, PreviousPane,
+    PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
 };
 
 /// Registra os atalhos padrão.
@@ -32,6 +32,7 @@ pub fn bind_defaults(cx: &mut App) {
         KeyBinding::new("ctrl-alt--", ShrinkHeight, Some(CONTEXT)),
         KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
+        KeyBinding::new("ctrl-,", OpenSettings, Some(CONTEXT)),
     ]);
 }
 
@@ -51,6 +52,7 @@ mod tests {
             "ctrl-alt--",
             "ctrl-=",
             "ctrl--",
+            "ctrl-,",
         ] {
             gpui::Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error:?}"));
         }

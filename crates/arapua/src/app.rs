@@ -18,17 +18,21 @@ use gpui::{
 };
 
 use crate::{
+    about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
-        CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
-        ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
+        CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings, PreviousPane,
+        PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
     },
     assets::Assets,
     settings::{Settings, ThemePref},
     theme::{self, Palette},
     ui::{
+        about::{AboutProps, about},
         dialog::{DialogProps, dialog},
         icon::IconName,
         icon_button::{icon_button, icon_button_tinted},
+        menu::{MenuAction, menu},
+        settings::{Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::status_bar,
         tab::tab,
@@ -63,8 +67,8 @@ pub struct Root {
     context: Option<WorktreeContext>,
     /// Foco de teclado da janela (recebe as ações do `keymap`).
     focus: FocusHandle,
-    /// Diálogo modal aberto, se houver.
-    dialog: Option<Dialog>,
+    /// Camada modal aberta (confirmação, menu, sobre ou configurações).
+    overlay: Option<Overlay>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
     /// Área medida de cada painel, em pixels (para medir célula sob o mouse).
@@ -83,14 +87,35 @@ pub struct Root {
     font_size: f32,
     /// Métrica da célula, medida na fonte a cada quadro.
     cell: CellMetrics,
+    /// Rascunho do caminho padrão (a tela de Configurações edita este buffer).
+    path_draft: String,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
+}
+
+/// Camada modal aberta por cima (ou no lugar) do workspace.
+#[derive(Debug, Clone)]
+enum Overlay {
+    /// Confirmação: apagar worktree, remover repositório ou nome da branch nova.
+    Confirm(Dialog),
+    /// Menu principal, aberto pelo botão da barra de título.
+    Menu,
+    /// "Sobre": versão e links.
+    About,
+    /// Tela de Configurações, no lugar do workspace.
+    Settings {
+        /// Seção aberta.
+        section: Section,
+        /// Campo do caminho padrão em edição.
+        editing_path: bool,
+    },
 }
 
 impl std::fmt::Debug for Root {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Root")
             .field("tema", &self.settings.theme)
+            .field("overlay", &self.overlay)
             .field("painéis", &self.state.layout.panes().len())
             .field("terminais", &self.terminals.len())
             .field("observa_aparencia", &self.appearance_subscription.is_some())
@@ -130,7 +155,7 @@ impl Root {
             sidebar_visible: true,
             context: demo_context(),
             focus: cx.focus_handle(),
-            dialog: None,
+            overlay: None,
             terminals: HashMap::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
             selection: None,
@@ -140,6 +165,7 @@ impl Root {
             blink_on: true,
             font_size: settings.font_size,
             cell: CellMetrics::estimate(settings.font_size),
+            path_draft: String::new(),
             dragging: None,
         };
 
@@ -159,6 +185,20 @@ impl Root {
                 .next()
         {
             root.ask_delete(id, cx);
+        }
+
+        // Preview de UI: abre uma camada para inspeção por screenshot (`ARAPUA_UI_DEMO_OVERLAY`).
+        match std::env::var("ARAPUA_UI_DEMO_OVERLAY").as_deref() {
+            Ok("menu") => root.overlay = Some(Overlay::Menu),
+            Ok("about") => root.overlay = Some(Overlay::About),
+            Ok("settings") => root.open_settings(cx),
+            Ok("terminal") => {
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Terminal,
+                    editing_path: false,
+                })
+            }
+            _ => {}
         }
 
         // Lê o que os shells escreveram e redesenha quando muda algo.
@@ -338,6 +378,10 @@ impl Root {
         cx.notify();
     }
 
+    fn on_open_settings(&mut self, _: &OpenSettings, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(cx);
+    }
+
     fn on_zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
         self.zoom(1.0, cx);
     }
@@ -507,8 +551,8 @@ impl Root {
 
     /// Teclas digitadas vão para o terminal da aba focada.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() {
-            self.dialog_key(&event.keystroke, cx);
+        if self.overlay.is_some() {
+            self.overlay_key(&event.keystroke, cx);
             return;
         }
 
@@ -550,24 +594,54 @@ impl Root {
         }
     }
 
-    /// Trata uma tecla enquanto um diálogo está aberto.
-    fn dialog_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+    /// Trata uma tecla enquanto uma camada modal está aberta.
+    fn overlay_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if let Some(Overlay::Settings { editing_path, .. }) = &self.overlay {
+            if !*editing_path {
+                if keystroke.key == "escape" {
+                    self.close_overlay(cx);
+                }
+                return;
+            }
+
+            match keystroke.key.as_str() {
+                "escape" => {
+                    if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
+                        *editing_path = false;
+                    }
+                    cx.notify();
+                }
+                "enter" => self.commit_default_path(cx),
+                "backspace" => {
+                    self.path_draft.pop();
+                    cx.notify();
+                }
+                _ => {
+                    if let Some(typed) = typed_char(keystroke) {
+                        self.path_draft.push_str(&typed);
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
+
         match keystroke.key.as_str() {
-            "escape" => self.close_dialog(cx),
-            "enter" => match self.dialog {
+            "escape" => self.close_overlay(cx),
+            "enter" => match self.confirm_dialog() {
                 Some(Dialog::NewWorktree { .. }) => self.confirm_new_worktree(cx),
                 Some(Dialog::DeleteWorktree { id, .. }) => self.confirm_delete(id, cx),
                 Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
                 None => {}
             },
             "backspace" => {
-                if let Some(Dialog::NewWorktree { name, .. }) = &mut self.dialog {
+                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
                     name.pop();
                     cx.notify();
                 }
             }
             _ => {
-                if let Some(Dialog::NewWorktree { name, .. }) = &mut self.dialog {
+                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
                     let typed = keystroke.key_char.clone().or_else(|| {
                         (keystroke.key.chars().count() == 1).then(|| keystroke.key.clone())
                     });
@@ -648,7 +722,7 @@ impl Render for Root {
             props = props.with_context(context);
         }
 
-        let dialog_element = self.dialog_element(cx);
+        let overlay_element = self.overlay_element(cx);
 
         div()
             .flex()
@@ -674,19 +748,21 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_shrink_width))
             .on_action(cx.listener(Self::on_grow_height))
             .on_action(cx.listener(Self::on_shrink_height))
+            .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
             .child(title_bar(
                 &palette,
                 props,
-                cx.listener(|this, _, _, cx| {
-                    this.sidebar_visible = !this.sidebar_visible;
-                    cx.notify();
-                }),
+                cx.listener(|this, _, _, cx| this.open_menu(cx)),
             ))
-            .child(self.content(cx))
+            .child(match &self.overlay {
+                Some(Overlay::Settings { .. }) => self.settings_view(cx),
+                _ => self.content(cx).into_any_element(),
+            })
             .child(status_bar(&palette, self.status_line()))
-            .children(dialog_element)
+            // `deferred` garante que a camada modal pinte por cima da sidebar e do painel.
+            .children(overlay_element.map(gpui::deferred))
     }
 }
 
@@ -707,10 +783,54 @@ impl Root {
         format!("em desenvolvimento · {panes} painel(is) · {worktrees} worktree(s)").into()
     }
 
-    fn dialog_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    /// A camada modal aberta, pronta para ser o último filho do `render`.
+    fn overlay_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let palette = *self.palette();
 
-        match self.dialog.as_ref()? {
+        match self.overlay.as_ref()? {
+            Overlay::Menu => {
+                let weak = cx.weak_entity();
+                let sidebar_visible = self.sidebar_visible;
+                Some(
+                    menu(&palette, sidebar_visible, move |action, _, cx| {
+                        weak.update(cx, |root, cx| root.on_menu_action(action, cx))
+                            .ok();
+                    })
+                    .into_any_element(),
+                )
+            }
+            Overlay::About => {
+                let weak = cx.weak_entity();
+                Some(
+                    about(
+                        &palette,
+                        AboutProps {
+                            name: NAME,
+                            version: VERSION,
+                            description: DESCRIPTION,
+                            links: links(),
+                        },
+                        move |_, cx| {
+                            weak.update(cx, |root, cx| root.close_overlay(cx)).ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            // A tela de Configurações não é modal: ela substitui o conteúdo da janela.
+            Overlay::Settings { .. } => None,
+            Overlay::Confirm(dialog) => self.confirm_element(dialog, &palette, cx),
+        }
+    }
+
+    /// Cartão de confirmação (apagar worktree, remover repositório, nome da branch).
+    fn confirm_element(
+        &self,
+        pending: &Dialog,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        match pending {
             Dialog::DeleteWorktree { id, name } => {
                 let id = *id;
                 let message =
@@ -718,7 +838,7 @@ impl Root {
 
                 Some(
                     dialog(
-                        &palette,
+                        palette,
                         DialogProps::new("apagar worktree", &message, "Apagar"),
                         cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
@@ -731,7 +851,7 @@ impl Root {
 
                 Some(
                     dialog(
-                        &palette,
+                        palette,
                         DialogProps::new("nova worktree", &message, "Criar"),
                         cx.listener(|this, _, _, cx| this.confirm_new_worktree(cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
@@ -749,7 +869,7 @@ impl Root {
 
                 Some(
                     dialog(
-                        &palette,
+                        palette,
                         DialogProps::new("remover repositório", &message, "Remover"),
                         cx.listener(move |this, _, _, cx| this.confirm_remove_repository(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
@@ -765,7 +885,7 @@ impl Root {
             return;
         };
 
-        self.dialog = Some(Dialog::RemoveRepository {
+        self.confirm(Dialog::RemoveRepository {
             id,
             name: repo.name.clone(),
             is_git: repo.kind == RepoKind::Git,
@@ -774,12 +894,12 @@ impl Root {
     }
 
     fn confirm_new_worktree(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::NewWorktree { repository, name }) = self.dialog.clone() else {
+        let Some(Dialog::NewWorktree { repository, name }) = self.confirm_dialog() else {
             return;
         };
 
         let name = name.trim().to_owned();
-        self.dialog = None;
+        self.overlay = None;
 
         if name.is_empty() {
             self.state.last_error = Some("a branch precisa de um nome".to_owned());
@@ -791,13 +911,167 @@ impl Root {
     }
 
     fn confirm_remove_repository(&mut self, id: RepoId, cx: &mut Context<Self>) {
-        self.dialog = None;
+        self.overlay = None;
         self.dispatch(Event::RemoveRepository(id), cx);
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
-        self.dialog = None;
+        self.overlay = None;
         cx.notify();
+    }
+
+    /// Abre (ou fecha) o menu principal.
+    fn open_menu(&mut self, cx: &mut Context<Self>) {
+        self.overlay = match self.overlay {
+            Some(Overlay::Menu) => None,
+            _ => Some(Overlay::Menu),
+        };
+        cx.notify();
+    }
+
+    /// Abre o "Sobre".
+    fn open_about(&mut self, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::About);
+        cx.notify();
+    }
+
+    /// Abre a tela de Configurações.
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.path_draft = self
+            .settings
+            .default_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        self.overlay = Some(Overlay::Settings {
+            section: Section::default(),
+            editing_path: false,
+        });
+        cx.notify();
+    }
+
+    /// Fecha a camada modal aberta.
+    fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.overlay.is_some() {
+            self.overlay = None;
+            cx.notify();
+        }
+    }
+
+    /// O que o menu pediu.
+    fn on_menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
+        match action {
+            MenuAction::About => self.open_about(cx),
+            MenuAction::Settings => self.open_settings(cx),
+            MenuAction::ToggleSidebar => {
+                self.sidebar_visible = !self.sidebar_visible;
+                self.close_overlay(cx);
+            }
+            MenuAction::Close => self.close_overlay(cx),
+        }
+    }
+
+    /// O que a tela de Configurações pediu.
+    fn on_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
+        match action {
+            SettingsAction::Back => self.close_overlay(cx),
+            SettingsAction::Section(section) => {
+                self.overlay = Some(Overlay::Settings {
+                    section,
+                    editing_path: false,
+                });
+                cx.notify();
+            }
+            SettingsAction::Theme(pref) => {
+                self.settings.theme = pref;
+                self.save_settings();
+                // As cores do terminal vêm do tema: reflete sem precisar reabrir a aba.
+                let palette = *self.palette();
+                for terminal in self.terminals.values_mut() {
+                    terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                }
+                cx.notify();
+            }
+            SettingsAction::TerminalTheme(theme) => {
+                self.settings.terminal_theme = theme;
+                self.save_settings();
+                for terminal in self.terminals.values_mut() {
+                    terminal.set_palette(theme);
+                }
+                cx.notify();
+            }
+            SettingsAction::FontDelta(delta) => self.zoom(delta, cx),
+            SettingsAction::FocusPath => {
+                if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
+                    *editing_path = true;
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// A tela de Configurações com o estado atual.
+    fn settings_view(&self, cx: &Context<Self>) -> AnyElement {
+        let palette = *self.palette();
+        let (section, editing) = match &self.overlay {
+            Some(Overlay::Settings {
+                section,
+                editing_path,
+            }) => (*section, *editing_path),
+            _ => (Section::default(), false),
+        };
+
+        let weak = cx.weak_entity();
+        settings_screen(
+            &palette,
+            SettingsProps {
+                section,
+                theme: self.settings.theme,
+                terminal_theme: self.settings.terminal_theme,
+                font_size: self.settings.font_size,
+                default_path: &self.path_draft,
+                editing_path: editing,
+            },
+            move |action, _, cx| {
+                weak.update(cx, |root, cx| root.on_settings_action(action, cx))
+                    .ok();
+            },
+        )
+        .into_any_element()
+    }
+
+    /// Grava o caminho padrão digitado (vazio = home) e sai da edição.
+    fn commit_default_path(&mut self, cx: &mut Context<Self>) {
+        let draft = self.path_draft.trim().to_owned();
+        self.settings.default_path = (!draft.is_empty()).then(|| std::path::PathBuf::from(&draft));
+
+        if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
+            *editing_path = false;
+        }
+
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// Abre uma confirmação no lugar do overlay atual.
+    fn confirm(&mut self, dialog: Dialog) {
+        self.overlay = Some(Overlay::Confirm(dialog));
+    }
+
+    /// A confirmação aberta, se for o caso.
+    fn confirm_dialog(&self) -> Option<Dialog> {
+        match self.overlay.as_ref()? {
+            Overlay::Confirm(dialog) => Some(dialog.clone()),
+            _ => None,
+        }
+    }
+
+    /// A confirmação aberta, para edição do nome da branch.
+    fn confirm_dialog_mut(&mut self) -> Option<&mut Dialog> {
+        match self.overlay.as_mut()? {
+            Overlay::Confirm(dialog) => Some(dialog),
+            _ => None,
+        }
     }
 
     fn ask_delete(&mut self, id: WorktreeId, cx: &mut Context<Self>) {
@@ -812,7 +1086,7 @@ impl Root {
             return;
         }
 
-        self.dialog = Some(Dialog::DeleteWorktree {
+        self.confirm(Dialog::DeleteWorktree {
             id,
             name: worktree.name.clone(),
         });
@@ -820,7 +1094,7 @@ impl Root {
     }
 
     fn confirm_delete(&mut self, id: WorktreeId, cx: &mut Context<Self>) {
-        self.dialog = None;
+        self.overlay = None;
         self.dispatch(Event::DeleteWorktree(id), cx);
     }
 
@@ -840,7 +1114,7 @@ impl Root {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
 
-        self.dialog = Some(Dialog::NewWorktree {
+        self.confirm(Dialog::NewWorktree {
             repository,
             name: core_state::worktree_name(seed),
         });
@@ -1660,6 +1934,14 @@ struct Selection {
     tab: TabId,
     anchor: (u16, u16),
     end: (u16, u16),
+}
+
+/// Caractere digitado por uma tecla, quando existe (layout com acento incluído).
+fn typed_char(keystroke: &gpui::Keystroke) -> Option<String> {
+    keystroke
+        .key_char
+        .clone()
+        .or_else(|| (keystroke.key.chars().count() == 1).then(|| keystroke.key.clone()))
 }
 
 /// Converte o `Keystroke` do GPUI no chord puro que a crate `terminal` entende.

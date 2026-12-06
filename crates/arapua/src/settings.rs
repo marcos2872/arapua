@@ -36,6 +36,16 @@ impl ThemePref {
         }
     }
 
+    /// Rótulo para a UI.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "escuro",
+            Self::Light => "claro",
+            Self::System => "sistema",
+        }
+    }
+
     /// Tema pelo nome gravado na configuração.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {

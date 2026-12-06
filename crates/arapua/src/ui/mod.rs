@@ -4,10 +4,13 @@
 //! guarda regra de negócio**. Estado e eventos vêm de fora — do `Root` (`crate::app`) hoje, do
 //! store quando ele existir.
 
+pub mod about;
 pub mod chip;
 pub mod dialog;
 pub mod icon;
 pub mod icon_button;
+pub mod menu;
+pub mod settings;
 pub mod sidebar;
 pub mod status_bar;
 pub mod tab;

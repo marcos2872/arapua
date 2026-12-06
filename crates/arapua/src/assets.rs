@@ -24,6 +24,10 @@ const SPLIT_DOWN: &[u8] = include_bytes!("../assets/icons/split-down.svg");
 const PIN: &[u8] = include_bytes!("../assets/icons/pin.svg");
 const ARCHIVE: &[u8] = include_bytes!("../assets/icons/archive.svg");
 const TRASH: &[u8] = include_bytes!("../assets/icons/trash.svg");
+const INFO: &[u8] = include_bytes!("../assets/icons/info.svg");
+const COG: &[u8] = include_bytes!("../assets/icons/cog.svg");
+const CHEVRON_LEFT: &[u8] = include_bytes!("../assets/icons/chevron-left.svg");
+const EXTERNAL_LINK: &[u8] = include_bytes!("../assets/icons/external-link.svg");
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -41,6 +45,10 @@ impl AssetSource for Assets {
             "icons/pin.svg" => PIN,
             "icons/archive.svg" => ARCHIVE,
             "icons/trash.svg" => TRASH,
+            "icons/info.svg" => INFO,
+            "icons/cog.svg" => COG,
+            "icons/chevron-left.svg" => CHEVRON_LEFT,
+            "icons/external-link.svg" => EXTERNAL_LINK,
             _ => return Ok(None),
         };
 

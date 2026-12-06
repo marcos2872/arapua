@@ -4,6 +4,7 @@
 //! principal e entrega o controle para a view raiz (`app::Root`). Regra de arquitetura herdada de
 //! `specs/001-arapua/01-conceitos-e-arquitetura.md` §6: nenhum I/O aqui.
 
+mod about;
 mod actions;
 mod app;
 mod assets;

@@ -36,5 +36,7 @@ actions!(
         ZoomIn,
         /// Diminui a fonte do terminal (Ctrl+-).
         ZoomOut,
+        /// Abre a tela de Configurações (Ctrl+,).
+        OpenSettings,
     ]
 );

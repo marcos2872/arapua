@@ -7,6 +7,14 @@ use gpui::{IntoElement, Rgba, Styled, px, svg};
 pub enum IconName {
     /// Menu principal (hambúrguer).
     Menu,
+    /// Informações do app (Sobre).
+    Info,
+    /// Configurações.
+    Cog,
+    /// Voltar (seta à esquerda).
+    ChevronLeft,
+    /// Abre link externo.
+    ExternalLink,
     /// Minimizar janela.
     Minimize,
     /// Maximizar janela.
@@ -38,6 +46,10 @@ impl IconName {
     pub fn path(self) -> &'static str {
         match self {
             IconName::Menu => "icons/menu.svg",
+            IconName::Info => "icons/info.svg",
+            IconName::Cog => "icons/cog.svg",
+            IconName::ChevronLeft => "icons/chevron-left.svg",
+            IconName::ExternalLink => "icons/external-link.svg",
             IconName::Minimize => "icons/minimize.svg",
             IconName::Maximize => "icons/maximize.svg",
             IconName::Restore => "icons/restore.svg",
