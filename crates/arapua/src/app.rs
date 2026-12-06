@@ -1,79 +1,79 @@
 //! Janela principal e view raiz.
 //!
-//! Por enquanto entrega só o esqueleto de três regiões — sidebar, área de detalhe e barra de
-//! status — para que as próximas fases (`specs/001-arapua/06-porte-e-stack.md` §6) tenham onde
-//! encaixar sem reorganizar a árvore de views.
+//! O `Root` compõe as três regiões (barra de título, corpo e barra de status) e guarda só o estado
+//! de UI que já existe: se a sidebar está visível. Nenhum I/O aqui — quando o store entrar, ele
+//! substitui esse estado local (`specs/001-arapua/06-porte-e-stack.md` §3).
 
 use gpui::{
     App, AppContext as _, Bounds, Context, IntoElement, ParentElement, Render, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowOptions, div, px, rgb, size,
 };
 
-use crate::theme;
+use crate::{
+    assets::Assets,
+    theme,
+    ui::{
+        sidebar::sidebar,
+        status_bar::status_bar,
+        title_bar::{TitleBarProps, title_bar},
+    },
+};
 
 /// View raiz da janela principal.
 #[derive(Debug)]
-pub struct Root;
+pub struct Root {
+    /// A sidebar está visível (alternada pelo botão de menu).
+    sidebar_visible: bool,
+}
 
 impl Root {
     /// Cria a view raiz.
     pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self
+        Self {
+            sidebar_visible: true,
+        }
     }
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let props = TitleBarProps::new("arapua", "main", "main", false);
+
         div()
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::TEXT))
+            .child(title_bar(
+                props,
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_visible = !this.sidebar_visible;
+                    cx.notify();
+                }),
+            ))
             .child(self.content())
-            .child(self.status_bar())
+            .child(status_bar("em desenvolvimento"))
     }
 }
 
 impl Root {
     fn content(&self) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .min_h(px(0.))
-            .child(self.sidebar())
-            .child(self.detail())
+        let mut row = div().flex().flex_row().flex_1().min_h(px(0.0));
+
+        if self.sidebar_visible {
+            row = row.child(sidebar());
+        }
+
+        row.child(self.work_area())
     }
 
-    fn sidebar(&self) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .w(px(theme::SIDEBAR_WIDTH))
-            .h_full()
-            .gap_1()
-            .px_3()
-            .py_3()
-            .bg(rgb(theme::SURFACE))
-            .border_r_1()
-            .border_color(rgb(theme::BORDER))
-            .child(label("worktrees"))
-            .child(
-                div()
-                    .mt_2()
-                    .text_sm()
-                    .text_color(rgb(theme::TEXT_MUTED))
-                    .child("nenhuma worktree ainda"),
-            )
-    }
-
-    fn detail(&self) -> impl IntoElement {
+    fn work_area(&self) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(px(0.))
+            .min_w(px(0.0))
             .h_full()
             .items_center()
             .justify_center()
@@ -91,35 +91,17 @@ impl Root {
                     .child("nenhum repositório aberto"),
             )
     }
-
-    fn status_bar(&self) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_row()
-            .px_3()
-            .py_1()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .child("em desenvolvimento")
-    }
-}
-
-fn label(text: &'static str) -> impl IntoElement {
-    div()
-        .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .child(text)
 }
 
 /// Abre a janela principal com a view raiz.
 pub fn open(cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+    let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
+
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(640.), px(400.))),
+            window_min_size: Some(size(px(640.0), px(400.0))),
+            window_decorations: Some(WindowDecorations::Client),
             titlebar: Some(TitlebarOptions {
                 title: Some("arapua".into()),
                 ..Default::default()
@@ -133,4 +115,9 @@ pub fn open(cx: &mut App) {
         },
     )
     .expect("falha ao abrir a janela principal");
+}
+
+/// Assets usados pela aplicação (ícones SVG).
+pub fn assets() -> Assets {
+    Assets
 }

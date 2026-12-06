@@ -6,8 +6,10 @@
 
 /// Fundo da janela (o tile da marca).
 pub const BACKGROUND: u32 = 0x0E0E10;
-/// Superfície de painéis e da sidebar.
+/// Superfície de painéis, sidebar e barra de título.
 pub const SURFACE: u32 = 0x161618;
+/// Superfície sob o mouse (hover de botões e linhas).
+pub const SURFACE_HOVER: u32 = 0x1F1F23;
 /// Borda fina entre regiões.
 pub const BORDER: u32 = 0x26262A;
 /// Texto principal.
@@ -17,5 +19,17 @@ pub const TEXT_MUTED: u32 = 0x8A8A93;
 /// Âmbar da marca: foco, seleção e destaque.
 pub const ACCENT: u32 = 0xF2A33C;
 
+/// Altura da barra de título.
+pub const TITLE_BAR_HEIGHT: f32 = 40.0;
+/// Altura da barra de status.
+pub const STATUS_BAR_HEIGHT: f32 = 24.0;
+/// Lado dos botões de controle da janela.
+pub const CONTROL_SIZE: f32 = 28.0;
+/// Raio de canto pequeno (botões e chips).
+pub const RADIUS_SM: f32 = 6.0;
+/// Lado dos ícones.
+pub const ICON_SIZE: f32 = 16.0;
+/// Lado dos ícones dentro de chips.
+pub const ICON_SIZE_SM: f32 = 13.0;
 /// Largura da sidebar.
 pub const SIDEBAR_WIDTH: f32 = 260.0;

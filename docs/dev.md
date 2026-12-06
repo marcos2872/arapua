@@ -70,10 +70,27 @@ erro), e documentação de módulo explicando o *porquê* de cada camada.
 ## 4. Organização do workspace
 
 ```
-Cargo.toml            workspace: deps e lints compartilhados
-crates/arapua/        binário: boot (main.rs), janela e view raiz (app.rs), tokens (theme.rs)
-vendor/xattr/         patch local de uma dependência transitiva do GPUI (ver §5)
+Cargo.toml               workspace: deps e lints compartilhados
+crates/arapua/
+├── assets/icons/*.svg   ícones embutidos no binário (via include_bytes!)
+└── src/
+    ├── main.rs          boot: Application + assets + janela
+    ├── app.rs           Root: compõe barra de título, corpo e barra de status
+    ├── assets.rs        AssetSource que serve os SVGs
+    ├── theme.rs         cores e medidas (única fonte de valor visual)
+    └── ui/              componentes: icon, icon_button, chip, title_bar,
+                         sidebar, status_bar
+vendor/xattr/            patch local de uma dependência transitiva do GPUI (ver §5)
 ```
+
+**Regra dos componentes**: `ui/*` desenha e recebe eventos por parâmetro; nenhum componente
+conhece regra de negócio nem I/O. Estado de UI fica no `Root` até o store entrar, e o `theme.rs` é
+a única fonte de cor/medida.
+
+**Ícones**: SVGs em `assets/icons/`, registrados em `src/assets.rs` e expostos por
+`ui::icon::IconName`. O GPUI rasteriza e **tinge o SVG com a cor de texto do próprio elemento** —
+por isso `icon(name, size, color)` aplica a cor no `svg()`, e não no pai (sem cor resolvida o ícone
+simplesmente não é pintado).
 
 As próximas camadas (estado, sessões, git, layout, presença de agente, CLI) entram como novas
 crates em `crates/`, na ordem de dependência de `specs/001-arapua/06-porte-e-stack.md` §4 — cada

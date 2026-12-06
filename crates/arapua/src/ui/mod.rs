@@ -1,0 +1,12 @@
+//! Componentes de interface.
+//!
+//! Regra: cada componente é uma função que devolve elemento (ou uma struct com `render`) e **não
+//! guarda regra de negócio**. Estado e eventos vêm de fora — do `Root` (`crate::app`) hoje, do
+//! store quando ele existir.
+
+pub mod chip;
+pub mod icon;
+pub mod icon_button;
+pub mod sidebar;
+pub mod status_bar;
+pub mod title_bar;
