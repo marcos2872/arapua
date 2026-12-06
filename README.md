@@ -43,6 +43,18 @@ Os arquivos estão em [`branding/`](branding/README.md): `arapua-icon.svg` (íco
 **Em desenvolvimento inicial.** Nada de instalável ainda; a especificação de produto e o
 mapeamento completo estão em [`specs/001-arapua/`](specs/001-arapua/spec.md).
 
+## Desenvolvimento
+
+Requisitos do sistema, pacotes, convenções e problemas conhecidos em
+[`docs/dev.md`](docs/dev.md). Resumo:
+
+```sh
+make deps     # confere as bibliotecas de sistema (fontconfig, freetype, wayland, xkbcommon, Vulkan)
+make dev      # compila e roda o app
+make watch    # modo dev com hot reload: salva, o app reinicia
+make check    # fmt + clippy + testes, antes de commitar
+```
+
 ## Stack
 
 Rust + [GPUI](https://gpui.rs) (UI), [Ghostty](https://ghostty.org) (terminal) e
