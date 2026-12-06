@@ -1,60 +1,363 @@
 //! Mapa de atalhos do app.
 //!
+//! Cada atalho tem nome estável (a chave no `config.json`), rótulo em pt-BR e chord padrão; o
+//! `Settings` guarda o chord escolhido pessoa afora. `apply` reescreve os bindings do GPUI e
+//! `resolve` responde se um chord é do app — é o que impede o atalho de vazar para o shell.
+//!
 //! Adaptação de `specs/001-arapua/02-interface-e-aparencia.md` §9 do macOS para Linux: ⌘ vira
-//! Ctrl, ⌥ vira Alt. O `Ctrl+W` (fechar aba) é o mesmo chord que o shell usa para apagar palavra;
-//! quando o terminal entrar, o `libghostty` recebe o chord primeiro e o app só atua fora dele —
-//! ver riscos em `plan.md`.
+//! Ctrl, ⌥ vira Alt.
 
-use gpui::{App, KeyBinding};
+use gpui::{App, KeyBinding, Keystroke};
 
 use crate::actions::{
-    CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings, PreviousPane,
-    PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
+    CloseTab, CopySelection, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings,
+    PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
+    ZoomIn, ZoomOut,
 };
-
-/// Registra os atalhos padrão.
-pub fn bind_defaults(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-t", NewTab, Some(CONTEXT)),
-        KeyBinding::new("ctrl-w", CloseTab, Some(CONTEXT)),
-        KeyBinding::new("ctrl-d", SplitRight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift-d", SplitDown, Some(CONTEXT)),
-        KeyBinding::new("ctrl-tab", NextTab, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-right", NextPane, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-left", PreviousPane, Some(CONTEXT)),
-        // O log mostrou que Shift/Alt não chegam no chord: fica só ctrl. O eixo vem do split.
-        // O backend Wayland não reporta Shift no chord (testado com log), então não existe
-        // binding com ctrl-shift aqui: Ctrl+= e Ctrl+Alt+= cobrem largura e altura.
-        KeyBinding::new("ctrl-alt-]", GrowWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-[", ShrinkWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-=", GrowHeight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt--", ShrinkHeight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
-        KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
-        KeyBinding::new("ctrl-,", OpenSettings, Some(CONTEXT)),
-    ]);
-}
 
 /// Identificador do contexto de teclado da janela principal.
 pub const CONTEXT: &str = "Arapua";
 
+/// Um atalho do app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shortcut {
+    /// Aba nova no painel focado.
+    NewTab,
+    /// Fecha a aba selecionada.
+    CloseTab,
+    /// Divide à direita.
+    SplitRight,
+    /// Divide abaixo.
+    SplitDown,
+    /// Próxima aba.
+    NextTab,
+    /// Aba anterior.
+    PreviousTab,
+    /// Próximo painel.
+    NextPane,
+    /// Painel anterior.
+    PreviousPane,
+    /// Alarga o painel.
+    GrowWidth,
+    /// Estreita o painel.
+    ShrinkWidth,
+    /// Aumenta a altura do painel.
+    GrowHeight,
+    /// Diminui a altura do painel.
+    ShrinkHeight,
+    /// Aumenta a fonte do terminal.
+    ZoomIn,
+    /// Diminui a fonte do terminal.
+    ZoomOut,
+    /// Copia a seleção do terminal.
+    CopySelection,
+    /// Cola no terminal.
+    PasteClipboard,
+    /// Abre as configurações.
+    OpenSettings,
+}
+
+impl Shortcut {
+    /// Todos os atalhos, na ordem da tela de Configurações.
+    pub const ALL: [Self; 17] = [
+        Self::NewTab,
+        Self::CloseTab,
+        Self::SplitRight,
+        Self::SplitDown,
+        Self::NextTab,
+        Self::PreviousTab,
+        Self::NextPane,
+        Self::PreviousPane,
+        Self::GrowWidth,
+        Self::ShrinkWidth,
+        Self::GrowHeight,
+        Self::ShrinkHeight,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::CopySelection,
+        Self::PasteClipboard,
+        Self::OpenSettings,
+    ];
+
+    /// Nome estável no arquivo de configuração (`shortcut.<nome>`).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NewTab => "new_tab",
+            Self::CloseTab => "close_tab",
+            Self::SplitRight => "split_right",
+            Self::SplitDown => "split_down",
+            Self::NextTab => "next_tab",
+            Self::PreviousTab => "previous_tab",
+            Self::NextPane => "next_pane",
+            Self::PreviousPane => "previous_pane",
+            Self::GrowWidth => "grow_width",
+            Self::ShrinkWidth => "shrink_width",
+            Self::GrowHeight => "grow_height",
+            Self::ShrinkHeight => "shrink_height",
+            Self::ZoomIn => "zoom_in",
+            Self::ZoomOut => "zoom_out",
+            Self::CopySelection => "copy_selection",
+            Self::PasteClipboard => "paste_clipboard",
+            Self::OpenSettings => "open_settings",
+        }
+    }
+
+    /// Rótulo da linha na tela de Configurações.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NewTab => "nova aba",
+            Self::CloseTab => "fechar aba",
+            Self::SplitRight => "dividir à direita",
+            Self::SplitDown => "dividir abaixo",
+            Self::NextTab => "próxima aba",
+            Self::PreviousTab => "aba anterior",
+            Self::NextPane => "próximo painel",
+            Self::PreviousPane => "painel anterior",
+            Self::GrowWidth => "alargar painel",
+            Self::ShrinkWidth => "estreitar painel",
+            Self::GrowHeight => "aumentar altura",
+            Self::ShrinkHeight => "diminuir altura",
+            Self::ZoomIn => "aumentar fonte",
+            Self::ZoomOut => "diminuir fonte",
+            Self::CopySelection => "copiar seleção",
+            Self::PasteClipboard => "colar",
+            Self::OpenSettings => "configurações",
+        }
+    }
+
+    /// Chord padrão, no formato do `Keystroke::parse`.
+    #[must_use]
+    pub fn default_chord(self) -> &'static str {
+        match self {
+            Self::NewTab => "ctrl-t",
+            Self::CloseTab => "ctrl-w",
+            Self::SplitRight => "ctrl-d",
+            Self::SplitDown => "ctrl-shift-d",
+            Self::NextTab => "ctrl-tab",
+            Self::PreviousTab => "ctrl-shift-tab",
+            Self::NextPane => "ctrl-alt-right",
+            Self::PreviousPane => "ctrl-alt-left",
+            Self::GrowWidth => "ctrl-alt-]",
+            Self::ShrinkWidth => "ctrl-alt-[",
+            Self::GrowHeight => "ctrl-alt-=",
+            Self::ShrinkHeight => "ctrl-alt--",
+            Self::ZoomIn => "ctrl-=",
+            Self::ZoomOut => "ctrl--",
+            Self::CopySelection => "ctrl-shift-c",
+            Self::PasteClipboard => "ctrl-shift-v",
+            Self::OpenSettings => "ctrl-,",
+        }
+    }
+
+    /// Posição em [`Shortcuts`].
+    fn index(self) -> usize {
+        Shortcut::ALL
+            .iter()
+            .position(|shortcut| *shortcut == self)
+            .unwrap_or(0)
+    }
+
+    /// Binding do GPUI para o chord dado. O chord já foi validado por `Shortcuts::set`.
+    fn binding(self, chord: &str) -> KeyBinding {
+        let context = Some(CONTEXT);
+        match self {
+            Self::NewTab => KeyBinding::new(chord, NewTab, context),
+            Self::CloseTab => KeyBinding::new(chord, CloseTab, context),
+            Self::SplitRight => KeyBinding::new(chord, SplitRight, context),
+            Self::SplitDown => KeyBinding::new(chord, SplitDown, context),
+            Self::NextTab => KeyBinding::new(chord, NextTab, context),
+            Self::PreviousTab => KeyBinding::new(chord, PreviousTab, context),
+            Self::NextPane => KeyBinding::new(chord, NextPane, context),
+            Self::PreviousPane => KeyBinding::new(chord, PreviousPane, context),
+            Self::GrowWidth => KeyBinding::new(chord, GrowWidth, context),
+            Self::ShrinkWidth => KeyBinding::new(chord, ShrinkWidth, context),
+            Self::GrowHeight => KeyBinding::new(chord, GrowHeight, context),
+            Self::ShrinkHeight => KeyBinding::new(chord, ShrinkHeight, context),
+            Self::ZoomIn => KeyBinding::new(chord, ZoomIn, context),
+            Self::ZoomOut => KeyBinding::new(chord, ZoomOut, context),
+            Self::CopySelection => KeyBinding::new(chord, CopySelection, context),
+            Self::PasteClipboard => KeyBinding::new(chord, PasteClipboard, context),
+            Self::OpenSettings => KeyBinding::new(chord, OpenSettings, context),
+        }
+    }
+}
+
+/// Chord escolhido para cada atalho, na ordem de [`Shortcut::ALL`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortcuts {
+    /// Um chord por atalho, sempre válido e sem repetição.
+    chords: [String; Shortcut::ALL.len()],
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self {
+            chords: Shortcut::ALL.map(|shortcut| shortcut.default_chord().to_owned()),
+        }
+    }
+}
+
+impl Shortcuts {
+    /// Chord em uso pelo atalho.
+    #[must_use]
+    pub fn chord(&self, shortcut: Shortcut) -> &str {
+        &self.chords[shortcut.index()]
+    }
+
+    /// Troca o chord. Recusa chord inválido — `KeyBinding::new` entra em pânico com string
+    /// malformada — e chord sem Ctrl/Alt, que roubaria a digitação do terminal.
+    pub fn set(&mut self, shortcut: Shortcut, chord: &str) -> bool {
+        if !usable(chord) {
+            return false;
+        }
+
+        self.chords[shortcut.index()] = chord.to_owned();
+        true
+    }
+
+    /// Volta o atalho ao padrão.
+    pub fn reset(&mut self, shortcut: Shortcut) {
+        self.chords[shortcut.index()] = shortcut.default_chord().to_owned();
+    }
+
+    /// Volta todos ao padrão.
+    pub fn reset_all(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Quem já usa o chord, se alguém usa (a tela recusa o conflito).
+    #[must_use]
+    pub fn owner(&self, shortcut: Shortcut, chord: &str) -> Option<Shortcut> {
+        let keystroke = parse(chord)?;
+
+        Shortcut::ALL
+            .into_iter()
+            .find(|other| *other != shortcut && same(self.chord(*other), &keystroke))
+    }
+}
+
+/// Os bindings do app passam a valer os chords de `shortcuts`.
+///
+/// `clear_key_bindings` zera tudo — inclusive os padrões —, então a lista nova vai inteira num
+/// `bind_keys` só: ou o app fica com todos os atalhos, ou com nenhum.
+pub fn apply(cx: &mut App, shortcuts: &Shortcuts) {
+    cx.clear_key_bindings();
+    cx.bind_keys(Shortcut::ALL.map(|shortcut| shortcut.binding(shortcuts.chord(shortcut))));
+}
+
+/// O atalho que responde por este chord, se for do app.
+#[must_use]
+pub fn resolve(keystroke: &Keystroke, shortcuts: &Shortcuts) -> Option<Shortcut> {
+    Shortcut::ALL
+        .into_iter()
+        .find(|shortcut| same(shortcuts.chord(*shortcut), keystroke))
+}
+
+/// Chord que pode virar atalho: parseia e tem Ctrl ou Alt (tecla solta é digitação).
+#[must_use]
+pub fn usable(chord: &str) -> bool {
+    parse(chord).is_some_and(|keystroke| keystroke.modifiers.control || keystroke.modifiers.alt)
+}
+
+/// Chord em `Keystroke`.
+fn parse(chord: &str) -> Option<Keystroke> {
+    Keystroke::parse(chord).ok()
+}
+
+/// Compara tecla e modificadores, não a string: `ctrl-shift-d` vale escrito em qualquer ordem e
+/// o `key_char` do evento (que vem do layout) não conta.
+fn same(chord: &str, keystroke: &Keystroke) -> bool {
+    parse(chord)
+        .is_some_and(|saved| saved.key == keystroke.key && saved.modifiers == keystroke.modifiers)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
 
-    /// Os atalhos precisam parsear: `KeyBinding::new` entra em pânico com string inválida.
     #[test]
-    fn atalhos_de_resize_parseiam() {
-        for keys in [
-            "ctrl-alt-]",
-            "ctrl-alt-[",
-            "ctrl-alt-=",
-            "ctrl-alt--",
-            "ctrl-=",
-            "ctrl--",
-            "ctrl-,",
-        ] {
-            gpui::Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error:?}"));
+    fn todo_padrao_e_um_chord_valido() {
+        for shortcut in Shortcut::ALL {
+            let chord = shortcut.default_chord();
+            assert!(usable(chord), "{}: {chord}", shortcut.name());
         }
+    }
+
+    #[test]
+    fn padroes_nao_se_repetem() {
+        let shortcuts = Shortcuts::default();
+
+        for shortcut in Shortcut::ALL {
+            assert_eq!(
+                shortcuts.owner(shortcut, shortcuts.chord(shortcut)),
+                None,
+                "{}",
+                shortcut.name()
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_acha_cada_atalho_pelo_chord() {
+        let shortcuts = Shortcuts::default();
+
+        for shortcut in Shortcut::ALL {
+            let keystroke = parse(shortcuts.chord(shortcut)).expect("chord válido");
+            assert_eq!(resolve(&keystroke, &shortcuts), Some(shortcut));
+        }
+    }
+
+    #[test]
+    fn chord_trocado_deixa_de_resolver_no_antigo() {
+        let mut shortcuts = Shortcuts::default();
+        assert!(shortcuts.set(Shortcut::NewTab, "ctrl-alt-n"));
+
+        let antigo = parse("ctrl-t").expect("chord válido");
+        let novo = parse("ctrl-alt-n").expect("chord válido");
+
+        assert_eq!(resolve(&antigo, &shortcuts), None);
+        assert_eq!(resolve(&novo, &shortcuts), Some(Shortcut::NewTab));
+    }
+
+    #[test]
+    fn chord_sem_ctrl_ou_alt_e_recusado() {
+        let mut shortcuts = Shortcuts::default();
+
+        assert!(!shortcuts.set(Shortcut::NewTab, "t"));
+        assert!(!shortcuts.set(Shortcut::NewTab, "shift-t"));
+        assert!(!shortcuts.set(Shortcut::NewTab, "nada-a-ver"));
+        assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-t");
+    }
+
+    #[test]
+    fn owner_aponta_quem_usa_o_chord() {
+        let shortcuts = Shortcuts::default();
+
+        assert_eq!(
+            shortcuts.owner(Shortcut::NewTab, "ctrl-w"),
+            Some(Shortcut::CloseTab)
+        );
+        // O próprio dono não conta como conflito.
+        assert_eq!(shortcuts.owner(Shortcut::NewTab, "ctrl-t"), None);
+        // Escrito em outra ordem ainda é o mesmo chord.
+        assert_eq!(
+            shortcuts.owner(Shortcut::SplitRight, "shift-ctrl-d"),
+            Some(Shortcut::SplitDown)
+        );
+    }
+
+    #[test]
+    fn reset_volta_ao_padrao() {
+        let mut shortcuts = Shortcuts::default();
+        shortcuts.set(Shortcut::NewTab, "ctrl-alt-n");
+
+        shortcuts.reset(Shortcut::NewTab);
+        assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-t");
+
+        shortcuts.set(Shortcut::CloseTab, "ctrl-alt-w");
+        shortcuts.reset_all();
+        assert_eq!(shortcuts, Shortcuts::default());
     }
 }

@@ -36,7 +36,7 @@ Testes individualizados (`make test` roda os 109):
 cargo test -p core-state            # estado, layout, eventos, nomes (33)
 cargo test -p git-repo              # worktrees com git real (8)
 cargo test -p terminal              # PTY, grade, paleta, teclado (45)
-cargo test -p arapua                # métrica da grade, tema, configuração, Sobre, atalhos (23)
+cargo test -p arapua                # métrica da grade, tema, configuração, atalhos, Sobre (36)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -49,7 +49,7 @@ ARAPUA_UI_DEMO=1 make dev                 # worktree/branch de mentira na barra 
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspeção
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
 ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal   # abre a camada de UI para screenshot
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts   # camada de UI para screenshot
 ```
 
 Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo o patch do
@@ -85,12 +85,12 @@ Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
 | `main.rs` | boot: `Application`, assets, janela e `Root` |
 | `app.rs` | `Root`: dono do `State`, das telas, dos terminais e dos arrastos (≈2k linhas — é o arquivo grande do repo) |
 | `actions.rs` | ações de teclado (`actions!` do GPUI), sem payload |
-| `keymap.rs` | binding dos `ctrl-*` no contexto `Arapua` |
+| `keymap.rs` | registro dos atalhos: nome, rótulo, chord padrão, `apply`/`resolve` |
 | `settings.rs` | preferências: leitura/escrita do JSON (sem serde) e limites de cada valor |
 | `about.rs` | dados do Sobre, vindos do `Cargo.toml` (`CARGO_PKG_*`) |
 | `theme.rs` | `Palette` escura/clara, medidas e pilha de fontes — única fonte de cor e medida |
 | `assets.rs` | `AssetSource` que serve os SVGs embutidos (`assets/icons/*.svg`) |
-| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `chip`, `icon`, `icon_button`, `status_bar` |
+| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `chip`, `icon`, `icon_button`, `status_bar`, `tooltip` |
 
 Fluxo de dados (contrato de `specs/001-arapua/plan.md`):
 
@@ -134,7 +134,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   `specs/001-arapua/terminal-fidelidade.md`.
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
-  `font_size`, `app_font_size` e `default_path`. Sem serde de propósito: são poucas chaves e o
+  `font_size`, `app_font_size`, `default_path`, `show_fps` e uma chave `shortcut.<nome>` por
+  atalho. Sem serde de propósito: são poucas chaves e o
   parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai no default sem
   derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.
 - **Tema**: `Settings::theme` escolhe `theme::Palette::DARK`/`LIGHT`; `sistema` acompanha
@@ -151,10 +152,16 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   ou `px` solto nos componentes.
 - **Componentes de UI**: função que devolve elemento (ou struct com `render`), recebendo dados
   prontos e callbacks; nada de I/O nem de leitura direta do `State`.
-- **Ação de teclado**: declarar em `actions.rs` (macro `actions!`) e bindar em `keymap.rs` no
-  contexto `Arapua`. Chord que é atalho do app não vaza para o shell (`APP_SHORTCUTS` em `app.rs`
-  precisa acompanhar). O backend Wayland **não reporta `Shift`** no chord: não conte com
-  `ctrl-shift-*` (por isso copiar aceita `Ctrl+Shift+C` e `Ctrl+C` com seleção).
+- **Ação de teclado**: declarar em `actions.rs` (macro `actions!`), registrar o atalho em
+  `Shortcut::ALL` (`keymap.rs`: nome estável, rótulo, chord padrão, binding) e tratar o `on_action`
+  no `Root`. Chord que resolve em `keymap::resolve` não vaza para o shell — trocar a lista de
+  atalhos não exige mexer em `app.rs`. Chord precisa de Ctrl ou Alt; conflito é recusado com o
+  nome do dono.
+- **Captura de atalho**: `start_capture` zera os bindings (`clear_key_bindings`) porque o keymap do
+  GPUI dispara **antes** do `on_key_down` — sem isso a combinação apertada executaria a ação. Todo
+  caminho de saída (commit, Esc, reset, fechar a tela) passa por `end_capture`, que reaplica.
+- O backend Wayland **não reporta `Shift`** no chord: não conte com `ctrl-shift-*` chegando como
+  tal (por isso copiar aceita `Ctrl+Shift+C` e `Ctrl+C` com seleção).
 - **Id de elemento**: sempre único. Botões repetidos por painel/linha usam o id do dono
   (`format!("pane-new-tab-{}", pane_id.get())`) — id fixo em elementos repetidos faz o clique cair
   no primeiro (`ElementId` compartilhado).
@@ -169,8 +176,7 @@ terminal; trocar a worktree selecionada troca o layout ativo.
 - **Testes**: regra de negócio mora em `core-state`/`git-repo`/`terminal` e tem teste lá; UI é
   validada no app (screenshot com `ARAPUA_UI_DEMO_*`) ou por função pura testável (métrica, blend,
   parser de configuração). Testes de git e de PTY usam `tempfile` e shell reais. Ao criar teste,
-  registre-o na tabela de `specs/001-arapua/tests.md` — hoje a seção do terminal lista menos testes
-  do que existem (faltam os das paletas).
+  registre-o na tabela de `specs/001-arapua/tests.md`.
 - **Antes de mudar comportamento**, confira o documento correspondente em `specs/001-arapua/`
   (`02` interface, `03` funcionalidades, `04` dados, `05` integrações, `terminal-fidelidade`
   terminal): ele é o contrato de produto, não só referência.

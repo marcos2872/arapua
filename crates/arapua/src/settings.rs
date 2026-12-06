@@ -8,7 +8,10 @@ use std::path::PathBuf;
 
 pub use terminal::palette::Theme as TerminalTheme;
 
-use crate::theme;
+use crate::{
+    keymap::{Shortcut, Shortcuts},
+    theme,
+};
 
 /// Tema da interface.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -79,6 +82,8 @@ pub struct Settings {
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
     pub show_fps: bool,
+    /// Chord escolhido para cada atalho do app.
+    pub shortcuts: Shortcuts,
 }
 
 impl Default for Settings {
@@ -90,6 +95,7 @@ impl Default for Settings {
             app_font_size: APP_FONT_SIZE_DEFAULT,
             default_path: None,
             show_fps: false,
+            shortcuts: Shortcuts::default(),
         }
     }
 }
@@ -147,7 +153,7 @@ impl Settings {
         self.app_font_size = size.clamp(APP_FONT_SIZE_MIN, APP_FONT_SIZE_MAX).round();
     }
 
-    /// JSON plano, duas chaves por linha.
+    /// JSON plano, duas chaves por linha — e uma linha por atalho.
     #[must_use]
     pub fn to_json(&self) -> String {
         let default_path = self
@@ -156,8 +162,18 @@ impl Settings {
             .map(|path| format!("\"{}\"", escape(&path.to_string_lossy())))
             .unwrap_or_else(|| "null".to_owned());
 
+        let shortcuts: String = Shortcut::ALL
+            .map(|shortcut| {
+                format!(
+                    "  \"shortcut.{}\": \"{}\",\n",
+                    shortcut.name(),
+                    escape(self.shortcuts.chord(shortcut))
+                )
+            })
+            .concat();
+
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n  \"show_fps\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -199,6 +215,18 @@ impl Settings {
             && !value.is_empty()
         {
             settings.default_path = Some(PathBuf::from(value));
+        }
+
+        // Na ordem de `Shortcut::ALL`: o chord inválido ou já usado por outro atalho lista mais
+        // acima é ignorado, e aquele atalho fica no padrão.
+        for shortcut in Shortcut::ALL {
+            let Some(value) = value_of(text, &format!("shortcut.{}", shortcut.name())) else {
+                continue;
+            };
+
+            if settings.shortcuts.owner(shortcut, &value).is_none() {
+                settings.shortcuts.set(shortcut, &value);
+            }
         }
 
         settings
@@ -292,9 +320,50 @@ mod tests {
             app_font_size: 18.0,
             default_path: Some(PathBuf::from("/home/marcos/projetos")),
             show_fps: true,
+            shortcuts: Shortcuts::default(),
         };
 
         assert_eq!(Settings::parse(&settings.to_json()), settings);
+    }
+
+    #[test]
+    fn atalho_trocado_sobrevive_ao_arquivo() {
+        let mut settings = Settings::default();
+        assert!(settings.shortcuts.set(Shortcut::NewTab, "ctrl-alt-n"));
+        assert!(settings.shortcuts.set(Shortcut::OpenSettings, "ctrl-alt-,"));
+
+        let parsed = Settings::parse(&settings.to_json());
+
+        assert_eq!(parsed.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-n");
+        assert_eq!(parsed.shortcuts.chord(Shortcut::OpenSettings), "ctrl-alt-,");
+        assert_eq!(parsed, settings);
+    }
+
+    #[test]
+    fn atalho_que_nao_se_lê_fica_no_padrao() {
+        let settings = Settings::parse(
+            "{\"shortcut.new_tab\": \"t\", \"shortcut.close_tab\": \"nada-a-ver\"}",
+        );
+
+        assert_eq!(settings.shortcuts, Shortcuts::default());
+    }
+
+    #[test]
+    fn atalho_repetido_no_arquivo_mantem_o_primeiro() {
+        // `new_tab` vem antes de `close_tab` em `Shortcut::ALL` e fica com o chord.
+        let settings = Settings::parse(
+            "{\"shortcut.new_tab\": \"ctrl-alt-w\", \"shortcut.close_tab\": \"ctrl-alt-w\"}",
+        );
+
+        assert_eq!(settings.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-w");
+        assert_eq!(settings.shortcuts.chord(Shortcut::CloseTab), "ctrl-w");
+    }
+
+    #[test]
+    fn configuracao_sem_atalhos_usa_os_padroes() {
+        let settings = Settings::parse("{\"theme\": \"dark\"}");
+
+        assert_eq!(settings.shortcuts, Shortcuts::default());
     }
 
     #[test]

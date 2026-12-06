@@ -7,7 +7,10 @@ use gpui::{
 
 use crate::{
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::{IconName, icon},
+        tooltip,
+    },
 };
 
 /// Aba com título e botão de fechar.
@@ -17,6 +20,7 @@ pub fn tab(
     palette: &Palette,
     key: u64,
     title: impl Into<SharedString>,
+    close_hint: impl Into<SharedString>,
     selected: bool,
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -69,6 +73,7 @@ pub fn tab(
                 })
                 .cursor_pointer()
                 .child(icon(IconName::Close, 10.0, rgb(palette.text_muted)))
+                .tooltip(tooltip::hint(close_hint, *palette))
                 .on_click(on_close),
         )
 }
