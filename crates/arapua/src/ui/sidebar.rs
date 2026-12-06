@@ -150,15 +150,22 @@ pub fn row(
                     div()
                         .flex()
                         .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
                         .gap_1()
                         .child(
                             div()
+                                .whitespace_nowrap()
+                                .truncate()
                                 .text_sm()
                                 .text_color(rgb(theme::TEXT))
                                 .child(title.into()),
                         )
                         .child(
                             div()
+                                .whitespace_nowrap()
+                                .truncate()
                                 .text_xs()
                                 .text_color(rgb(theme::TEXT_MUTED))
                                 .child(detail.into()),
@@ -166,6 +173,7 @@ pub fn row(
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .items_center()
