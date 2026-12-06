@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::{
-    theme,
+    theme::{self, Palette},
     ui::{
         chip::{chip, separator},
         icon::IconName,
@@ -67,6 +67,7 @@ impl TitleBarProps {
 
 /// Desenha a barra de título.
 pub fn title_bar(
+    palette: &Palette,
     props: TitleBarProps,
     on_menu_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -84,9 +85,9 @@ pub fn title_bar(
         .px_2()
         .gap_2()
         .flex_none()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(palette.surface))
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(palette.border))
         // Arrastar a janela pela barra; os botões consomem o mousedown antes.
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             if event.click_count == 2 {
@@ -95,11 +96,16 @@ pub fn title_bar(
                 window.start_window_move();
             }
         })
-        .child(icon_button("title-bar-menu", IconName::Menu, on_menu_click))
+        .child(icon_button(
+            palette,
+            "title-bar-menu",
+            IconName::Menu,
+            on_menu_click,
+        ))
         .child(
             div()
                 .text_sm()
-                .text_color(rgb(theme::TEXT))
+                .text_color(rgb(palette.text))
                 .child(props.app_name),
         );
 
@@ -110,24 +116,27 @@ pub fn title_bar(
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(chip(IconName::Worktree, context.worktree))
-                .child(separator())
-                .child(chip(IconName::Branch, context.branch)),
+                .child(chip(palette, IconName::Worktree, context.worktree))
+                .child(separator(palette))
+                .child(chip(palette, IconName::Branch, context.branch)),
         );
     }
 
     bar.child(div().flex_1())
         .child(icon_button(
+            palette,
             "title-bar-minimize",
             IconName::Minimize,
             |_, window, _| window.minimize_window(),
         ))
         .child(icon_button(
+            palette,
             "title-bar-maximize",
             maximize_icon,
             |_, window, _| window.zoom_window(),
         ))
         .child(icon_button(
+            palette,
             "title-bar-close",
             IconName::Close,
             |_, window, _| window.remove_window(),

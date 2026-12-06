@@ -6,21 +6,23 @@ use gpui::{
 };
 
 use crate::{
-    theme,
+    theme::{self, Palette},
     ui::icon::{IconName, icon},
 };
 
 /// Botão quadrado só com ícone: hover troca fundo e cor, clique dispara `on_click`.
 pub fn icon_button(
+    palette: &Palette,
     id: impl Into<ElementId>,
     name: IconName,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    icon_button_tinted(id, name, rgb(theme::TEXT_MUTED), on_click)
+    icon_button_tinted(palette, id, name, rgb(palette.text_muted), on_click)
 }
 
 /// Igual ao `icon_button`, com a cor do ícone explícita (estado ativo, por exemplo).
 pub fn icon_button_tinted(
+    palette: &Palette,
     id: impl Into<ElementId>,
     name: IconName,
     color: gpui::Rgba,
@@ -36,8 +38,8 @@ pub fn icon_button_tinted(
         .text_color(color)
         .hover(|style| {
             style
-                .bg(rgb(theme::SURFACE_HOVER))
-                .text_color(rgb(theme::TEXT))
+                .bg(rgb(palette.surface_hover))
+                .text_color(rgb(palette.text))
         })
         .cursor_pointer()
         .child(icon(name, theme::ICON_SIZE, color))

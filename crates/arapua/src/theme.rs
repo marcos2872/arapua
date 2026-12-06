@@ -1,23 +1,67 @@
 //! Paleta e medidas do app.
 //!
-//! Os valores vêm da marca (`branding/README.md`) e de
-//! `specs/001-arapua/02-interface-e-aparencia.md`: nenhuma cor fixa espalhada pelo código — tudo
-//! passa por aqui.
+//! As cores vivem numa variante de [`Palette`] (escura ou clara) escolhida em tempo de execução
+//! pela configuração; os componentes recebem `&Palette` e não conhecem `theme::*` de cor. Medidas
+//! continuam constantes: não mudam com o tema.
 
-/// Fundo da janela (o tile da marca).
-pub const BACKGROUND: u32 = 0x0E0E10;
-/// Superfície de painéis, sidebar e barra de título.
-pub const SURFACE: u32 = 0x161618;
-/// Superfície sob o mouse (hover de botões e linhas).
-pub const SURFACE_HOVER: u32 = 0x1F1F23;
-/// Borda fina entre regiões.
-pub const BORDER: u32 = 0x26262A;
-/// Texto principal.
-pub const TEXT: u32 = 0xE6E6E9;
-/// Texto secundário (rótulos e estado vazio).
-pub const TEXT_MUTED: u32 = 0x8A8A93;
-/// Âmbar da marca: foco, seleção e destaque.
-pub const ACCENT: u32 = 0xF2A33C;
+/// Cores de uma variante do tema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    /// Fundo da janela (o tile da marca).
+    pub background: u32,
+    /// Superfície de painéis, sidebar e barra de título.
+    pub surface: u32,
+    /// Superfície sob o mouse (hover de botões e linhas).
+    pub surface_hover: u32,
+    /// Borda fina entre regiões.
+    pub border: u32,
+    /// Texto principal.
+    pub text: u32,
+    /// Texto secundário (rótulos e estado vazio).
+    pub text_muted: u32,
+    /// Âmbar da marca: foco, seleção e destaque.
+    pub accent: u32,
+    /// Cor de frente padrão do terminal.
+    pub terminal_fg: u32,
+    /// Cor de fundo do terminal.
+    pub terminal_bg: u32,
+    /// Cor da célula sob o cursor.
+    pub terminal_cursor: u32,
+    /// Fundo de texto selecionado.
+    pub selection_bg: u32,
+}
+
+impl Palette {
+    /// Tema escuro (o da marca).
+    pub const DARK: Self = Self {
+        background: 0x0E0E10,
+        surface: 0x161618,
+        surface_hover: 0x1F1F23,
+        border: 0x26262A,
+        text: 0xE6E6E9,
+        text_muted: 0x8A8A93,
+        accent: 0xF2A33C,
+        terminal_fg: 0xD8D8DC,
+        terminal_bg: 0x0A0A0C,
+        terminal_cursor: 0xF2A33C,
+        selection_bg: 0x3A4A6B,
+    };
+
+    /// Tema claro, com o âmbar escurecido para manter contraste no texto.
+    pub const LIGHT: Self = Self {
+        background: 0xF4F4F7,
+        surface: 0xFFFFFF,
+        surface_hover: 0xEDEDF1,
+        border: 0xDADAE0,
+        text: 0x1B1B20,
+        text_muted: 0x6A6A75,
+        accent: 0xB87400,
+        terminal_fg: 0x2A2A31,
+        terminal_bg: 0xFBFBFC,
+        terminal_cursor: 0xB87400,
+        selection_bg: 0xC9D6F2,
+    };
+}
 
 /// Altura da barra de título.
 pub const TITLE_BAR_HEIGHT: f32 = 40.0;
@@ -35,12 +79,6 @@ pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 13.0;
 /// Espessura do divisor de splits.
 pub const DIVIDER: f32 = 4.0;
-/// Cor de frente padrão do terminal.
-pub const TERMINAL_FG: u32 = 0xD8D8DC;
-/// Cor de fundo do terminal.
-pub const TERMINAL_BG: u32 = 0x0A0A0C;
-/// Cor da célula sob o cursor.
-pub const TERMINAL_CURSOR: u32 = 0xF2A33C;
 /// Pilha de fontes do terminal: mono do sistema primeiro, depois fallback para símbolos e emoji.
 ///
 /// Sem o fallback, emoji (logo do pi, ícones de TUI) viram quadrado vazio.
@@ -58,14 +96,36 @@ pub const TERMINAL_FONT_FALLBACKS: [&str; 3] = [
 pub const TERMINAL_FONT_SIZE: f32 = 13.0;
 /// Altura da linha do terminal, como razão do tamanho da fonte.
 pub const TERMINAL_LINE_RATIO: f32 = 1.4;
-
 /// Largura padrão da sidebar.
 pub const SIDEBAR_WIDTH: f32 = 260.0;
-/// Fundo da seleção de texto.
-pub const SELECTION_BG: u32 = 0x3a4a6b;
 /// Padding interno do terminal, em pixels (usado no desenho e no cálculo de colunas).
 pub const TERMINAL_PADDING: f32 = 8.0;
 /// Largura mínima da sidebar.
 pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
 /// Largura máxima da sidebar.
 pub const SIDEBAR_MAX_WIDTH: f32 = 520.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variantes_diferem_no_texto_e_no_fundo() {
+        assert_ne!(Palette::DARK.background, Palette::LIGHT.background);
+        assert_ne!(Palette::DARK.text, Palette::LIGHT.text);
+        assert_ne!(Palette::DARK.accent, Palette::LIGHT.accent);
+    }
+
+    #[test]
+    fn texto_e_fundo_tem_contraste_nas_duas_variantes() {
+        for palette in [Palette::DARK, Palette::LIGHT] {
+            let canal = |color: u32, shift: u32| ((color >> shift) & 0xff) as i32;
+            let luminosidade = |color: u32| {
+                (299 * canal(color, 16) + 587 * canal(color, 8) + 114 * canal(color, 0)) / 1000
+            };
+
+            let diferenca = (luminosidade(palette.text) - luminosidade(palette.background)).abs();
+            assert!(diferenca > 100, "contraste baixo: {palette:?}");
+        }
+    }
+}

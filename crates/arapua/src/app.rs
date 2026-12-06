@@ -13,8 +13,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, Styled,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, px,
-    relative, rgb, size,
+    Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
 };
 
 use crate::{
@@ -23,7 +23,8 @@ use crate::{
         ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
     },
     assets::Assets,
-    theme,
+    settings::{Settings, ThemePref},
+    theme::{self, Palette},
     ui::{
         dialog::{DialogProps, dialog},
         icon::IconName,
@@ -47,10 +48,15 @@ const MAX_WHEEL_STEPS: isize = 12;
 const APP_SHORTCUTS: [&str; 4] = ["t", "w", "d", "tab"];
 
 /// View raiz da janela principal.
-#[derive(Debug)]
 pub struct Root {
     /// Estado do app.
     state: State,
+    /// Preferências: tema, paleta do terminal, fonte e caminho padrão.
+    settings: Settings,
+    /// Aparência do sistema no último quadro (para o tema `sistema`).
+    appearance: WindowAppearance,
+    /// Assinatura de mudança de aparência do sistema; solta ao fechar a janela.
+    appearance_subscription: Option<Subscription>,
     /// A sidebar está visível (alternada pelo botão de menu).
     sidebar_visible: bool,
     /// Contexto de worktree/branch a exibir na barra de título.
@@ -81,6 +87,17 @@ pub struct Root {
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
 }
 
+impl std::fmt::Debug for Root {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Root")
+            .field("tema", &self.settings.theme)
+            .field("painéis", &self.state.layout.panes().len())
+            .field("terminais", &self.terminals.len())
+            .field("observa_aparencia", &self.appearance_subscription.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Diálogo modal aberto.
 #[derive(Debug, Clone)]
 enum Dialog {
@@ -99,8 +116,17 @@ enum Dialog {
 impl Root {
     /// Cria a view raiz com um painel e uma aba.
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let (settings, warning) = Settings::load();
+        let mut state = State::new();
+        if let Some(warning) = warning {
+            state.last_error = Some(warning);
+        }
+
         let mut root = Self {
-            state: State::new(),
+            state,
+            settings: settings.clone(),
+            appearance: WindowAppearance::Dark,
+            appearance_subscription: None,
             sidebar_visible: true,
             context: demo_context(),
             focus: cx.focus_handle(),
@@ -112,8 +138,8 @@ impl Root {
             sidebar_drag: None,
             blink_start: std::time::Instant::now(),
             blink_on: true,
-            font_size: theme::TERMINAL_FONT_SIZE,
-            cell: CellMetrics::estimate(theme::TERMINAL_FONT_SIZE),
+            font_size: settings.font_size,
+            cell: CellMetrics::estimate(settings.font_size),
             dragging: None,
         };
 
@@ -164,6 +190,25 @@ impl Root {
         .detach();
 
         root
+    }
+
+    /// Paleta em uso: escolha do usuário, com `sistema` seguindo a aparência da janela.
+    fn palette(&self) -> &'static Palette {
+        match (self.settings.theme, self.appearance) {
+            (ThemePref::Dark, _) => &Palette::DARK,
+            (ThemePref::Light, _) => &Palette::LIGHT,
+            (ThemePref::System, WindowAppearance::Light | WindowAppearance::VibrantLight) => {
+                &Palette::LIGHT
+            }
+            (ThemePref::System, _) => &Palette::DARK,
+        }
+    }
+
+    /// Grava as preferências; erro vira aviso na barra de status (nunca panic).
+    fn save_settings(&mut self) {
+        if let Err(error) = self.settings.save() {
+            self.state.last_error = Some(format!("não deu para salvar a configuração: {error}"));
+        }
     }
 
     /// Troca a fase da pisca do cursor e pede um quadro quando ela vira.
@@ -222,7 +267,9 @@ impl Root {
 
     /// Diretório de trabalho do terminal: o da worktree selecionada.
     fn worktree_directory(&self) -> Option<std::path::PathBuf> {
-        let selected = self.state.selected_worktree?;
+        let Some(selected) = self.state.selected_worktree else {
+            return self.settings.default_path.clone();
+        };
         let (_, worktree) = self.state.worktree_location(selected)?;
         Some(worktree.path.clone())
     }
@@ -238,7 +285,9 @@ impl Root {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
-                    terminal.set_colors(theme::TERMINAL_FG, theme::TERMINAL_BG);
+                    let palette = *self.palette();
+                    terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                    terminal.set_palette(self.settings.terminal_theme);
                     self.terminals.insert(tab.get(), terminal);
                 }
                 Err(error) => {
@@ -281,9 +330,11 @@ impl Root {
         }
     }
 
-    /// Zoom da fonte do terminal (Ctrl+= / Ctrl+-).
+    /// Zoom da fonte do terminal (Ctrl+= / Ctrl+-), gravado na configuração.
     fn zoom(&mut self, delta: f32, cx: &mut Context<Self>) {
-        self.font_size = (self.font_size + delta).clamp(9.0, 22.0);
+        self.settings.set_font_size(self.font_size + delta);
+        self.font_size = self.settings.font_size;
+        self.save_settings();
         cx.notify();
     }
 
@@ -587,6 +638,8 @@ impl Render for Root {
         // A célula é medida na fonte real: é ela que define colunas da PTY, desenho, mouse e
         // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
         self.cell = cell_metrics(window, self.font_size);
+        self.appearance = window.appearance();
+        let palette = *self.palette();
 
         // Sem projeto aberto a barra mostra só o nome do app; o contexto de worktree/branch
         // só entra quando existe um worktree ativo.
@@ -602,8 +655,8 @@ impl Render for Root {
             .flex_col()
             .relative()
             .size_full()
-            .bg(rgb(theme::BACKGROUND))
-            .text_color(rgb(theme::TEXT))
+            .bg(rgb(palette.background))
+            .text_color(rgb(palette.text))
             .track_focus(&self.focus)
             .key_context(crate::keymap::CONTEXT)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -624,6 +677,7 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
             .child(title_bar(
+                &palette,
                 props,
                 cx.listener(|this, _, _, cx| {
                     this.sidebar_visible = !this.sidebar_visible;
@@ -631,7 +685,7 @@ impl Render for Root {
                 }),
             ))
             .child(self.content(cx))
-            .child(status_bar(self.status_line()))
+            .child(status_bar(&palette, self.status_line()))
             .children(dialog_element)
     }
 }
@@ -654,6 +708,8 @@ impl Root {
     }
 
     fn dialog_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let palette = *self.palette();
+
         match self.dialog.as_ref()? {
             Dialog::DeleteWorktree { id, name } => {
                 let id = *id;
@@ -662,6 +718,7 @@ impl Root {
 
                 Some(
                     dialog(
+                        &palette,
                         DialogProps::new("apagar worktree", &message, "Apagar"),
                         cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
@@ -674,6 +731,7 @@ impl Root {
 
                 Some(
                     dialog(
+                        &palette,
                         DialogProps::new("nova worktree", &message, "Criar"),
                         cx.listener(|this, _, _, cx| this.confirm_new_worktree(cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
@@ -691,6 +749,7 @@ impl Root {
 
                 Some(
                     dialog(
+                        &palette,
                         DialogProps::new("remover repositório", &message, "Remover"),
                         cx.listener(move |this, _, _, cx| this.confirm_remove_repository(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
@@ -820,6 +879,7 @@ impl Root {
     }
 
     fn content(&mut self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = *self.palette();
         let mut row = div().flex().flex_row().flex_1().min_h(px(0.0));
 
         if self.sidebar_visible {
@@ -828,7 +888,7 @@ impl Root {
                     .flex_none()
                     .w(px(theme::DIVIDER))
                     .h_full()
-                    .bg(rgb(theme::BORDER))
+                    .bg(rgb(palette.border))
                     .cursor_col_resize()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
@@ -845,10 +905,13 @@ impl Root {
     }
 
     fn sidebar_element(&self, cx: &Context<Self>) -> AnyElement {
+        let palette = *self.palette();
+
         let mut sections: Vec<AnyElement> = Vec::new();
 
         if self.state.repositories.is_empty() {
-            sections.push(sidebar::empty_state("nenhuma worktree ainda").into_any_element());
+            sections
+                .push(sidebar::empty_state(&palette, "nenhuma worktree ainda").into_any_element());
         }
 
         for repository in &self.state.repositories {
@@ -859,6 +922,7 @@ impl Root {
             if repository.kind == RepoKind::Git {
                 header_actions.push(
                     icon_button(
+                        &palette,
                         gpui::ElementId::Name(
                             format!("section-new-worktree-{}", repo_id.get()).into(),
                         ),
@@ -871,6 +935,7 @@ impl Root {
 
             header_actions.push(
                 icon_button(
+                    &palette,
                     gpui::ElementId::Name(format!("section-remove-repo-{}", repo_id.get()).into()),
                     IconName::Trash,
                     cx.listener(move |this, _, _, cx| this.ask_remove_repository(repo_id, cx)),
@@ -879,7 +944,8 @@ impl Root {
             );
 
             sections.push(
-                sidebar::section_header(repository.name.clone(), header_actions).into_any_element(),
+                sidebar::section_header(&palette, repository.name.clone(), header_actions)
+                    .into_any_element(),
             );
 
             for bucket in [Bucket::Pinned, Bucket::Active, Bucket::Archived] {
@@ -893,7 +959,7 @@ impl Root {
                 };
 
                 if let Some(label) = label.filter(|_| count > 0) {
-                    sections.push(sidebar::bucket_label(label).into_any_element());
+                    sections.push(sidebar::bucket_label(&palette, label).into_any_element());
                 }
 
                 for worktree in repository.by_bucket(bucket) {
@@ -904,15 +970,17 @@ impl Root {
 
                     let pin_button = if pinned {
                         icon_button_tinted(
+                            &palette,
                             gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
                             IconName::Pin,
-                            rgb(theme::ACCENT),
+                            rgb(palette.accent),
                             cx.listener(move |this, _, _, cx| {
                                 this.dispatch(Event::TogglePin(id), cx);
                             }),
                         )
                     } else {
                         icon_button(
+                            &palette,
                             gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
                             IconName::Pin,
                             cx.listener(move |this, _, _, cx| {
@@ -931,6 +999,7 @@ impl Root {
                     let actions = vec![
                         pin_button.into_any_element(),
                         icon_button(
+                            &palette,
                             gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
                             archive_icon,
                             cx.listener(move |this, _, _, cx| {
@@ -945,6 +1014,7 @@ impl Root {
                         )
                         .into_any_element(),
                         icon_button(
+                            &palette,
                             gpui::ElementId::Name(format!("worktree-delete-{}", id.get()).into()),
                             IconName::Trash,
                             cx.listener(move |this, _, _, cx| this.ask_delete(id, cx)),
@@ -965,6 +1035,7 @@ impl Root {
 
                     sections.push(
                         sidebar::row(
+                            &palette,
                             id.get(),
                             worktree.name.clone(),
                             detail,
@@ -981,6 +1052,7 @@ impl Root {
         }
 
         sidebar::sidebar(
+            &palette,
             self.sidebar_width,
             cx.listener(|this, _: &ClickEvent, window, cx| this.pick_repository(window, cx)),
             sections,
@@ -1013,6 +1085,8 @@ impl Root {
 
     /// Desenha a árvore de layout: split vira linha/coluna com as razões, folha vira painel.
     fn layout_element(&mut self, layout: &Layout, cx: &Context<Self>) -> AnyElement {
+        let palette = *self.palette();
+
         match layout {
             Layout::Pane(pane) => self.pane_element(pane, cx),
             Layout::Split(split) => {
@@ -1034,7 +1108,7 @@ impl Root {
                 let axis = split.axis;
 
                 // Divisor: arrastar move a razão, e o cursor mostra a direção.
-                let mut divider = div().flex_none().bg(rgb(theme::BORDER)).on_mouse_down(
+                let mut divider = div().flex_none().bg(rgb(palette.border)).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                         this.dragging = Some((first_pane, axis, event.position));
@@ -1071,6 +1145,8 @@ impl Root {
     }
 
     fn pane_element(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
+        let palette = *self.palette();
+
         let focused = self.state.focused == Some(pane.id);
         let pane_id = pane.id;
 
@@ -1078,6 +1154,7 @@ impl Root {
         for item in &pane.tabs {
             let id: TabId = item.id;
             tabs.push(tab(
+                &palette,
                 id.get(),
                 item.title.clone(),
                 pane.selected == Some(id),
@@ -1092,6 +1169,7 @@ impl Root {
 
         let actions = vec![
             icon_button(
+                &palette,
                 gpui::ElementId::Name(format!("pane-new-tab-{}", pane_id.get()).into()),
                 IconName::Plus,
                 cx.listener(move |this, _, _, cx| {
@@ -1099,6 +1177,7 @@ impl Root {
                 }),
             ),
             icon_button(
+                &palette,
                 gpui::ElementId::Name(format!("pane-split-right-{}", pane_id.get()).into()),
                 IconName::SplitRight,
                 cx.listener(move |this, _, _, cx| {
@@ -1106,6 +1185,7 @@ impl Root {
                 }),
             ),
             icon_button(
+                &palette,
                 gpui::ElementId::Name(format!("pane-split-down-{}", pane_id.get()).into()),
                 IconName::SplitDown,
                 cx.listener(move |this, _, _, cx| {
@@ -1115,9 +1195,9 @@ impl Root {
         ];
 
         let border = if focused {
-            rgb(theme::ACCENT)
+            rgb(palette.accent)
         } else {
-            rgb(theme::BORDER)
+            rgb(palette.border)
         };
 
         div()
@@ -1128,21 +1208,21 @@ impl Root {
             .min_h(px(0.0))
             .border_1()
             .border_color(border)
-            .child(tab_strip(tabs, actions))
+            .child(tab_strip(&palette, tabs, actions))
             .child(self.pane_content(pane, cx))
             .into_any_element()
     }
 }
 
 /// Mensagem desenhada no lugar do terminal (painel vazio ou PTY que não subiu).
-fn pane_message(text: &str) -> impl IntoElement {
+fn pane_message(palette: &Palette, text: &str) -> impl IntoElement {
     div()
         .flex()
         .flex_1()
         .items_center()
         .justify_center()
         .text_sm()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(palette.text_muted))
         .child(SharedString::from(text.to_owned()))
 }
 
@@ -1168,6 +1248,16 @@ pub fn open(cx: &mut App) {
             window.set_window_title("arapua");
             let root = cx.new(Root::new);
             window.focus(&root.read(cx).focus);
+
+            // Tema `sistema`: repinta quando o SO troca claro/escuro.
+            let weak = root.downgrade();
+            let subscription = window.observe_window_appearance(move |_, cx| {
+                weak.update(cx, |_, cx| cx.notify()).ok();
+            });
+            root.update(cx, |root, _| {
+                root.appearance_subscription = Some(subscription);
+            });
+
             root
         },
     )
@@ -1377,6 +1467,8 @@ impl Root {
     }
 
     fn pane_content(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
+        let palette = *self.palette();
+
         let pane_id = pane.id;
         let focus = cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
             this.dispatch(Event::FocusPane(pane_id), cx);
@@ -1456,14 +1548,15 @@ impl Root {
                         });
 
                 match self.terminal_for(tab).map(terminal::Terminal::grid) {
-                    Some(grid) => {
-                        terminal_view(grid, font_size, cell, focused, blink_on, selection)
-                            .into_any_element()
-                    }
-                    None => pane_message("não foi possível abrir o terminal").into_any_element(),
+                    Some(grid) => terminal_view(
+                        &palette, grid, font_size, cell, focused, blink_on, selection,
+                    )
+                    .into_any_element(),
+                    None => pane_message(&palette, "não foi possível abrir o terminal")
+                        .into_any_element(),
                 }
             }
-            None => pane_message("painel vazio").into_any_element(),
+            None => pane_message(&palette, "painel vazio").into_any_element(),
         };
 
         let bounds_map = self.pane_bounds.clone();
@@ -1473,7 +1566,7 @@ impl Root {
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .bg(rgb(theme::TERMINAL_BG))
+            .bg(rgb(palette.terminal_bg))
             .cursor_text()
             .on_mouse_down(gpui::MouseButton::Left, focus)
             .on_mouse_move(drag)

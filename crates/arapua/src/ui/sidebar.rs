@@ -8,10 +8,11 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
-use crate::theme;
+use crate::theme::{self, Palette};
 
 /// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
 pub fn sidebar(
+    palette: &Palette,
     width: f32,
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     sections: impl IntoIterator<Item = impl IntoElement>,
@@ -30,9 +31,9 @@ pub fn sidebar(
         .h_full()
         .px_2()
         .py_2()
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(palette.surface))
         .border_r_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(palette.border))
         .flex_none()
         .child(
             div()
@@ -45,10 +46,11 @@ pub fn sidebar(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(palette.text_muted))
                         .child("worktrees"),
                 )
                 .child(crate::ui::icon_button::icon_button(
+                    palette,
                     "sidebar-add-repository",
                     crate::ui::icon::IconName::Plus,
                     on_add,
@@ -59,6 +61,7 @@ pub fn sidebar(
 
 /// Título de seção (nome do repositório) com as ações do repositório à direita.
 pub fn section_header(
+    palette: &Palette,
     title: impl Into<SharedString>,
     actions: impl IntoIterator<Item = impl IntoElement>,
 ) -> impl IntoElement {
@@ -79,7 +82,7 @@ pub fn section_header(
                 .whitespace_nowrap()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(palette.text_muted))
                 .child(title.into()),
         )
         .child(
@@ -94,26 +97,27 @@ pub fn section_header(
 }
 
 /// Rótulo de um grupo dentro do repositório (fixadas, arquivadas).
-pub fn bucket_label(text: impl Into<SharedString>) -> impl IntoElement {
+pub fn bucket_label(palette: &Palette, text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .px_2()
         .pt_1()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(palette.text_muted))
         .child(text.into())
 }
 
 /// Estado vazio da sidebar.
-pub fn empty_state(message: impl Into<SharedString>) -> impl IntoElement {
+pub fn empty_state(palette: &Palette, message: impl Into<SharedString>) -> impl IntoElement {
     div()
         .px_1()
         .text_sm()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(palette.text_muted))
         .child(message.into())
 }
 
 /// Linha de worktree (ou de pasta), com as ações da linha à direita.
 pub fn row(
+    palette: &Palette,
     key: u64,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
@@ -122,9 +126,9 @@ pub fn row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let background = if selected {
-        rgb(theme::SURFACE_HOVER)
+        rgb(palette.surface_hover)
     } else {
-        rgb(theme::SURFACE)
+        rgb(palette.surface)
     };
 
     div()
@@ -137,7 +141,7 @@ pub fn row(
         .rounded(px(theme::RADIUS_SM))
         .bg(background)
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(palette.surface_hover)))
         .on_click(on_click)
         .child(
             div()
@@ -159,7 +163,7 @@ pub fn row(
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_sm()
-                                .text_color(rgb(theme::TEXT))
+                                .text_color(rgb(palette.text))
                                 .child(title.into()),
                         )
                         .child(
@@ -167,7 +171,7 @@ pub fn row(
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_xs()
-                                .text_color(rgb(theme::TEXT_MUTED))
+                                .text_color(rgb(palette.text_muted))
                                 .child(detail.into()),
                         ),
                 )

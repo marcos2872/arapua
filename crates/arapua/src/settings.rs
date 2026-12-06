@@ -1,0 +1,310 @@
+//! Configurações do app: o que a tela de Configurações edita e o que sobrevive ao fechar.
+//!
+//! Arquivo JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/...`). Sem serde: são
+//! quatro chaves e o parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai
+//! no default **daquela** chave, nunca em pânico.
+
+use std::path::PathBuf;
+
+pub use terminal::palette::Theme as TerminalTheme;
+
+use crate::theme;
+
+/// Tema da interface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThemePref {
+    /// Escuro.
+    Dark,
+    /// Claro.
+    Light,
+    /// O que o sistema está usando.
+    #[default]
+    System,
+}
+
+impl ThemePref {
+    /// Todas as opções, na ordem em que aparecem na UI.
+    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::System];
+
+    /// Nome estável no arquivo de configuração.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::System => "system",
+        }
+    }
+
+    /// Tema pelo nome gravado na configuração.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pref| pref.name() == name)
+    }
+}
+
+/// Limite inferior do tamanho da fonte do terminal.
+pub const FONT_SIZE_MIN: f32 = 9.0;
+/// Limite superior do tamanho da fonte do terminal.
+pub const FONT_SIZE_MAX: f32 = 22.0;
+
+/// Preferências do app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// Tema da interface.
+    pub theme: ThemePref,
+    /// Paleta de 16 cores do terminal.
+    pub terminal_theme: TerminalTheme,
+    /// Tamanho da fonte do terminal, em pixels.
+    pub font_size: f32,
+    /// Diretório onde o shell abre quando não há worktree selecionada.
+    pub default_path: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemePref::default(),
+            terminal_theme: TerminalTheme::default(),
+            font_size: theme::TERMINAL_FONT_SIZE,
+            default_path: None,
+        }
+    }
+}
+
+impl Settings {
+    /// Lê o arquivo de configuração. Junto vem o aviso, quando algo foi ignorado.
+    #[must_use]
+    pub fn load() -> (Self, Option<String>) {
+        let Some(path) = Self::path() else {
+            return (Self::default(), None);
+        };
+
+        match std::fs::read_to_string(&path) {
+            Ok(text) => (Self::parse(&text), None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
+            Err(error) => (
+                Self::default(),
+                Some(format!("configuração ilegível ({error}); usando o padrão")),
+            ),
+        }
+    }
+
+    /// Grava a configuração. Diretório criado se preciso; escrita atômica (tmp + rename).
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(path) = Self::path() else {
+            return Ok(());
+        };
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let temporary = path.with_extension("json.tmp");
+        std::fs::write(&temporary, self.to_json())?;
+        std::fs::rename(&temporary, &path)
+    }
+
+    /// Caminho do arquivo de configuração, quando dá para descobrir.
+    #[must_use]
+    pub fn path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+
+        Some(base.join("arapua").join("config.json"))
+    }
+
+    /// Ajusta o tamanho da fonte dentro do limite.
+    pub fn set_font_size(&mut self, size: f32) {
+        self.font_size = size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX).round();
+    }
+
+    /// JSON plano, duas chaves por linha.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let default_path = self
+            .default_path
+            .as_ref()
+            .map(|path| format!("\"{}\"", escape(&path.to_string_lossy())))
+            .unwrap_or_else(|| "null".to_owned());
+
+        format!(
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"default_path\": {default_path}\n}}\n",
+            self.theme.name(),
+            self.terminal_theme.name(),
+            self.font_size,
+        )
+    }
+
+    /// Parser tolerante: o que não reconhece vira default da chave.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut settings = Self::default();
+
+        if let Some(value) = value_of(text, "theme")
+            && let Some(theme) = ThemePref::from_name(&value)
+        {
+            settings.theme = theme;
+        }
+
+        if let Some(value) = value_of(text, "terminal_theme")
+            && let Some(theme) = TerminalTheme::from_name(&value)
+        {
+            settings.terminal_theme = theme;
+        }
+
+        if let Some(value) = number_of(text, "font_size") {
+            settings.set_font_size(value as f32);
+        }
+
+        if let Some(value) = value_of(text, "default_path")
+            && !value.is_empty()
+        {
+            settings.default_path = Some(PathBuf::from(value));
+        }
+
+        settings
+    }
+}
+
+/// Valor de uma chave de texto (aceita `null` como ausente).
+fn value_of(text: &str, key: &str) -> Option<String> {
+    let start = text.find(&format!("\"{key}\""))?;
+    let rest = &text[start + key.len() + 2..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+
+    if rest.starts_with("null") {
+        return None;
+    }
+
+    let rest = rest.strip_prefix('"')?;
+
+    // O fim é a primeira aspa que não foi escapada (`\"` faz parte do valor).
+    let mut chars = rest.char_indices();
+    let end = loop {
+        let (offset, character) = chars.next()?;
+        match character {
+            '\\' => {
+                chars.next();
+            }
+            '"' => break offset,
+            _ => {}
+        }
+    };
+
+    Some(unescape(&rest[..end]))
+}
+
+/// Valor de uma chave numérica.
+fn number_of(text: &str, key: &str) -> Option<f64> {
+    let start = text.find(&format!("\"{key}\""))?;
+    let rest = &text[start + key.len() + 2..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let end = rest.find([',', '}', '\n']).unwrap_or(rest.len());
+
+    rest[..end].trim().parse().ok()
+}
+
+/// Escapa `\` e `"` para caber numa string JSON.
+fn escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Desfaz o escape mínimo do que gravamos.
+fn unescape(text: &str) -> String {
+    text.replace("\\\"", "\"").replace("\\\\", "\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_e_sistema_xterm_fonte_do_tema() {
+        let settings = Settings::default();
+        assert_eq!(settings.theme, ThemePref::System);
+        assert_eq!(settings.terminal_theme, TerminalTheme::Xterm);
+        assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
+        assert_eq!(settings.default_path, None);
+    }
+
+    #[test]
+    fn json_ida_e_volta() {
+        let settings = Settings {
+            theme: ThemePref::Light,
+            terminal_theme: TerminalTheme::SolarizedDark,
+            font_size: 16.0,
+            default_path: Some(PathBuf::from("/home/marcos/projetos")),
+        };
+
+        assert_eq!(Settings::parse(&settings.to_json()), settings);
+    }
+
+    #[test]
+    fn caminho_com_aspas_sobrevive() {
+        let settings = Settings {
+            default_path: Some(PathBuf::from("/tmp/minha \"pasta\"")),
+            ..Settings::default()
+        };
+
+        assert_eq!(Settings::parse(&settings.to_json()), settings);
+    }
+
+    #[test]
+    fn arquivo_parcial_usa_default_no_que_falta() {
+        let settings = Settings::parse("{\n  \"theme\": \"dark\"\n}");
+
+        assert_eq!(settings.theme, ThemePref::Dark);
+        assert_eq!(settings.terminal_theme, TerminalTheme::Xterm);
+        assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
+        assert_eq!(settings.default_path, None);
+    }
+
+    #[test]
+    fn lixo_nao_derruba_o_app() {
+        for text in [
+            "",
+            "{",
+            "nada a ver",
+            "{\"theme\": 42}",
+            "{\"font_size\": \"grande\"}",
+        ] {
+            assert_eq!(
+                Settings::parse(text),
+                Settings::default(),
+                "texto: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valor_desconhecido_cai_no_default_da_chave() {
+        let settings = Settings::parse("{\"theme\": \"neon\", \"terminal_theme\": \"gruvbox\"}");
+
+        assert_eq!(settings.theme, ThemePref::System);
+        assert_eq!(settings.terminal_theme, TerminalTheme::Xterm);
+    }
+
+    #[test]
+    fn fonte_e_limitada_ao_intervalo() {
+        let mut settings = Settings::default();
+
+        settings.set_font_size(100.0);
+        assert_eq!(settings.font_size, FONT_SIZE_MAX);
+
+        settings.set_font_size(1.0);
+        assert_eq!(settings.font_size, FONT_SIZE_MIN);
+
+        settings.set_font_size(13.6);
+        assert_eq!(settings.font_size, 14.0);
+    }
+
+    #[test]
+    fn caminho_do_arquivo_usa_xdg_quando_existe() {
+        // `path()` lê o ambiente do processo: aqui só garantimos o formato do fim.
+        if let Some(path) = Settings::path() {
+            assert!(path.ends_with("arapua/config.json"), "caminho: {path:?}");
+        }
+    }
+}

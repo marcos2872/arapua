@@ -15,7 +15,7 @@ use gpui::{
 
 use terminal::{Cell, CellWidth, Cursor, Grid};
 
-use crate::theme;
+use crate::theme::{self, Palette};
 
 /// Fonte do terminal com fallback para emoji/símbolos (sem isso o logo do pi vira quadrado).
 pub fn fonte_terminal() -> gpui::Font {
@@ -71,6 +71,7 @@ pub fn cell_metrics(window: &mut Window, font_size: f32) -> CellMetrics {
 ///
 /// `focused` controla o cursor (terminal nativo some sem foco) e `blink_on` a pisca do app.
 pub fn terminal_view(
+    palette: &Palette,
     grid: Grid,
     font_size: f32,
     cell: CellMetrics,
@@ -78,6 +79,8 @@ pub fn terminal_view(
     blink_on: bool,
     selection: Option<(u16, u16, u16, u16)>,
 ) -> impl IntoElement {
+    let palette = *palette;
+
     // A área do canvas é o painel inteiro: é dela que sai o número de colunas da PTY. O desenho
     // usa a métrica da célula (coluna × largura), não o layout do texto.
     div()
@@ -89,12 +92,13 @@ pub fn terminal_view(
         .min_h(px(0.0))
         .overflow_hidden()
         .p(px(theme::TERMINAL_PADDING))
-        .bg(rgb(theme::TERMINAL_BG))
+        .bg(rgb(palette.terminal_bg))
         .child(
             canvas(
                 move |bounds, window, _| {
                     prepaint(
-                        bounds, &grid, font_size, cell, focused, blink_on, selection, window,
+                        &palette, bounds, &grid, font_size, cell, focused, blink_on, selection,
+                        window,
                     )
                 },
                 move |_, painted, window, cx| paint(painted, px(cell.height), window, cx),
@@ -134,12 +138,12 @@ struct Run {
 }
 
 impl Run {
-    fn new() -> Self {
+    fn new(default_color: Hsla) -> Self {
         Self {
             start: 0,
             text: String::new(),
             style: RunStyle {
-                color: hsla(theme::TERMINAL_FG),
+                color: default_color,
                 bold: false,
                 italic: false,
                 underline: false,
@@ -154,6 +158,7 @@ impl Run {
     reason = "é o passo de pintura, com o estado do quadro"
 )]
 fn prepaint(
+    palette: &Palette,
     bounds: Bounds<Pixels>,
     grid: &Grid,
     font_size: f32,
@@ -211,7 +216,7 @@ fn prepaint(
             end -= 1;
         }
 
-        let mut run = Run::new();
+        let mut run = Run::new(hsla(palette.terminal_fg));
         let mut background: Option<(u16, u16, Hsla)> = None;
 
         for (col, cell) in line.iter().take(end).enumerate() {
@@ -219,7 +224,7 @@ fn prepaint(
             let under_cursor = cursor_here.is_some_and(|cursor| cursor.x == col);
             let bit = selected.is_some_and(|(from, to)| col >= from && col <= to);
 
-            let style = cell_style(cell, under_cursor, cursor_here, bit);
+            let style = cell_style(palette, cell, under_cursor, cursor_here, bit);
 
             // Fundo da célula, emendando células vizinhas da mesma cor num retângulo só.
             match (style.background, background) {
@@ -293,7 +298,14 @@ fn prepaint(
         }
 
         if let Some(cursor_here) = cursor_here {
-            push_cursor(&mut paint, cursor_here, row_origin, cell_width, cell_height);
+            push_cursor(
+                palette,
+                &mut paint,
+                cursor_here,
+                row_origin,
+                cell_width,
+                cell_height,
+            );
         }
     }
 
@@ -326,16 +338,17 @@ struct CellStyle {
 
 /// Resolve a célula (SGR + seleção + cursor) no que vai para a tela.
 fn cell_style(
+    palette: &Palette,
     cell: &Cell,
     under_cursor: bool,
     cursor: Option<Cursor>,
     selected: bool,
 ) -> CellStyle {
-    let fg = cell.fg.map_or(theme::TERMINAL_FG, terminal::Rgb::hex);
+    let fg = cell.fg.map_or(palette.terminal_fg, terminal::Rgb::hex);
     let bg = cell
         .bg
         .map(terminal::Rgb::hex)
-        .unwrap_or(theme::TERMINAL_BG);
+        .unwrap_or(palette.terminal_bg);
 
     // Inversão (SGR 7) troca as duas cores.
     let (mut color, mut background) = if cell.attrs.inverse {
@@ -354,10 +367,10 @@ fn cell_style(
 
     if under_cursor && cursor.is_some_and(|cursor| cursor.shape == terminal::CursorShape::Block) {
         // O bloco inverte a célula; barra/sublinhado/contorno vão em `overlays`.
-        color = theme::TERMINAL_BG;
-        background = Some(theme::TERMINAL_CURSOR);
+        color = palette.terminal_bg;
+        background = Some(palette.terminal_cursor);
     } else if selected {
-        background = Some(theme::SELECTION_BG);
+        background = Some(palette.selection_bg);
     }
 
     CellStyle {
@@ -429,6 +442,7 @@ fn flush_run(
 
 /// Cursor cuja forma não é bloco cheio: barra, sublinhado ou contorno.
 fn push_cursor(
+    palette: &Palette,
     paint: &mut TerminalPaint,
     cursor: Cursor,
     row_origin: Point<Pixels>,
@@ -439,7 +453,7 @@ fn push_cursor(
         row_origin.x + cell_width * f32::from(cursor.x),
         row_origin.y,
     );
-    let color = hsla(theme::TERMINAL_CURSOR);
+    let color = hsla(palette.terminal_cursor);
 
     match cursor.shape {
         terminal::CursorShape::Bar => paint

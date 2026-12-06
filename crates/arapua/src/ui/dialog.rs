@@ -5,7 +5,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, rgba,
 };
 
-use crate::theme;
+use crate::theme::{self, Palette};
 
 /// Conteúdo do diálogo.
 #[derive(Debug, Clone)]
@@ -31,6 +31,7 @@ impl DialogProps {
 
 /// Overlay com o cartão do diálogo. Deve ser o último filho de um pai `relative`.
 pub fn dialog(
+    palette: &Palette,
     props: DialogProps,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -52,19 +53,19 @@ pub fn dialog(
                 .w(px(380.0))
                 .p_4()
                 .rounded(px(theme::RADIUS_SM))
-                .bg(rgb(theme::SURFACE))
+                .bg(rgb(palette.surface))
                 .border_1()
-                .border_color(rgb(theme::BORDER))
+                .border_color(rgb(palette.border))
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(theme::TEXT))
+                        .text_color(rgb(palette.text))
                         .child(props.title),
                 )
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(palette.text_muted))
                         .child(props.message),
                 )
                 .child(
@@ -74,8 +75,9 @@ pub fn dialog(
                         .items_center()
                         .justify_end()
                         .gap_2()
-                        .child(text_button("cancel", "Cancelar", false, on_cancel))
+                        .child(text_button(palette, "cancel", "Cancelar", false, on_cancel))
                         .child(text_button(
+                            palette,
                             "confirm",
                             props.confirm_label,
                             true,
@@ -86,15 +88,16 @@ pub fn dialog(
 }
 
 fn text_button(
+    palette: &Palette,
     key: &'static str,
     label: impl Into<SharedString>,
     primary: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let (background, text) = if primary {
-        (rgb(theme::ACCENT), rgb(theme::BACKGROUND))
+        (rgb(palette.accent), rgb(palette.background))
     } else {
-        (rgb(theme::SURFACE_HOVER), rgb(theme::TEXT))
+        (rgb(palette.surface_hover), rgb(palette.text))
     };
 
     div()

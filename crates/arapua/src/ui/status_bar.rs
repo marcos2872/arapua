@@ -2,10 +2,10 @@
 
 use gpui::{IntoElement, ParentElement, SharedString, Styled, div, px, rgb};
 
-use crate::theme;
+use crate::theme::{self, Palette};
 
 /// Desenha a barra de status com a mensagem atual.
-pub fn status_bar(message: impl Into<SharedString>) -> impl IntoElement {
+pub fn status_bar(palette: &Palette, message: impl Into<SharedString>) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -14,8 +14,8 @@ pub fn status_bar(message: impl Into<SharedString>) -> impl IntoElement {
         .px_3()
         .flex_none()
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(palette.text_muted))
         .border_t_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(palette.border))
         .child(message.into())
 }

@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::{
-    theme,
+    theme::{self, Palette},
     ui::icon::{IconName, icon},
 };
 
@@ -14,6 +14,7 @@ use crate::{
 ///
 /// `key` identifica a aba para o `ElementId`; os callbacks carregam a ação de verdade.
 pub fn tab(
+    palette: &Palette,
     key: u64,
     title: impl Into<SharedString>,
     selected: bool,
@@ -21,14 +22,14 @@ pub fn tab(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let background = if selected {
-        rgb(theme::SURFACE)
+        rgb(palette.surface)
     } else {
-        rgb(theme::BACKGROUND)
+        rgb(palette.background)
     };
     let text_color = if selected {
-        rgb(theme::TEXT)
+        rgb(palette.text)
     } else {
-        rgb(theme::TEXT_MUTED)
+        rgb(palette.text_muted)
     };
 
     div()
@@ -44,12 +45,12 @@ pub fn tab(
         .text_color(text_color)
         .border_t_1()
         .border_color(if selected {
-            rgb(theme::ACCENT)
+            rgb(palette.accent)
         } else {
-            rgb(theme::BORDER)
+            rgb(palette.border)
         })
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .hover(|style| style.bg(rgb(palette.surface_hover)))
         .on_click(on_select)
         .child(title.into())
         .child(
@@ -60,14 +61,14 @@ pub fn tab(
                 .justify_center()
                 .size(px(16.0))
                 .rounded(px(theme::RADIUS_SM))
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(palette.text_muted))
                 .hover(|style| {
                     style
-                        .bg(rgb(theme::SURFACE_HOVER))
-                        .text_color(rgb(theme::TEXT))
+                        .bg(rgb(palette.surface_hover))
+                        .text_color(rgb(palette.text))
                 })
                 .cursor_pointer()
-                .child(icon(IconName::Close, 10.0, rgb(theme::TEXT_MUTED)))
+                .child(icon(IconName::Close, 10.0, rgb(palette.text_muted)))
                 .on_click(on_close),
         )
 }
