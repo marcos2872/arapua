@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::{
     Command, State,
     id::{PaneId, RepoId, TabId, WorktreeId},
-    layout::{Axis, Direction},
+    layout::{Axis, Direction, Restauracao},
     repo::{RepoKind, Repository, Worktree, WorktreeEntry},
 };
 
@@ -34,6 +34,8 @@ pub enum Event {
         /// Variação da razão (ex.: 0.05).
         delta: f32,
     },
+    /// Restaura um layout vindo do disco (boot do app).
+    Restore(Restauracao),
     /// Abre um repositório ou pasta (o `kind` já foi classificado por quem chamou).
     OpenRepository { path: PathBuf, kind: RepoKind },
     /// Worktrees lidas do git para um repositório.
@@ -82,6 +84,19 @@ pub enum Event {
 
 /// Aplica um evento e devolve os comandos de I/O a executar.
 pub fn update(state: &mut State, event: Event) -> Vec<Command> {
+    let antes = assinatura(state);
+    let mut commands = aplicar(state, event);
+
+    // Qualquer evento que mude o layout pede a gravação, sem lista de exceções para esquecer de
+    // atualizar: quem decide é a comparação do estado.
+    if assinatura(state) != antes {
+        commands.push(Command::SaveState);
+    }
+
+    commands
+}
+
+fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
     match event {
         Event::NewTab(pane) => {
             let next_number = state
@@ -313,6 +328,32 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                 state.select_worktree(id);
             }
         }
+        Event::Restore(restauracao) => {
+            // Registro ruim é descartado, o resto do arquivo fica (`04` §5.8).
+            if !restauracao.layout.ids_validos() {
+                state.last_error = Some("layout gravado inválido; usando o layout novo".to_owned());
+            } else {
+                let mut layout = restauracao.layout;
+                layout.normalizar();
+                let maior = layout.maior_id();
+                let foco = restauracao
+                    .foco
+                    .filter(|id| layout.pane(*id).is_some())
+                    .or_else(|| layout.panes().first().map(|pane| pane.id));
+
+                match restauracao.worktree {
+                    Some(worktree) => {
+                        state.layouts.insert(worktree, layout);
+                    }
+                    None => {
+                        state.layout = layout;
+                        state.focused = foco;
+                    }
+                }
+
+                state.avancar_para(maior);
+            }
+        }
         Event::AdjustSplit { pane, delta } => {
             state.layout.adjust_split_for(pane, delta);
         }
@@ -373,10 +414,57 @@ fn selected_title(state: &State, pane: PaneId) -> Option<String> {
         .map(|tab| tab.title.clone())
 }
 
+/// Impressão digital do que é persistido: layout ativo, layouts guardados, foco e worktree.
+///
+/// Serve para saber se o evento mudou algo que vale gravar, sem manter à mão a lista de eventos
+/// que mudam layout (que envelhece mal).
+fn assinatura(state: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    assinar_layout(&state.layout, &mut hasher);
+
+    let mut guardados: Vec<_> = state.layouts.iter().collect();
+    guardados.sort_by_key(|(worktree, _)| worktree.get());
+    for (worktree, layout) in guardados {
+        worktree.get().hash(&mut hasher);
+        assinar_layout(layout, &mut hasher);
+    }
+
+    state
+        .selected_worktree
+        .map(WorktreeId::get)
+        .hash(&mut hasher);
+    state.focused.map(PaneId::get).hash(&mut hasher);
+
+    hasher.finish()
+}
+
+fn assinar_layout(layout: &crate::layout::Layout, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+
+    match layout {
+        crate::layout::Layout::Pane(pane) => {
+            pane.id.get().hash(hasher);
+            pane.selected.map(TabId::get).hash(hasher);
+            for tab in &pane.tabs {
+                tab.id.get().hash(hasher);
+                tab.title.hash(hasher);
+            }
+        }
+        crate::layout::Layout::Split(split) => {
+            split.axis.hash(hasher);
+            split.ratio.to_bits().hash(hasher);
+            assinar_layout(&split.first, hasher);
+            assinar_layout(&split.second, hasher);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bucket, Layout};
+    use crate::{Bucket, Layout, Pane, Restauracao, Tab};
 
     fn first_pane(state: &State) -> PaneId {
         state.layout.panes()[0].id
@@ -755,7 +843,8 @@ mod tests {
 
         let commands = update(&mut state, Event::DeleteWorktree(id));
 
-        assert!(commands.is_empty());
+        // Só a gravação do estado: nada de git para uma pasta comum.
+        assert_eq!(commands, vec![Command::SaveState]);
         assert!(state.repositories.is_empty());
         assert_eq!(state.last_error, None);
     }
@@ -1052,5 +1141,220 @@ mod tests {
 
         assert_eq!(state.layout.pane(pane).unwrap().tabs.len(), 1);
         assert!(selected_title(&state, segundo).is_some());
+    }
+
+    // ---- restauração de layout (fase 4) ----
+
+    fn arvore_restaurada() -> Layout {
+        let um = Tab::new(TabId::from_raw(10), "bash");
+        let dois = Tab::new(TabId::from_raw(11), "vim");
+        let mut primeiro = Pane::with_tab(PaneId::from_raw(20), um);
+        primeiro.push(dois);
+
+        Layout::Split(crate::layout::Split {
+            axis: Axis::Vertical,
+            ratio: 0.3,
+            first: Box::new(Layout::Pane(primeiro)),
+            second: Box::new(Layout::Pane(Pane::with_tab(
+                PaneId::from_raw(21),
+                Tab::new(TabId::from_raw(12), "top"),
+            ))),
+        })
+    }
+
+    #[test]
+    fn restaurar_reconstroi_arvore_abas_e_foco() {
+        let mut state = State::new();
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: None,
+                layout: arvore_restaurada(),
+                foco: Some(PaneId::from_raw(21)),
+            }),
+        );
+
+        let paineis = state.layout.panes();
+        assert_eq!(paineis.len(), 2);
+        assert_eq!(paineis[0].tabs.len(), 2);
+        assert_eq!(paineis[0].selected, Some(TabId::from_raw(11)));
+        assert_eq!(state.focused, Some(PaneId::from_raw(21)));
+    }
+
+    #[test]
+    fn restaurar_avanca_o_contador_acima_do_maior_id() {
+        let mut state = State::new();
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: None,
+                layout: arvore_restaurada(),
+                foco: None,
+            }),
+        );
+        let comandos = update(&mut state, Event::NewTab(PaneId::from_raw(20)));
+
+        assert!(comandos.contains(&Command::SaveState));
+        let nova = state
+            .layout
+            .pane(PaneId::from_raw(20))
+            .and_then(|pane| pane.selected)
+            .expect("aba nova selecionada");
+        assert!(
+            nova.get() > 21,
+            "id {nova:?} não pode colidir com os restaurados"
+        );
+    }
+
+    #[test]
+    fn restaurar_descarta_layout_com_id_repetido() {
+        let mut state = State::new();
+        let antes = state.layout.clone();
+        let repetida = Layout::Split(crate::layout::Split {
+            axis: Axis::Horizontal,
+            ratio: 0.5,
+            first: Box::new(Layout::leaf(
+                PaneId::from_raw(7),
+                Tab::new(TabId::from_raw(8), "a"),
+            )),
+            second: Box::new(Layout::leaf(
+                PaneId::from_raw(7),
+                Tab::new(TabId::from_raw(9), "b"),
+            )),
+        });
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: None,
+                layout: repetida,
+                foco: None,
+            }),
+        );
+
+        assert_eq!(state.layout, antes, "layout inválido não substitui o atual");
+        assert!(state.last_error.is_some());
+    }
+
+    #[test]
+    fn restaurar_descarta_layout_com_id_zero() {
+        let mut state = State::new();
+        let antes = state.layout.clone();
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: None,
+                layout: Layout::leaf(PaneId::from_raw(0), Tab::new(TabId::from_raw(1), "zero")),
+                foco: None,
+            }),
+        );
+
+        assert_eq!(state.layout, antes);
+    }
+
+    #[test]
+    fn restaurar_normaliza_razao_e_foco_inexistente() {
+        let mut state = State::new();
+        let mut arvore = arvore_restaurada();
+        if let Layout::Split(split) = &mut arvore {
+            split.ratio = 0.99;
+        }
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: None,
+                layout: arvore,
+                foco: Some(PaneId::from_raw(999)),
+            }),
+        );
+
+        assert_eq!(
+            state.focused,
+            Some(PaneId::from_raw(20)),
+            "foco cai no primeiro painel"
+        );
+        let Layout::Split(split) = &state.layout else {
+            panic!("deveria continuar sendo um split");
+        };
+        assert!((split.ratio - crate::layout::MAX_RATIO).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn restaurar_layout_de_worktree_nao_troca_o_ativo() {
+        let mut state = State::new();
+        let ativo = state.layout.clone();
+
+        update(
+            &mut state,
+            Event::Restore(Restauracao {
+                worktree: Some(WorktreeId::from_raw(5)),
+                layout: arvore_restaurada(),
+                foco: None,
+            }),
+        );
+
+        assert_eq!(state.layout, ativo);
+        assert_eq!(state.layouts.len(), 1);
+    }
+
+    #[test]
+    fn evento_que_muda_layout_pede_para_gravar() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+
+        let comandos = update(&mut state, Event::NewTab(pane));
+
+        assert!(comandos.contains(&Command::SaveState));
+    }
+
+    #[test]
+    fn evento_que_nao_muda_layout_nao_pede_para_gravar() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+
+        let comandos = update(&mut state, Event::SelectTab(tab));
+
+        assert!(
+            !comandos.contains(&Command::SaveState),
+            "selecionar a aba já ativa é no-op"
+        );
+    }
+
+    #[test]
+    fn layout_no_disco_tem_forma_estavel() {
+        let json = serde_json::to_string(&Layout::leaf(
+            PaneId::from_raw(3),
+            Tab::new(TabId::from_raw(4), "bash"),
+        ))
+        .expect("serializar");
+
+        assert_eq!(
+            json,
+            r#"{"pane":{"id":3,"tabs":[{"id":4,"title":"bash"}],"selected":4}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Layout>(&json).expect("voltar"),
+            Layout::leaf(PaneId::from_raw(3), Tab::new(TabId::from_raw(4), "bash"))
+        );
+    }
+
+    #[test]
+    fn layout_com_campo_faltando_usa_o_padrao() {
+        let lido = serde_json::from_str::<Layout>(r#"{"pane":{"id":7}}"#).expect("ler");
+
+        let Layout::Pane(pane) = lido else {
+            panic!("deveria ser painel");
+        };
+        assert!(pane.tabs.is_empty());
+        assert_eq!(pane.selected, None);
+    }
+
+    #[test]
+    fn maior_id_percorre_a_arvore_inteira() {
+        assert_eq!(arvore_restaurada().maior_id(), 21);
     }
 }

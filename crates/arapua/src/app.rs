@@ -774,6 +774,8 @@ impl Root {
                     }],
                 }
             }
+            // A gravação do estado entra no commit de persistência (T302/T303).
+            Command::SaveState => Vec::new(),
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
                     Ok(()) => vec![Event::ReloadWorktrees],
