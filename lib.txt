@@ -1,0 +1,113 @@
+# lib.txt — GPUI: lib de UI, criação de app e mapa do ecossistema
+
+Fontes lidas (2026-12-06): os 3 links originais + `projects.json` do awesome-gpui (229 projetos).
+
+## 0. Origem
+
+- https://github.com/zed-industries
+- https://github.com/zed-industries/awesome-gpui
+- https://github.com/zed-industries/gpui
+
+Resposta curta: a **lib de UI é o GPUI** (do Zed) e a **criação de app é o `create-gpui-app`**.
+Os links não são duas libs: são o framework, a lista do ecossistema e a org que mantém tudo.
+
+## 1. O que cada link é, na prática
+
+| Link | O que é | Papel |
+|---|---|---|
+| `zed-industries` | Org dona do Zed (Rust, 96.5k ★), `extensions`, `delta`, `gpui-site` | Quem mantém o framework |
+| `zed-industries/awesome-gpui` | Lista curada (README gerado por Python a partir de `projects.json`, 229 entradas) | Mapa do ecossistema: 185 apps, 34 libs, 8 tooling, 2 resources |
+| `zed-industries/gpui` | Repo novo (README: "See you in a few weeks") que tira o GPUI do monorepo do Zed; site `gpui.rs` | A lib de UI em si |
+
+## 2. A stack (lib de UI -> app)
+
+| Camada | O que é | Peças |
+|---|---|---|
+| **UI framework** | GPUI — *hybrid immediate + retained mode, GPU accelerated, Rust*, pré-1.0, Apache-2.0, crate `gpui 0.2.2` | Render: Metal (macOS), Blade/wgpu; layout próprio (flex, CSS-like); texto: `font-kit`/DirectWrite; windowing: Win32, Wayland, X11 |
+| **Platform layer** | `gpui_platform` (escolhe backend por SO) | features `font-kit`, `wayland`, `x11` |
+| **Componentes** | `gpui-component` (longbridge) é o de-facto | ver seção 3 |
+| **App scaffolding** | `create-gpui-app` (org zed-industries): template default e template workspace | `cargo install create-gpui-app` |
+| **App de referência** | Zed (`crates/ui`, `crates/gpui/examples`) | maior "documentação viva" de GPUI |
+
+## 3. Ecossistema de componentes e frameworks (34 libs)
+
+| Grupo | Libs |
+|---|---|
+| **Componentes/widgets** | `gpui-component` (longbridge), `adabraka-ui`, `guise` (estilo Mantine), `gpuicn` (shadcn + CLI), `hyuskui` (shadcn + charts), `Bezel` (estilo SwiftUI), `Ely-GPUI-Components`, `HIG for GPUI` (Apple HIG), `Base GPUI` (headless à la Base UI), `gpui-form` (derive), `declarative-gpui` (`ui!` macro + tokens Tailwind), `gpui-hooks` (React hooks), `rhythm-gpui` (ritmo tipográfico) |
+| **Navegação/estado** | `gpui-router`, `gpui-nav`, `gpui-tea` (Elm Architecture) |
+| **Frameworks de app** | `Zopra` (macros React-like), `Rake` (desktop + browser, rotas tipadas), `Crepuscularity` (1 código -> GPUI/Ratatui/SwiftUI/LVGL), `Skathi` (Vue 3/Svelte 5 via GPUI), `GPUIX` (React -> GPUI), `React Native GPUI` (nucleus) |
+| **Plataformas extras** | `gpui-mobile` (iOS/Android via wgpu), `gpui-ohos` (OpenHarmony, touch/IME) |
+| **Canvas/edição visual** | `gpui-flow`, `ferrum-flow` (node editor), `gpui-whiteboard` |
+| **Dados/gráficos** | `plotters-gpui`, `gpui-d3rs` + `gpui-px` (d3/plotly-express em Rust), `gpui-kit-grid` (data grid), `gpui-maps` (MapLibre/PMTiles 3D) |
+| **Mídia/docs** | `gpui-pdf`, `gpui-video-player`, `ratex-gpui` (LaTeX), `gpui-symbols` (SF Symbols) |
+| **DX** | `gpui-storybook`, `gpui-devtools`, `gpui-scan` (overlay tipo React Scan), `gpui-kit-canvas`, `gpui-agent` (MCP para agente dirigir o app), `create-gpui-app` |
+
+## 4. Criação de app — o caminho oficial
+
+```sh
+cargo install create-gpui-app
+create-gpui-app --name my-app               # default: src/main.rs + Cargo.toml
+create-gpui-app --workspace --name my-app   # crates/my-app/src/main.rs
+cd my-app && cargo run                      # release: cargo build --release
+```
+
+`Cargo.toml` gerado: `gpui = { git = "https://github.com/zed-industries/zed" }`
+(hoje também dá para usar `gpui = "0.2"` do crates.io).
+
+Esqueleto mínimo:
+
+```rust
+// Cargo.toml: gpui = "0.2"  +  gpui_platform = { version = "0.2", features = ["font-kit", "wayland", "x11"] }
+use gpui::*;
+
+struct Hello { text: SharedString }
+
+impl Render for Hello {
+    fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().gap_3().bg(rgb(0x505050)).size(px(500.))
+            .justify_center().items_center().text_xl().text_color(rgb(0xffffff))
+            .child(format!("Hello, {}!", &self.text))
+    }
+}
+
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(500.), px(500.)), cx);
+        cx.open_window(
+            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| cx.new(|_| Hello { text: "World".into() }),
+        ).unwrap();
+    });
+}
+```
+
+Modelo mental: `Application` -> `app.run(|cx|)` -> `cx.open_window(opts, |_w, cx| cx.new(|_| View))`
+-> `impl Render for View { fn render(...) -> impl IntoElement }`. Estilo por builder methods
+(`div().flex_col().gap_3().bg(...)`), não CSS.
+
+## 5. Onde o GPUI está sendo usado (185 apps no catálogo)
+
+| Subcategoria | Qtde | Exemplos |
+|---|---:|---|
+| Developer Tools | 90 | Zed, Delta, Waku (1.6k★), Zeron (3.9k★), NyaTerm (2.8k★), GitComet (1.1k★), DBDelve (2.3k★) — domínio dominado por DB clients, API clients (Postman-like), SSH/terminal e "harness de agentes" |
+| Productivity | 47 | utilitários nativos de desktop |
+| Media | 26 | players/editores |
+| System Utilities | 19 | monitores, switchers |
+| Demos & Examples | 3 | `gpui-list`, `gpui-calculator`, `gpui-base64` |
+
+Padrões claros: (a) terminal via `libghostty-vt`; (b) agentes CLI embutidos com git worktree;
+(c) DB/API clients com grid virtualizado; (d) nada de Electron/WebView — tudo GPU nativo.
+
+## 6. Riscos
+
+- **Pré-1.0 com breaking changes frequentes** — o próprio README avisa; pin por commit/tag.
+- O repo `zed-industries/gpui` está em transição ("See you in a few weeks"): a fonte canônica ainda é
+  `zed/crates/gpui`, e o `create-gpui-app` ainda aponta para `git = zed` (monorepo) — alvo que vai mudar.
+- "Lib de componentes oficial" não existe: `gpui-component` é padrão da comunidade, não da Zed.
+  Escolher entre ele, `guise` e `gpuicn` é decisão de estilo, não de maturidade.
+
+## 7. O que não foi verificado
+
+- README de cada uma das 34 libs (usei as descrições do `projects.json`).
+- `cargo build` de nenhum template GPUI nesta máquina (só li o template do `create-gpui-app`).
+- Estrelas/status são o snapshot do `projects.json` em 2026-12-06.

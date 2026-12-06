@@ -1,0 +1,468 @@
+# 02 — Interface e aparência
+
+> Convenções: `⌘` Command, `⌥` Option/Alt, `⌃` Control, `⇧` Shift.
+> No porte para Linux, o mapeamento natural é `⌘` → `Ctrl`, `⌥` → `Alt`,
+> mantendo `⌃` como `Ctrl` só onde não colidir (ver `06`).
+
+## 1. Janela principal
+
+Estrutura: **divisão em três colunas**, com a coluna do meio sempre visível.
+
+```
+┌───────────────────────────┬──────────────────────────────────────────────────────┬─────────────────┐
+│ SIDEBAR                   │ DETALHE                                              │ INSPETOR        │
+│ 220 … 260 … 320 px        │ toolbar (unificada, fundo oculto, sem título)        │ 280…320…480 px  │
+│                           │ ┌──────────────────────────────────────────────────┐ │ (opcional)      │
+│  [Pinned]                 │ │ tab strip do painel                              │ │                 │
+│  [Active]                 │ ├──────────────────────────────────────────────────┤ │  git | files |  │
+│  ▸ repo A                 │ │                                                  │ │  notifications  │
+│  ▸ repo B                 │ │            superfície de terminal                │ │                 │
+│  ▸ pasta C                │ │      (splits: cada painel com seu strip)          │ │                 │
+│  ▸ repo com erro          │ │                                                  │ │                 │
+│  [card inferior]          │ └──────────────────────────────────────────────────┘ │                 │
+└───────────────────────────┴──────────────────────────────────────────────────────┴─────────────────┘
+```
+
+- A sidebar pode ser colapsada (`⌘[` ou botão da toolbar), levando a janela a
+  "somente detalhe". O estado não é persistido entre execuções.
+- O inspetor é uma coluna à direita, alternável por três botões e por atalhos. Um único
+  inspetor é exibido por vez: abrir `files` fecha `git`.
+- A janela **não** tem barra de título textual: o título fica no eixo da toolbar.
+- Tabbing automático de janelas está desligado; cada worktree não é uma janela do sistema.
+- Estado: enquanto o carregamento inicial de repositórios não termina, a UI fica
+  desabilitada (evita cliques em estado vazio).
+
+### 1.1 Toolbar
+
+| Posição | Conteúdo | Comportamento |
+|---|---|---|
+| esquerda (navegação) | **Voltar / Avançar** no histórico de worktrees | sempre visível, inclusive durante carregamento |
+| esquerda (navegação) | **Título**: nome da branch + subtítulo (repo · host) | colorido; título/subtítulo customizáveis; rendering sem fundo compartilhado |
+| meio | espaçador flexível | — |
+| direita | **Menu Abrir** (ícone do editor padrão + chevron) | clique = abre no editor padrão; menu = escolher entre editores instalados + "Revelar no gerenciador de arquivos" |
+| direita | espaçador fixo | — |
+| direita | **Menu Scripts** (ícone de play) | rodar/parar scripts (repo + globais), gerenciar scripts |
+| direita | **arquivos** | alterna inspetor de arquivos |
+| direita | **git** | alterna inspetor de git/PR; mostra contagem de checks/estado do PR |
+| direita | **sino** | alterna inspetor de notificações; indica não lidas |
+
+Detalhes visuais:
+
+- O fundo da toolbar é oculto: o conteúdo do terminal "passa por trás" do vidro.
+- Os três botões da direita usam um **pill translúcido** derivado da cor de fundo do
+  terminal (não da cor de destaque do sistema), para não virar um bloco sólido.
+- A toolbar entra em **modo esqueleto** (placeholders cinzas) quando não há worktree
+  selecionado e ainda está carregando.
+- Tooltips em todos os botões, sempre com o atalho: `"Abrir no Zed (⌘O)"`.
+
+### 1.2 Estados do detalhe
+
+| Situação | O que aparece |
+|---|---|
+| Sem seleção | placeholder central com dica: adicionar repositório / criar worktree |
+| Repositório com falha de carregamento | linha de erro + botão "Tentar de novo" (e remover) |
+| Worktree carregando | esqueleto de toolbar + texto de progresso |
+| Placeholder em espera | mensagem central girando a cada ~1,8 s (26 textos curtos, começa num índice aleatório) com shimmer: é o que o usuário vê enquanto o primeiro layout hidrata. O tom bem-humorado é parte do produto — no clone, troque os textos, mantenha o mecanismo |
+| Worktree válido | terminal + toolbar real |
+| Worktree com diretório sumido | banner de aviso (caminho em mono, selecionável) + “Delete Worktree…”; abas abertas continuam rodando, **criar** terminal fica desabilitado até o diretório voltar |
+| Tela de arquivadas | lista agrupada por repositório (com collapse), seleção múltipla e “Delete Selected”; desarquivar/deletar por linha; vazio: “Archive worktrees to keep them out of the main list.” |
+| Seleção múltipla | resumo agregado (quantos worktrees, branches, PRs, status) |
+| Toast de status | faixa flutuante no rodapé do detalhe: em andamento (spinner), sucesso (✓), info (i) |
+
+### 1.3 Título da janela
+
+A barra de título não aparece (a toolbar é unificada), mas o **título da janela existe** e
+é o que o gerenciador de janelas, o seletor de janelas e a acessibilidade leem:
+
+| Seleção | Título |
+|---|---|
+| worktree | `<repositório> · <título da aba focada>`; sem aba, só `<repositório>` |
+| tela de arquivadas | `Archive` |
+| repositório com falha | `<repositório> · Unavailable` |
+| nada selecionado | nome do app |
+
+Regras para o porte:
+
+- o título é **derivado**, nunca editado pelo usuário: sai do mesmo `TabTitle` da aba
+  focada (ver `04` § 2.3), então acompanha o título reportado pelo programa;
+- o segmento da aba usa o título **ao vivo** da aba focada, não o persistido;
+- um clone no Linux deve publicar esse mesmo texto em `AdwApplicationWindow` (ou no
+  `gtk_window_set_title`), senão listas de janelas mostram “sem título”.
+
+## 2. Sidebar
+
+### 2.1 Estrutura de seções (ordem de renderização)
+
+1. **Pinned** (global, "hoist"): todas as linhas fixadas de todos os repositórios.
+2. **Active** (global, "hoist"): linhas que precisam de você (agente/notificação/script).
+3. **Seções de repositório** — uma por repositório git, na ordem manual (drag) ou
+   alfabética (View → Sort).
+4. **Seções de pasta** — uma por repositório-pasta (linha única).
+5. **Repositórios com falha** — com cor de erro e ações (tentar de novo / remover).
+6. **Repositórios bloqueados pelo ambiente** — git quebrado (ex.: licença não aceita):
+   linha de aviso, não removível; o card inferior carrega o remédio.
+7. **Placeholder** (lista vazia).
+
+As seções 1 e 2 podem ser desligadas individualmente (`Group Pinned Rows`,
+`Group Active Rows` no menu View). Quando desligadas, as linhas permanecem na seção do
+seu repositório.
+
+### 2.2 Header de repositório
+
+```
+[chevron] [ícone/cor do repo] Nome do repositório [· host]     [⋯ menu] [+]
+```
+
+- Chevron expande/colapsa a seção (persistido).
+- Cor = tint customizado do repositório (usado também na linha e na aba).
+- `· host` + glifo de Wi-Fi quando o repositório é remoto.
+- Menu `⋯`: adicionar worktree, abrir repositório, abrir settings do repo, personalizar
+  aparência, arquivadas, remover repositório.
+- `+`: novo worktree naquele repositório.
+- Quando a seção está colapsada, o header mostra um resumo dos sinais agregados
+  (`+3 pinned, +2 active`).
+
+### 2.3 Linha (worktree ou pasta)
+
+```
+[ícone 16px]  Título (branch ou título custom)                 [badges]  [⌃1]
+              Subtítulo (nome do worktree · repo · host)
+```
+
+- **Ícone**: pasta; para git, o glifo do PR quando existe (aberto / rascunho / merge /
+  fila de merge / fechado), senão um glifo de branch; triângulo de aviso quando o
+  diretório sumiu.
+- **Título**: nome da branch; quando há título customizado, ele vence. Em modo
+  "nested by branch", mostra só o sufixo depois do header do grupo (ex.: `a` em vez de
+  `feature/tools/a`).
+- **Subtítulo**: nome do worktree; nas seções globais, `repo · host · trilha`
+  (com o repo pintado na cor do repo).
+- **Badges (direita)**: grupo de avatares de agentes (até 3, com sobreposição),
+  pontos coloridos de scripts rodando, ponto laranja de notificação não lida,
+  contagem/hint de atalho `⌃n` para os 9 primeiros.
+- O ponto de não lida é também um **alvo de hover**: passar o mouse abre um popover com
+  as notificações não lidas daquela linha (abre no hover e fecha com atraso, para não
+  piscar; o clique alterna). Cada item tem os mesmos comandos do inspetor.
+- Pontos de script com **mais de uma cor** ciclam entre as cores dos scripts rodando (com
+  “reduzir movimento” ligado, viram um ponto estático).
+- **Indentação**: 14 px por nível de aninhamento de branch.
+- **Insets**: vertical 6, trailing 4; o slot do ícone é sempre 16 px de largura para
+  alinhar títulos de linhas e de headers de grupo.
+
+### 2.4 Aninhamento por branch
+
+Opcional (`Nest Worktrees by Branch`). Regras:
+
+- a branch é dividida em `/`; componentes vazios consecutivos são descartados;
+- um prefixo só vira header de grupo quando cobre **2 ou mais** folhas (prefixo com
+  filho único não gera header inútil);
+- cadeias de um único filho são **colapsadas** num header só (`feature/tools`);
+- dentro do grupo, a ordem é alfabética (o drag-and-drop manual fica suspenso);
+- ao desligar, a ordem manual anterior volta intacta;
+- o header de grupo colapsado agrega indicadores (notificação, cores de scripts,
+  até 3 agentes).
+
+### 2.5 Card inferior (um por vez, por prioridade)
+
+1. **Erro de ambiente do git** (bloqueante — vence tudo).
+2. **Prompt de instalação/atualização de integrações de agente**.
+3. **Novidades**: anúncio de "layout modes".
+4. **Novidades**: anúncio do File Explorer (beta).
+5. Nada.
+
+Cada card é dispensável e o "dispensado em" é persistido.
+
+### 2.6 Interações da sidebar
+
+- Clique seleciona (e foca o terminal); `⌘`/`⇧`-clique seleciona múltiplos.
+- Setas navegam; `⌃⌘↑/↓` selecionam anterior/próximo.
+- `⌃1`…`⌃9`, `⌃0` = 10ª linha: seletores rápidos, atribuídos na ordem renderizada.
+- Drag-and-drop: reordena repositórios, reordena linhas dentro do bucket (pinned /
+  unpinned), move linha entre buckets (pin/unpin pelo drag).
+- Menu de contexto da linha: selecionar, abrir no editor, revelar, rodar/parar scripts,
+  pin/unpin, copiar caminho, copiar como nome de branch, renomear branch, personalizar
+  aparência, arquivar, deletar, abrir PR, abrir settings.
+- Linha em criação (worktree pendente) tem menu próprio: pin/unpin, copiar caminho e
+  **Cancelar criação** (remove os arquivos e a branch que ela criou).
+- Repositório remoto tem **Editar conexão…** (servidor, porta, usuário, caminho) alí onde
+  a linha não tem header de seção (pasta remota) ou no menu `⋯` da seção.
+
+## 3. Painel de terminal
+
+### 3.1 Tab strip (por painel)
+
+- Altura fixa (`TerminalTabBarMetrics.barHeight`), sem fundo próprio (o tint da janela
+  aparece).
+- Abas de **largura fixa**, separadas por divisores finos, em um scroller horizontal com
+  **fade nas bordas** quando transborda.
+- A aba ativa recebe o realce; abas de painéis não focados ficam desaturadas.
+- Acessórios no final do strip: botão **sair do zoom** (só quando o painel está
+  ampliado) e o menu **"+"**, que carrega: nova aba, split em 4 direções, equalizar,
+  zoom e window mode. Tudo desabilitado quando o painel não tem aba viva.
+- **Drop target**: arrastar uma aba sobre o corpo do strip a acrescenta ao final; sobre
+  as bordas cria um split (inclusive split de largura total quando a borda é do split
+  pai).
+- Renomear aba: campo inline no próprio strip (o estado "editando" é do layout, para
+  sobreviver a reconstruções).
+
+### 3.2 Aba
+
+```
+[ícone] Título · [badge de agente] [dot de tint] [×]
+```
+
+- O título anima ("shimmer") quando o conteúdo está ocupado e o agente trabalhando.
+- Progresso reportado pelo programa (`OSC 9;4`) pinta o indicador da aba: azul (indeterminado
+  ou determinado), vermelho em erro, laranja em pausa; sem progresso, usa o tint ou
+  `secondary`.
+- O badge do agente é o mesmo glifo da sidebar (marca do agente + estado).
+- O `×` só aparece no hover/selecionada.
+- Cor de tint opcional (scripts, lifecycles).
+
+### 3.3 Splits
+
+- Divisores finos, com cor de destaque sutil derivada do tema do terminal.
+- Foco no painel: clique; ou hover (se "focus panes on hover" = Terminals); ou atalhos.
+- Painel focado tem o strip e o divisor destacados.
+- Zoom: um painel ocupa tudo, os outros ficam "por baixo" (a árvore não muda).
+- Window mode: o painel sai para uma janela própria; na árvore aparece um placeholder
+  com botão de "trazer de volta". Não persiste entre execuções.
+
+### 3.4 Barra de busca (Find)
+
+Sobreposta no topo do painel de terminal; campo de busca + navegação anterior/próximo +
+contagem + botão fechar; `⌘F`, `⌘G`, `⇧⌘G`, `⌘E` (usar seleção).
+
+## 4. Inspetor
+
+Três painéis mutuamente exclusivos.
+
+### 4.1 Git / Pull request
+
+- Header: `Pull Request` (ou `Merge Request`) + link "Open in Browser ↗".
+- Vazio: "Esta pasta não é um repositório git" (folder) / "Este worktree não tem
+  <PR> aberto" / "Verificando…" com spinner.
+- Conteúdo:
+  - estatísticas `+N` (verde) `-N` (vermelho) de linhas alteradas;
+  - decisão de review (`Aprovado`, `Mudanças solicitadas`, `Pendente`);
+  - aviso de **conflitos de merge**;
+  - título e metadados do PR (autor, base ← head, estado);
+  - **checks**: lista com nome, estado (sucesso, falha, em andamento, esperado,
+    pulado) e link para detalhes;
+  - **fila de merge** (GitHub merge queue): posição/estado;
+  - **ações**: abrir no navegador, marcar como pronto, merge (com estratégia),
+    fechar, copiar URL do job que falhou, copiar logs de CI, re-executar jobs, abrir
+    detalhes do check que falhou.
+
+### 4.2 Arquivos
+
+- Árvore (outline) do worktree, com estado git por arquivo (adicionado, modificado,
+  deletado, renomeado, não rastreado, conflito) e cor por estado. O estado é lido em
+  **dois eixos** (índice × árvore de trabalho): um arquivo pode estar sujo nos dois, e o
+  sinal primário da linha é o lado do índice (o toque em “Stage” dobra o delta restante
+  no índice; sem delta não staged, o mesmo toque desfaz o stage).
+- Carrega **por diretório e em blocos**: cada pasta lista até um teto de entradas e
+  mostra “carregar mais” quando houver excedente; a árvore só expande o que o usuário
+  abriu. Não filtra por `.gitignore` (mostra tudo, menos `.git`); a filtragem é
+  responsabilidade do filtro de cópia de worktree (ver `05` § 1.4).
+- **Ações de arquivo** (menu de contexto): Abrir, Abrir com… (lista de editores + editor resolvido), Quick Look, Revelar, Renomear, Copiar (arquivo), Copiar caminho absoluto, Copiar caminho relativo, Colar (em pasta ou na pasta do arquivo), Mover para a lixeira…, Nova pasta / Novo arquivo (criando já em modo rename inline), **Stage Changes** / **Unstage Changes**, **Discard Changes…** (só arquivo rastreado; um arquivo novo é descartado pela lixeira). Arrastar e soltar entre pastas também funciona.- Drag-and-drop com conflito de nome: o app verifica colisões antes e pede decisão —
+  manter os dois (nome com sufixo ` copy`), substituir (escrita atômica “stage →
+  replace”, para que uma falha não corrompa o destino) ou mesclar diretórios.
+- Duplo-clique: roda o *open-file script* (se configurado) ou abre com o app padrão.
+- Atualiza ao ativar o app, em varredura periódica por *mtime* das pastas expandidas, e
+  por botão de atualizar (errar a leitura mostra “Tentar de novo”, não apaga a árvore).
+- Cresce para 480 px quando o usuário arrasta.
+- Funciona apenas em worktree local: repositório remoto e worktree desaparecido têm
+  estado próprio (sem árvore).
+
+### 4.3 Notificações
+
+- Header: `Notifications` + menu de filtros.
+- Filtros: escopo (`Todas` / `Só este worktree`), `Só não lidas`, `Agrupar por worktree`.
+- Linhas: título, corpo, hora relativa; estado lido/não lido; menu por item
+  (abrir a superfície de origem, copiar a notificação, marcar como lida, remover) e um
+  item “mais ações” quando o menu fica cheio.
+- Ações em lote no header: **marcar todas como lidas** (com contagem) e alternar entre
+  “todas” e “só este worktree”, que mostra “divisão de notificações de outros worktrees”
+  quando o filtro esconde algo.
+- Ao selecionar uma notificação, o app **pula** para o worktree/aba/superfície que a
+  gerou.
+- Retenção por worktree (100/200/500/1000/ilimitado).
+
+## 5. Command palette
+
+Overlay centrado sobre a janela (não é janela separada), com painel translúcido.
+
+- Campo de busca com fuzzy match sobre título e subtítulo.
+- Resultados agrupados por categoria, com ícone, título, subtítulo e atalho à direita.
+- Ordenação: match > recência de uso (persistida).
+- Itens disponíveis (catálogo completo):
+  - selecionar worktree (todos);
+  - novo worktree · arquivar · deletar · renomear branch · personalizar aparência
+    (repo/worktree) · ver arquivadas · atualizar worktrees;
+  - abrir repositório · adicionar repositório remoto · **clonar repositório**;
+  - abrir settings · verificar atualizações;
+  - abrir PR · marcar pronto · merge · fechar · copiar URL do job · copiar logs de CI ·
+    re-executar jobs · abrir check que falhou;
+  - rodar script (cada script de repo + global) · parar script;
+  - comandos de layout: novo tab, fechar tab, splitar em 4 direções, focar split em 4
+    direções, redimensionar em 4 direções, zoom, equalizar;
+  - alternar window mode;
+  - **comandos do próprio Ghostty** (keybinds da config), listados e executáveis;
+  - (debug) disparar toasts de teste.
+- Teclado: ↑/↓ navega, ↵ executa, Esc fecha; abre com `⇧⌘P` ("Command Palette") ou
+  `⌘P` ("Go to Worktree", que abre já filtrado por worktrees).
+
+## 6. Menu bar do sistema (macOS)
+
+Menus, na ordem:
+
+| Menu | Itens |
+|---|---|
+| **Agterm** | Sobre, Ajustes… `⌘,`, Verificar atualizações… `⌘U`, Serviços, Ocultar, Sair `⌘Q` |
+| **Arquivo** | Novo worktree… `⌘N`, Abrir repositório ou pasta `⇧⌘O`, Adicionar repositório remoto… `⇧⌘K`, Clonar repositório… `⌥⇧⌘O`, Confirmar ação `⌘↵` |
+| **Editar** | padrão do sistema, mais Buscar/Buscar próximo/anterior/Usar seleção `⌘F/⌘G/⇧⌘G/⌘E` |
+| **Exibir** | Alternar sidebar `⌘[`, Revelar na sidebar `⇧⌘E`, Expandir/Colapsar tudo `⌃⌘]`/`⌃⌘[`, alternar cada inspetor, agrupar pinned/active, aninhar por branch, ordenar (manual/por nome), ocultar subtítulo |
+| **Worktrees** | Novo, Abrir, Revelar, Abrir PR, Personalizar aparência, Atualizar, Arquivadas, Arquivar, Deletar, Rodar/Parar script, Ir para não lida, Selecionar próximo/anterior, Voltar/Avançar no histórico, Selecionar worktree ⌃1…⌃9 |
+| **Janela** | Fechar aba `⌘W`, Encerrar todas as sessões…, Fechar janela, Nova aba de terminal `⌘T`, Renomear aba, splits, focar/resize, zoom, equalizar, window mode, selecionar aba ⌘1…⌘9, próxima/anterior `⌃Tab`/`⌃⇧Tab` |
+| **Ajuda** | referências de deeplink e CLI |
+
+### 6.1 Ícone na menu bar (bandeja)
+
+Popover (estilo janela, não menu nativo) porque precisa mostrar pontos, badges e diffs:
+
+- Label do ícone: glifo do app + contador de não lidas.
+- Se não há nada: "No Sessions Need Attention".
+- Seções por motivo (aguardando, erro, não lida…), cada uma com header e ponto colorido.
+- Linhas com título, repo, badges de agente e contagem de não lidas; clique seleciona o
+  worktree.
+- Rodapé: "Marcar todas como lidas".
+
+Visibilidade configurável: Dock, menu bar, ou ambos (nunca nenhum).
+
+## 7. Janela de Ajustes
+
+Janela separada (`⌘,`), 800×600 por padrão, com sidebar de navegação:
+
+| Seção | Conteúdo |
+|---|---|
+| **General** | Aparência (sistema/claro/escuro), Visibilidade (Dock/menu bar/ambos), "Confirmar antes de fechar abas" (busy/always/never), "Confirmar antes de sair" (auto/always/never), Editor global padrão, Foco ao passar o mouse (never/terminals), Tamanho do texto da UI (Regular/Grande/Extra), Analytics, Crash reports, Hotkey global de mostrar/ocultar |
+| **Terminal** | Tema do terminal (sync com o app / respeitar config Ghostty), fundo transparente, encerrar sessões ao sair, hibernar terminais inativos, persistir sessões no host remoto, modo de config do Ghostty + arquivo de config |
+| **Notifications** | Notificações de sistema, som, silenciar superfície ativa, retenção, badge, priorizar não lidas |
+| **Worktrees** | Pedir nome de branch, fetch antes de criar, diretório base padrão, copiar ignorados, copiar não rastreados, refresh em segundo plano, auto-delete de arquivados (nunca/1/3/7/14/30 dias), deletar branch junto |
+| **Shortcuts** | Todos os atalhos, agrupados (General, Sidebar, Worktrees, Worktree Selection, Layout, Tab, Actions), com gravador e reset |
+| **Scripts** | Scripts globais (nome, ícone, cor, comando) |
+| **Developer** | Notificações ricas, badges de agente, "permitir ações perigosas" (política de deeplink), **integrações de agente** (instalar/desinstalar por agente, pasta custom, grade de capacidades), **CLI** (instalar/desinstalar), referências de deeplink e CLI |
+| **Forges** | GitHub (status do `gh`, ligar/desligar), GitLab (status do `glab`, ligar/desligar) |
+| **Updates** | Canal (stable/beta), checar automaticamente, baixar automaticamente, "Verificar agora" |
+| **License** | Chave de licença, ativar, estado |
+| **Repository (por repo)** | Ação de abrir, base ref, diretório base, copiar ignorados/não rastreados, estratégia de merge, ação quando merged, forge, scripts (setup/archive/delete/open-file) e lista de scripts |
+| **Repository → Scripts** | Editor dos scripts daquele repositório |
+
+Cada campo de texto tem placeholder e ajuda curta; botões destrutivos em vermelho;
+estados "Default" marcados com etiqueta.
+
+## 8. Cores, temas e tipografia
+
+### 8.1 Regra de cor
+
+- **Nenhuma cor hardcoded na UI do app**: apenas cores do sistema (labels, separadores,
+  fundos) + a paleta semântica de `RepositoryColor` para tint de repo/script/aba:
+  `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, ou hex `#RRGGBB[AA]`.
+- Os **únicos** hex fixos do produto são os dois temas de terminal.
+
+### 8.2 Temas de terminal embutidos
+
+| | Agterm Dark | Agterm Light |
+|---|---|---|
+| fundo | `#1e1e1e` | `#ffffff` |
+| texto | `#ffffff` | `#000000` |
+| cursor | `#9d9d9d` | `#9d9d9d` |
+| texto do cursor | `#1e1e1e` | `#ffffff` |
+| seleção | `#3f638b` / texto `#ffffff` | `#b3d7ff` / texto `#000000` |
+| paleta 0..7 | `#000000 #ff4245 #30d158 #ffd600 #0091ff #db34f2 #3cd3fe #ffffff` | `#000000 #ff383c #34c759 #ffcc00 #0088ff #cb30e0 #00c0e8 #ffffff` |
+| paleta 8..15 | `#98989d #ff676a #59da79 #ffde33 #33a7ff #ff375f #00d2e0 #ffffff` | `#8e8e93 #ff5f63 #5cd27a #ffd633 #339fff #ff2d55 #00c3d0 #ffffff` |
+
+Regras:
+
+- O tema do terminal acompanha a aparência do app (claro/escuro), salvo se o usuário
+  desligar o sync — aí vale a config do Ghostty.
+- Transparência opcional (vidro/blur) só se aplica ao tema Agterm.
+- **A cromagem da janela acompanha o fundo do terminal** (mudança de background por
+  escape sequence `OSC 11` re-tinta toolbar, divisores e o tint do inspetor; a
+  aparência da janela também muda se o fundo ficar claro/escuro).
+
+### 8.3 Tipografia
+
+- Texto da UI usa a fonte do sistema com Dynamic Type; nada de tamanho fixo.
+- O app chrome escala por um fator global: `1.0` / `1.15` / `1.30` (não afeta o
+  terminal, que tem fonte própria).
+- Fonte monoespaçada em: campos de comando de script, caminhos, diffs, contadores.
+
+### 8.4 Ícones
+
+- UI: SF Symbols (equivalente Linux: ícones simbólicos Adwaita/Breeze).
+- Marcas de agente: assets próprios por agente (antigravity, claude, codex, copilot,
+  grok, hermes, kimi, kiro, omp, opencode, pi).
+- Marcas de forge: GitHub, GitLab.
+- Assets de estado git: branch, merge, fila de merge, PR (aberto, rascunho, fechado),
+  default.
+- Ícone do app: pacote `.icon` com variantes claro/escuro/tingido.
+
+## 9. Tabela de atalhos padrão
+
+| Atalho | Ação | Customizável |
+|---|---|---|
+| `⇧⌘P` | Command Palette | sim |
+| `⌘P` | Ir para worktree (switcher) | sim |
+| `⌘,` | Ajustes | sim |
+| `⌘U` | Verificar atualizações | sim |
+| `⇧⌘0` | Mostrar janela principal | sim |
+| `⌘[` | Alternar sidebar | sim |
+| `⇧⌘E` | Revelar na sidebar | sim |
+| `⌃⌘]` / `⌃⌘[` | Expandir / colapsar todos os grupos | sim |
+| `⌘N` | Novo worktree | sim |
+| `⇧⌘R` | Atualizar worktrees | sim |
+| `⌃⌘A` | Worktrees arquivadas | sim |
+| `⌘⌫` | Arquivar worktree | sim |
+| `⇧⌘⌫` | Deletar worktree | sim |
+| `⌘↵` | Confirmar ação pendente | sim |
+| `⌃⌘R` | Personalizar aparência | sim (desligado) |
+| `⌃⌘↓` / `⌃⌘↑` | Próximo / anterior worktree | sim |
+| `⌃⌘←` / `⌃⌘→` | Voltar / avançar no histórico | sim |
+| `⌃1` … `⌃9`, `⌃0` | Selecionar worktree por slot | sim |
+| `⌘1` … `⌘9` | Selecionar aba | sim |
+| `⌃⇧Tab` / `⌃Tab` | Aba anterior / próxima | sim |
+| `⌘O` | Abrir worktree no editor | sim |
+| `⌥⌘R` | Revelar no gerenciador de arquivos | sim |
+| `⇧⌘O` | Abrir repositório/pasta | sim |
+| `⇧⌘K` | Adicionar repositório remoto | sim |
+| `⌥⇧⌘O` | Clonar repositório | sim (desligado) |
+| `⌃⌘G` | Abrir pull request | sim |
+| `⇧⌘C` | Copiar caminho | sim |
+| `⌘R` | Rodar script | sim |
+| `⌘.` | Parar script | sim |
+| `⌃⇧R` | Renomear aba | sim |
+| `⇧⌘M` | Toggle window mode | sim |
+| `⌘T` | Nova aba de terminal | sim |
+| `⌘W` | Fechar aba | **não** (fixo do sistema) |
+| `⌘D` / `⇧⌘D` | Split à direita / abaixo | sim |
+| `⌥⌘D` / `⌥⇧⌘D` | Split à esquerda / acima | sim (desligados) |
+| `⌥⌘←/→/↑/↓` | Focar split | sim |
+| `⌥⇧⌘←/→/↑/↓` | Redimensionar painel | sim |
+| `⇧⌘↵` | Toggle zoom do split | sim |
+| `⇧⌘=` | Equalizar splits | sim (desligado) |
+| `⇧⌘U` | Ir para a não lida mais recente | sim |
+| `⌥⌘G` / `⌥⌘F` / `⌥⌘N` | Inspetor PR / arquivos / notificações | sim |
+| `⌘F` / `⌘G` / `⇧⌘G` / `⌘E` | Buscar / próximo / anterior / usar seleção | sim |
+
+O gravador recusa `⌘W` para qualquer outra ação e valida conflitos com o sistema.
+
+## 10. Acessibilidade
+
+- Dynamic Type em tudo; escala global opcional (ver 8.3).
+- Rótulos de acessibilidade em linhas e badges (ex.: "repo · worktree, aguardando você,
+  2 não lidas").
+- `Reduce Motion` desliga animações de shimmer e transições de card.
+- Contraste: badges de "aguardando" invertem o contraste para se destacarem.
+- Toda ação com atalho tem tooltip com o atalho.
