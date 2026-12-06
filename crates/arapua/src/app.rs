@@ -346,6 +346,25 @@ impl Root {
             return;
         }
 
+        // Resize do split: tratado aqui (antes do shell) para não depender do keymap.
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control && (modifiers.shift || modifiers.alt) {
+            let grow = matches!(event.keystroke.key.as_str(), "=" | "+");
+            let shrink = matches!(event.keystroke.key.as_str(), "-" | "_");
+
+            if grow || shrink {
+                let delta = if grow { 0.05 } else { -0.05 };
+                let axis = if modifiers.shift {
+                    Axis::Horizontal
+                } else {
+                    Axis::Vertical
+                };
+
+                self.resize_focused(delta, axis, cx);
+                return;
+            }
+        }
+
         let Some(bytes) = key_to_bytes(&event.keystroke) else {
             return;
         };
@@ -930,7 +949,7 @@ impl Root {
 
         let actions = vec![
             icon_button(
-                "pane-new-tab",
+                gpui::ElementId::Name(format!("pane-new-tab-{}", pane_id.get()).into()),
                 IconName::Plus,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::NewTab(pane_id), cx);

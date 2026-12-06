@@ -24,11 +24,36 @@ pub fn bind_defaults(cx: &mut App) {
         KeyBinding::new("ctrl-alt-right", NextPane, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-left", PreviousPane, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-=", GrowWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-+", GrowWidth, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift--", ShrinkWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-_", ShrinkWidth, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-=", GrowHeight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-+", GrowHeight, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt--", ShrinkHeight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-_", ShrinkHeight, Some(CONTEXT)),
     ]);
 }
 
 /// Identificador do contexto de teclado da janela principal.
 pub const CONTEXT: &str = "Arapua";
+
+#[cfg(test)]
+mod tests {
+
+    /// Os atalhos precisam parsear: `KeyBinding::new` entra em pânico com string inválida.
+    #[test]
+    fn atalhos_de_resize_parseiam() {
+        for keys in [
+            "ctrl-shift-=",
+            "ctrl-shift-+",
+            "ctrl-shift--",
+            "ctrl-shift-_",
+            "ctrl-alt-=",
+            "ctrl-alt-+",
+            "ctrl-alt--",
+            "ctrl-alt-_",
+        ] {
+            gpui::Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error:?}"));
+        }
+    }
+}
