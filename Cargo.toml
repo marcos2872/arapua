@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/arapua",
+    "crates/control",
     "crates/core-state",
     "crates/git-repo",
     "crates/persistence",

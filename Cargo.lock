@@ -81,6 +81,7 @@ dependencies = [
 name = "arapua"
 version = "0.1.0"
 dependencies = [
+ "control",
  "core-state",
  "ghostty-vt",
  "git-repo",
@@ -1050,6 +1051,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "control"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
