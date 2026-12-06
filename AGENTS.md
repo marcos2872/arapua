@@ -29,7 +29,7 @@ Testes individualizados:
 cargo test -p core-state            # regras de estado (33 testes)
 cargo test -p git-repo              # leitura de worktrees com git real (8)
 cargo test -p terminal              # PTY + grade + teclado (40)
-cargo test -p arapua                # métrica da grade, tema, configuração e Sobre (21)
+cargo test -p arapua                # métrica da grade, tema, configuração e Sobre (23)
 ```
 
 Variáveis de desenvolvimento usadas pelo binário:

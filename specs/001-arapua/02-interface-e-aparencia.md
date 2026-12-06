@@ -354,8 +354,10 @@ mostra de 1 em 1 as seções.
 ├──────────────────────────────────────────┬────────────────────┤
 │ terminal                                 │ geral              │
 │ ──────────────────────────────────────── │ terminal      ←    │
-│ tema do terminal   [xterm][tomorrow][solarized]                │
-│ tamanho da fonte   [− 13 px +]                                │
+│ tema do terminal   ▢ xterm  ■■■■■■■■■■■■■■■■  + - texto        │
+│                    ▢ tomorrow ■■■■■■■■■■■■■■■■  + - texto       │
+│                    ▢ solarized ■■■■■■■■■■■■■■■  + - texto      │
+│ fonte do terminal  [− 13 px +]                                │
 │ caminho padrão     [ /home/marcos ]                           │
 └──────────────────────────────────────────┴────────────────────┘
 ```
@@ -364,8 +366,9 @@ mostra de 1 em 1 as seções.
 |---|---|---|
 | geral | idioma | `em breve` (desabilitado) |
 | geral | tema | segmentado: escuro / claro / sistema (segue o SO) |
-| terminal | tema do terminal | segmentado: xterm / tomorrow / solarized (16 cores ANSI, ver 8.2) |
-| terminal | tamanho da fonte | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
+| geral | fonte da interface | stepper 12–20 px: escala barra, sidebar e esta tela (o terminal tem fonte própria) |
+| terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+ `verde / `- `vermelho sintéticos), um por paleta: xterm / tomorrow / solarized (ver 8.2) |
+| terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
 | terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |
 
 Regras:
