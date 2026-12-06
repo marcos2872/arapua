@@ -8,7 +8,7 @@ use core_state::{
     Axis, Bucket, Command, Direction, Event, Layout, Pane, RepoId, RepoKind, State, TabId,
     WorktreeEntry, WorktreeId, update,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
@@ -52,6 +52,8 @@ pub struct Root {
     dialog: Option<Dialog>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
+    /// Tamanho medido de cada painel (pixels → células), preenchido no layout.
+    pending_sizes: Rc<RefCell<HashMap<u64, (u16, u16)>>>,
     /// Largura atual da sidebar (arrastável).
     sidebar_width: f32,
     /// Arrasto do divisor da sidebar: última posição X.
@@ -87,6 +89,7 @@ impl Root {
             focus: cx.focus_handle(),
             dialog: None,
             terminals: HashMap::new(),
+            pending_sizes: Rc::new(RefCell::new(HashMap::new())),
             sidebar_width: theme::SIDEBAR_WIDTH,
             sidebar_drag: None,
             font_size: theme::TERMINAL_FONT_SIZE,
@@ -120,6 +123,7 @@ impl Root {
 
                 let alive = this
                     .update(cx, |root, cx| {
+                        root.apply_pending_sizes();
                         if root.pump_terminals() {
                             cx.notify();
                         }
@@ -1053,7 +1057,52 @@ pub fn open(cx: &mut App) {
     .expect("falha ao abrir a janela principal");
 }
 
+/// Converte a área do painel em células, com a métrica da fonte atual.
+///
+/// A largura da célula é aproximada (0,6 em) porque a UI não mede o avanço real da fonte
+/// monoespaçada; o arredondamento para baixo evita a última coluna quebrar linha.
+fn grid_size(width: f32, height: f32, font_size: f32) -> (u16, u16) {
+    let cell_width = (font_size * 0.6).max(1.0);
+    let cell_height = (font_size * theme::TERMINAL_LINE_RATIO).max(1.0);
+    let cols = (width / cell_width).floor().max(1.0).min(u16::MAX as f32) as u16;
+    let rows = (height / cell_height).floor().max(1.0).min(u16::MAX as f32) as u16;
+    (cols, rows)
+}
+
 impl Root {
+    /// Leva o tamanho medido no layout para a PTY e para a tela de cada painel.
+    ///
+    /// Os dois precisam ter o mesmo tamanho: TUIs (pi, lazydocker, btop) desenham com
+    /// posicionamento absoluto e qualquer divergência quebra as molduras.
+    fn apply_pending_sizes(&mut self) {
+        if self.pending_sizes.borrow().is_empty() {
+            return;
+        }
+
+        let sizes: Vec<(u64, (u16, u16))> = self
+            .pending_sizes
+            .borrow()
+            .iter()
+            .map(|(pane, size)| (*pane, *size))
+            .collect();
+
+        for pane in self.state.layout.panes() {
+            let Some((cols, rows)) = sizes
+                .iter()
+                .find(|(id, _)| *id == pane.id.get())
+                .map(|(_, size)| *size)
+            else {
+                continue;
+            };
+
+            for tab in &pane.tabs {
+                if let Some(terminal) = self.terminals.get_mut(&tab.id.get()) {
+                    terminal.resize(cols, rows);
+                }
+            }
+        }
+    }
+
     fn pane_content(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
         let pane_id = pane.id;
         let focus = cx.listener(move |this, _, _, cx| {
@@ -1077,6 +1126,9 @@ impl Root {
                 .into_any_element(),
         };
 
+        let sizes = self.pending_sizes.clone();
+        let measured = pane_id.get();
+        let font_size = self.font_size;
         div()
             .flex()
             .flex_1()
@@ -1086,6 +1138,19 @@ impl Root {
             .cursor_text()
             .on_mouse_down(gpui::MouseButton::Left, focus)
             .child(content)
+            .on_children_prepainted(move |bounds, _, _| {
+                // O conteúdo do painel é o último filho pintado: a área dele é a grade.
+                if let Some(bounds) = bounds.last() {
+                    sizes.borrow_mut().insert(
+                        measured,
+                        grid_size(
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                            font_size,
+                        ),
+                    );
+                }
+            })
             .into_any_element()
     }
 }
@@ -1137,4 +1202,27 @@ fn demo_context() -> Option<WorktreeContext> {
 /// Assets usados pela aplicação (ícones SVG).
 pub fn assets() -> Assets {
     Assets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grid_size;
+
+    #[test]
+    fn grid_size_converte_pixels_em_celulas() {
+        // 10 px de fonte: célula de 6 px de largura e 14 px de altura (ratio 1.4).
+        assert_eq!(grid_size(600.0, 300.0, 10.0), (100, 21));
+    }
+
+    #[test]
+    fn grid_size_nunca_zera_nem_estoura() {
+        assert_eq!(grid_size(0.0, 0.0, 14.0), (1, 1));
+        assert_eq!(grid_size(0.5, 0.5, 14.0), (1, 1));
+    }
+
+    #[test]
+    fn grid_size_arredonda_para_baixo() {
+        // 59 px não cabem uma coluna de 6 px extra.
+        assert_eq!(grid_size(59.0, 14.0, 10.0), (9, 1));
+    }
 }
