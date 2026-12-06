@@ -1,0 +1,66 @@
+# Tarefas: arapua — v1 (fase 1 em execução)
+
+**Spec**: [spec.md](spec.md) | **Plano**: [plan.md](plan.md)
+
+Marcação: `[x]` feito, `[~]` em andamento, `[ ]` pendente. Cada tarefa fecha com `make check`
+verde.
+
+## Fase 1 — Estado e layout de abas/splits
+
+- [x] **T001** Criar `crates/core-state` no workspace (sem I/O, sem GPUI)
+- [x] **T002** IDs opacos (`PaneId`, `TabId`) e árvore binária de splits (`Layout`, `Axis`, `Pane`)
+- [x] **T003** `Event`/`Command`/`update` do layout: nova aba, fechar, selecionar, dividir, focar
+- [x] **T004** Testes do `update`: vizinho ao fechar, painel vazio é válido, foco determinístico
+- [x] **T005** `ui/tab_strip` e `ui/tab`: abas com título, botão `+`, fechar, aba selecionada
+- [x] **T006** `ui/pane` + `ui/split_tree`: render recursivo por razão, foco por direção
+- [x] **T007** Ligar o `Root` ao `core-state` (despachar eventos e `cx.notify`)
+- [~] **T008** Atalhos: nova aba, fechar aba, split vertical/horizontal, foco por direção
+
+## Fase 2 — Repositórios e worktrees
+
+- [ ] **T101** `ui/sidebar` com seções (pinned, ativas, arquivadas) e linhas por worktree
+- [ ] **T102** `crates/git-repo`: listar worktrees e branches via `git worktree list --porcelain`
+- [ ] **T103** Adicionar repositório por caminho; classificar git × pasta
+- [ ] **T104** `Event`/`Command` de repositório e worktree no `core-state`
+- [ ] **T105** Criar worktree (rápido e com prompt) + linha de progresso
+- [ ] **T106** Pin, arquivar, deletar com confirmação
+
+## Fase 3 — Superfície de terminal
+
+- [ ] **T201** `crates/ghostty`: bindings FFI do `libghostty-vt` atrás de `Terminal`/`Snapshot`
+- [ ] **T202** PTY própria + `fork`/`exec` do shell, ligada ao `feed` do VT
+- [ ] **T203** Render do grid no GPUI (glifos, cores por célula, cursor)
+- [ ] **T204** Teclado, seleção, copy/paste, scroll, IME
+- [ ] **T205** Aba com conteúdo de terminal no lugar do placeholder
+
+## Fase 4 — Sessões e persistência
+
+- [ ] **T301** `crates/sessions`: attach/cria sessão `zmx`, timeout de 5 s
+- [ ] **T302** `crates/persistence`: `config.json`, `state.json`, layouts v2 (decodificação tolerante)
+- [ ] **T303** Restaurar layout no boot e salvar no quit
+- [ ] **T304** Leitor passivo de sessão dormente (título, sino, presença)
+
+## Fase 5 — Controle externo
+
+- [ ] **T401** `crates/control`: socket local + protocolo do CLI
+- [ ] **T402** Binário `arapua` (`open`, `tab`, `pane`) com contexto por env var
+- [ ] **T403** Handler de `arapua://` com `automatedActionPolicy`
+
+## Fase 6 — Agentes e notificações
+
+- [ ] **T501** Scanner de OSC 3008/7501 no stream; modelo de presença
+- [ ] **T502** Badges na sidebar e na aba; sweep de liveness
+- [ ] **T503** Instaladores de hook idempotentes (Claude, Codex)
+- [ ] **T504** Notificações in-app, retenção, jump-to-unread
+
+## Fase 7 — Conforto
+
+- [ ] **T601** Command palette (fuzzy, recência, itens desabilitados sem contexto)
+- [ ] **T602** Inspetores (git/PR, arquivos, notificações)
+- [ ] **T603** Scripts (setup, run, archive, delete) com env vars
+- [ ] **T604** Janela de Ajustes + atalhos customizáveis
+
+## Fase 8 — Forges
+
+- [ ] **T701** `gh`/`glab`: PR por branch, checks, veredito de prontidão
+- [ ] **T702** Ações de merge gated por capacidade

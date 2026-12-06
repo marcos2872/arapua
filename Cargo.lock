@@ -81,6 +81,7 @@ dependencies = [
 name = "arapua"
 version = "0.1.0"
 dependencies = [
+ "core-state",
  "gpui",
 ]
 
@@ -1092,6 +1093,10 @@ dependencies = [
  "core-foundation 0.10.0",
  "libc",
 ]
+
+[[package]]
+name = "core-state"
+version = "0.1.0"
 
 [[package]]
 name = "core-text"

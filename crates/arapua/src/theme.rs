@@ -21,6 +21,8 @@ pub const ACCENT: u32 = 0xF2A33C;
 
 /// Altura da barra de título.
 pub const TITLE_BAR_HEIGHT: f32 = 40.0;
+/// Altura do strip de abas de um painel.
+pub const TAB_STRIP_HEIGHT: f32 = 34.0;
 /// Altura da barra de status.
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 /// Lado dos botões de controle da janela.

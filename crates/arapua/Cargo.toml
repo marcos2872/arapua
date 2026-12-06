@@ -12,6 +12,7 @@ name = "arapua"
 path = "src/main.rs"
 
 [dependencies]
+core-state = { path = "../core-state" }
 gpui.workspace = true
 
 [lints]

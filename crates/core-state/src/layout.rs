@@ -1,0 +1,229 @@
+//! Layout: árvore binária de splits, painéis e abas.
+//!
+//! Um worktree tem exatamente um layout, com pelo menos um painel. Cada painel tem a sua própria
+//! lista de abas e a sua aba selecionada — não existe "lista de abas do worktree"
+//! (`specs/001-arapua/01-conceitos-e-arquitetura.md` §4).
+
+use crate::id::{PaneId, TabId};
+
+/// Direção de um split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// Um painel ao lado do outro (split à direita).
+    Horizontal,
+    /// Um painel acima do outro (split abaixo).
+    Vertical,
+}
+
+/// Direção do foco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// Próximo painel na ordem de leitura (esquerda → direita, cima → baixo).
+    Next,
+    /// Painel anterior.
+    Previous,
+}
+
+/// Uma aba de terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    /// Identificador imutável.
+    pub id: TabId,
+    /// Título exibido (custom > reportado > automático, ver `01` §4).
+    pub title: String,
+}
+
+impl Tab {
+    /// Aba com título.
+    pub fn new(id: TabId, title: impl Into<String>) -> Self {
+        Self {
+            id,
+            title: title.into(),
+        }
+    }
+}
+
+/// Folha da árvore: um painel com abas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pane {
+    /// Identificador imutável.
+    pub id: PaneId,
+    /// Abas na ordem do strip.
+    pub tabs: Vec<Tab>,
+    /// Aba selecionada; `None` quando o painel ficou sem abas.
+    pub selected: Option<TabId>,
+}
+
+impl Pane {
+    /// Painel com uma aba.
+    pub fn with_tab(id: PaneId, tab: Tab) -> Self {
+        Self {
+            id,
+            selected: Some(tab.id),
+            tabs: vec![tab],
+        }
+    }
+
+    /// Índice da aba selecionada.
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected
+            .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+    }
+
+    /// Aba selecionada.
+    pub fn selected_tab(&self) -> Option<&Tab> {
+        self.selected_index().map(|index| &self.tabs[index])
+    }
+
+    /// Adiciona a aba e a seleciona.
+    pub fn push(&mut self, tab: Tab) {
+        self.selected = Some(tab.id);
+        self.tabs.push(tab);
+    }
+
+    /// Remove a aba. Se era a selecionada, seleciona a vizinha (anterior, senão a próxima).
+    pub fn remove(&mut self, id: TabId) {
+        let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+
+        self.tabs.remove(index);
+
+        if self.selected == Some(id) {
+            let next =
+                index
+                    .checked_sub(1)
+                    .filter(|i| *i < self.tabs.len())
+                    .or(if self.tabs.is_empty() {
+                        None
+                    } else {
+                        Some(index.min(self.tabs.len() - 1))
+                    });
+            self.selected = next.map(|i| self.tabs[i].id);
+        }
+    }
+}
+
+/// Nó interno da árvore.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Split {
+    /// Direção da divisão.
+    pub axis: Axis,
+    /// Fração ocupada pelo primeiro filho (0.1–0.9).
+    pub ratio: f32,
+    /// Primeiro filho (esquerda ou acima).
+    pub first: Box<Layout>,
+    /// Segundo filho (direita ou abaixo).
+    pub second: Box<Layout>,
+}
+
+/// Árvore de layout de um worktree.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Layout {
+    /// Painel (folha).
+    Pane(Pane),
+    /// Divisão (nó interno).
+    Split(Split),
+}
+
+/// Fração padrão de um split novo.
+pub const DEFAULT_RATIO: f32 = 0.5;
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self::Pane(Pane {
+            id: PaneId::new(0),
+            tabs: Vec::new(),
+            selected: None,
+        })
+    }
+}
+
+impl Layout {
+    /// Layout de uma folha com uma aba.
+    pub fn leaf(pane: PaneId, tab: Tab) -> Self {
+        Self::Pane(Pane::with_tab(pane, tab))
+    }
+
+    /// Todos os painéis, na ordem de leitura.
+    pub fn panes(&self) -> Vec<&Pane> {
+        let mut panes = Vec::new();
+        self.collect_panes(&mut panes);
+        panes
+    }
+
+    fn collect_panes<'a>(&'a self, panes: &mut Vec<&'a Pane>) {
+        match self {
+            Layout::Pane(pane) => panes.push(pane),
+            Layout::Split(split) => {
+                split.first.collect_panes(panes);
+                split.second.collect_panes(panes);
+            }
+        }
+    }
+
+    /// Painel com o id, se existir.
+    pub fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.panes().into_iter().find(|pane| pane.id == id)
+    }
+
+    /// Painel com o id, mutável.
+    pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        match self {
+            Layout::Pane(pane) => (pane.id == id).then_some(pane),
+            Layout::Split(split) => split
+                .first
+                .pane_mut(id)
+                .or_else(|| split.second.pane_mut(id)),
+        }
+    }
+
+    /// Painel da aba, se existir.
+    pub fn pane_of_tab(&self, id: TabId) -> Option<&Pane> {
+        self.panes()
+            .into_iter()
+            .find(|pane| pane.tabs.iter().any(|tab| tab.id == id))
+    }
+
+    /// Troca a folha `target` por um split com uma folha nova à direita/abaixo.
+    ///
+    /// Devolve `true` se o painel existia.
+    pub fn split(&mut self, target: PaneId, axis: Axis, new_pane: Pane) -> bool {
+        match self {
+            Layout::Pane(pane) if pane.id == target => {
+                let first = Layout::Pane(pane.clone());
+                *self = Layout::Split(Split {
+                    axis,
+                    ratio: DEFAULT_RATIO,
+                    first: Box::new(first),
+                    second: Box::new(Layout::Pane(new_pane)),
+                });
+                true
+            }
+            Layout::Pane(_) => false,
+            Layout::Split(split) => {
+                split.first.split(target, axis, new_pane.clone())
+                    || split.second.split(target, axis, new_pane)
+            }
+        }
+    }
+
+    /// Próximo painel na ordem de leitura, com volta ao início.
+    pub fn cycle_pane(&self, from: PaneId, direction: Direction) -> Option<PaneId> {
+        let panes = self.panes();
+
+        if panes.is_empty() {
+            return None;
+        }
+
+        let index = panes.iter().position(|pane| pane.id == from);
+        let next = match (index, direction) {
+            (Some(index), Direction::Next) => (index + 1) % panes.len(),
+            (Some(0), Direction::Previous) => panes.len() - 1,
+            (Some(index), Direction::Previous) => index - 1,
+            (None, _) => 0,
+        };
+
+        Some(panes[next].id)
+    }
+}

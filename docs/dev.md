@@ -84,8 +84,9 @@ crates/arapua/
     ├── app.rs           Root: compõe barra de título, corpo e barra de status
     ├── assets.rs        AssetSource que serve os SVGs
     ├── theme.rs         cores e medidas (única fonte de valor visual)
-    └── ui/              componentes: icon, icon_button, chip, title_bar,
-                         sidebar, status_bar
+    └── ui/              componentes: icon, icon_button, chip, tab, tab_strip,
+                         title_bar, sidebar, status_bar
+crates/core-state/       State, Event, Command e update() puro (sem I/O, sem GPUI)
 vendor/xattr/            patch local de uma dependência transitiva do GPUI (ver §5)
 ```
 

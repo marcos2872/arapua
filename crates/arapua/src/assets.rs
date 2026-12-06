@@ -18,6 +18,9 @@ const RESTORE: &[u8] = include_bytes!("../assets/icons/restore.svg");
 const CLOSE: &[u8] = include_bytes!("../assets/icons/close.svg");
 const BRANCH: &[u8] = include_bytes!("../assets/icons/branch.svg");
 const WORKTREE: &[u8] = include_bytes!("../assets/icons/worktree.svg");
+const PLUS: &[u8] = include_bytes!("../assets/icons/plus.svg");
+const SPLIT_RIGHT: &[u8] = include_bytes!("../assets/icons/split-right.svg");
+const SPLIT_DOWN: &[u8] = include_bytes!("../assets/icons/split-down.svg");
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -29,6 +32,9 @@ impl AssetSource for Assets {
             "icons/close.svg" => CLOSE,
             "icons/branch.svg" => BRANCH,
             "icons/worktree.svg" => WORKTREE,
+            "icons/plus.svg" => PLUS,
+            "icons/split-right.svg" => SPLIT_RIGHT,
+            "icons/split-down.svg" => SPLIT_DOWN,
             _ => return Ok(None),
         };
 

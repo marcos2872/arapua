@@ -1,0 +1,13 @@
+[package]
+name = "core-state"
+description = "Estado, eventos e comandos do arapua (sem I/O, sem UI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

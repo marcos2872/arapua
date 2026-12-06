@@ -19,6 +19,12 @@ pub enum IconName {
     Branch,
     /// Worktree.
     Worktree,
+    /// Nova aba.
+    Plus,
+    /// Dividir à direita.
+    SplitRight,
+    /// Dividir abaixo.
+    SplitDown,
 }
 
 impl IconName {
@@ -32,6 +38,9 @@ impl IconName {
             IconName::Close => "icons/close.svg",
             IconName::Branch => "icons/branch.svg",
             IconName::Worktree => "icons/worktree.svg",
+            IconName::Plus => "icons/plus.svg",
+            IconName::SplitRight => "icons/split-right.svg",
+            IconName::SplitDown => "icons/split-down.svg",
         }
     }
 }
