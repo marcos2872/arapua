@@ -55,14 +55,29 @@ pub fn sidebar(
         .child(body)
 }
 
-/// Título de seção (nome do repositório).
-pub fn section_header(title: impl Into<SharedString>) -> impl IntoElement {
+/// Título de seção (nome do repositório) com a ação de criar worktree.
+pub fn section_header(
+    title: impl Into<SharedString>,
+    on_new_worktree: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
         .px_1()
         .pt_2()
-        .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
-        .child(title.into())
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(title.into()),
+        )
+        .child(crate::ui::icon_button::icon_button(
+            "section-new-worktree",
+            crate::ui::icon::IconName::Plus,
+            on_new_worktree,
+        ))
 }
 
 /// Estado vazio da sidebar.
@@ -74,12 +89,13 @@ pub fn empty_state(message: impl Into<SharedString>) -> impl IntoElement {
         .child(message.into())
 }
 
-/// Linha de worktree (ou de pasta).
+/// Linha de worktree (ou de pasta), com as ações da linha à direita.
 pub fn row(
     key: u64,
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     selected: bool,
+    actions: impl IntoIterator<Item = impl IntoElement>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let background = if selected {
@@ -102,14 +118,36 @@ pub fn row(
         .on_click(on_click)
         .child(
             div()
-                .text_sm()
-                .text_color(rgb(theme::TEXT))
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .child(detail.into()),
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::TEXT))
+                                .child(title.into()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::TEXT_MUTED))
+                                .child(detail.into()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .children(actions),
+                ),
         )
 }

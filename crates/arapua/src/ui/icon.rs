@@ -25,6 +25,12 @@ pub enum IconName {
     SplitRight,
     /// Dividir abaixo.
     SplitDown,
+    /// Fixar no topo.
+    Pin,
+    /// Arquivar.
+    Archive,
+    /// Apagar.
+    Trash,
 }
 
 impl IconName {
@@ -41,6 +47,9 @@ impl IconName {
             IconName::Plus => "icons/plus.svg",
             IconName::SplitRight => "icons/split-right.svg",
             IconName::SplitDown => "icons/split-down.svg",
+            IconName::Pin => "icons/pin.svg",
+            IconName::Archive => "icons/archive.svg",
+            IconName::Trash => "icons/trash.svg",
         }
     }
 }

@@ -5,6 +5,7 @@
 //! store quando ele existir.
 
 pub mod chip;
+pub mod dialog;
 pub mod icon;
 pub mod icon_button;
 pub mod sidebar;

@@ -19,12 +19,15 @@ verde.
 
 ## Fase 2 — Repositórios e worktrees
 
-- [~] **T101** `ui/sidebar` com seções (pinned, ativas, arquivadas) e linhas por worktree
+- [x] **T101** `ui/sidebar` com seções (pinned, ativas, arquivadas) e linhas por worktree
+  (hoisting de Active por notificação/agente fica na fase 6, porque depende deles)
 - [x] **T102** `crates/git-repo`: listar worktrees e branches via `git worktree list --porcelain`
 - [x] **T103** Adicionar repositório por caminho; classificar git × pasta
 - [x] **T104** `Event`/`Command` de repositório e worktree no `core-state`
-- [ ] **T105** Criar worktree (rápido e com prompt) + linha de progresso
-- [ ] **T106** Pin, arquivar, deletar com confirmação
+- [~] **T105** Criar worktree (rápido e com prompt) + linha de progresso
+  (modo rápido pronto: `<adjetivo>-<animal>`, base = branch padrão, em `~/.arapua/repos/<repo>/`;
+  prompt de branch e linha de progresso por estágios pendentes)
+- [x] **T106** Pin, arquivar, deletar com confirmação
 
 ## Fase 3 — Superfície de terminal
 

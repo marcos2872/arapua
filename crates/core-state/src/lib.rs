@@ -10,12 +10,14 @@
 mod event;
 mod id;
 mod layout;
+mod names;
 mod repo;
 
 pub use event::{Event, update};
 pub use id::{PaneId, RepoId, TabId, WorktreeId};
 pub use layout::{Axis, Direction, Layout, Pane, Split, Tab};
-pub use repo::{RepoKind, Repository, Worktree, WorktreeEntry};
+pub use names::worktree_name;
+pub use repo::{Bucket, RepoKind, Repository, Worktree, WorktreeEntry};
 
 /// Estado completo do app.
 #[derive(Debug, Clone, Default)]
@@ -28,6 +30,8 @@ pub struct State {
     pub repositories: Vec<Repository>,
     /// Worktree selecionada (o detalhe mostra ela).
     pub selected_worktree: Option<WorktreeId>,
+    /// Último erro de integração, mostrado na barra de status.
+    pub last_error: Option<String>,
     next_id: u64,
 }
 
@@ -55,6 +59,24 @@ impl State {
         TabId::new(self.next_id())
     }
 
+    /// Worktree mutável pelo id, com o repositório dono.
+    pub(crate) fn worktree_mut(&mut self, id: WorktreeId) -> Option<&mut Worktree> {
+        self.repositories
+            .iter_mut()
+            .flat_map(|repo| repo.worktrees.iter_mut())
+            .find(|worktree| worktree.id == id)
+    }
+
+    /// Worktree e repositório dono, imutáveis.
+    pub fn worktree_location(&self, id: WorktreeId) -> Option<(&Repository, &Worktree)> {
+        self.repositories.iter().find_map(|repo| {
+            repo.worktrees
+                .iter()
+                .find(|worktree| worktree.id == id)
+                .map(|worktree| (repo, worktree))
+        })
+    }
+
     /// Cria uma aba com o título dado (o chamador numera dentro do painel).
     pub(crate) fn new_tab(&mut self, title: impl Into<String>) -> Tab {
         let id = self.new_tab_id();
@@ -72,5 +94,27 @@ pub enum Command {
         repository: RepoId,
         /// Caminho no disco.
         path: std::path::PathBuf,
+    },
+    /// Criar uma worktree (`git worktree add -b <branch> <path> <base>`).
+    CreateWorktree {
+        /// Repositório dono.
+        repository: RepoId,
+        /// Raiz do repositório.
+        root: std::path::PathBuf,
+        /// Branch nova.
+        branch: String,
+        /// Diretório da worktree nova.
+        path: std::path::PathBuf,
+        /// Ref base.
+        base: String,
+    },
+    /// Remover uma worktree (`git worktree remove` e, opcionalmente, a branch).
+    RemoveWorktree {
+        /// Raiz do repositório.
+        root: std::path::PathBuf,
+        /// Diretório da worktree.
+        path: std::path::PathBuf,
+        /// Branch a apagar junto, se houver.
+        branch: Option<String>,
     },
 }

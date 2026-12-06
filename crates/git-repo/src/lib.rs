@@ -107,6 +107,80 @@ pub fn worktrees(path: &Path) -> Result<Vec<Worktree>, Error> {
     Ok(parse_porcelain(&String::from_utf8_lossy(&output.stdout)))
 }
 
+/// Branch padrão do repositório (a do remoto `origin/HEAD`, senão a atual).
+pub fn default_branch(path: &Path) -> Result<String, Error> {
+    let output = git(
+        path,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    );
+
+    if let Ok(branch) = output {
+        let branch = branch.trim().trim_start_matches("origin/").to_owned();
+        if !branch.is_empty() {
+            return Ok(branch);
+        }
+    }
+
+    Ok(git(path, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_owned())
+}
+
+/// Cria uma worktree nova numa branch nova, a partir de `base`.
+pub fn create_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Result<(), Error> {
+    git(
+        root,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            path.to_str().unwrap_or_default(),
+            base,
+        ],
+    )?;
+
+    Ok(())
+}
+
+/// Remove a worktree do disco e, se pedido, a branch local.
+pub fn remove_worktree(root: &Path, path: &Path, branch: Option<&str>) -> Result<(), Error> {
+    git(
+        root,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            path.to_str().unwrap_or_default(),
+        ],
+    )?;
+
+    if let Some(branch) = branch {
+        git(root, &["branch", "-D", branch])?;
+    }
+
+    Ok(())
+}
+
+/// Roda um comando do git e devolve o stdout, ou o erro com o stderr.
+fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .map_err(Error::Io)?;
+
+    if !output.status.success() {
+        return Err(Error::Git {
+            code: output.status.code(),
+            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// Interpreta a saída de `git worktree list --porcelain`.
 ///
 /// Blocos separados por linha em branco: `worktree <path>`, `HEAD <sha>`, `branch <ref>` ou
@@ -218,6 +292,35 @@ mod tests {
 
         assert!(!feature.is_main);
         assert_eq!(feature.name(), "segunda");
+    }
+
+    #[test]
+    fn cria_e_remove_worktree() {
+        let dir = repo();
+        let target = dir.path().join("nova");
+
+        create_worktree(dir.path(), &target, "feature/nova", "main").expect("criar worktree");
+        let list = worktrees(dir.path()).expect("listar");
+        assert!(target.exists());
+        assert!(
+            list.iter()
+                .any(|worktree| worktree.branch.as_deref() == Some("feature/nova"))
+        );
+
+        remove_worktree(dir.path(), &target, Some("feature/nova")).expect("remover worktree");
+        let list = worktrees(dir.path()).expect("listar");
+        assert!(!target.exists());
+        assert!(
+            !list
+                .iter()
+                .any(|worktree| worktree.branch.as_deref() == Some("feature/nova"))
+        );
+    }
+
+    #[test]
+    fn branch_padrao_e_a_branch_atual_sem_remoto() {
+        let dir = repo();
+        assert_eq!(default_branch(dir.path()).expect("branch padrão"), "main");
     }
 
     #[test]

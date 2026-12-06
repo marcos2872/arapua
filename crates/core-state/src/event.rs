@@ -36,6 +36,39 @@ pub enum Event {
     },
     /// Seleciona a worktree.
     SelectWorktree(WorktreeId),
+    /// Fixa ou solta a worktree do topo da sidebar.
+    TogglePin(WorktreeId),
+    /// Arquiva ou desarquiva a worktree.
+    SetArchived {
+        /// Worktree alvo.
+        worktree: WorktreeId,
+        /// Novo estado.
+        archived: bool,
+    },
+    /// Cria uma worktree no modo rápido (`<adjetivo>-<animal>`) a partir da branch padrão.
+    CreateWorktreeFast {
+        /// Repositório dono.
+        repository: RepoId,
+        /// Seed do nome automático.
+        seed: u64,
+        /// Diretório para a worktree nova (calculado por quem chamou).
+        path: PathBuf,
+        /// Ref base.
+        base: String,
+    },
+    /// A criação da worktree falhou.
+    WorktreeCreateFailed {
+        /// Repositório dono.
+        repository: RepoId,
+        /// Mensagem do git.
+        message: String,
+    },
+    /// Apaga a worktree (o chamador confirma antes).
+    DeleteWorktree(WorktreeId),
+    /// O git falhou ao apagar a worktree.
+    WorktreeDeleteFailed(String),
+    /// Relê as worktrees de todos os repositórios.
+    ReloadWorktrees,
 }
 
 /// Aplica um evento e devolve os comandos de I/O a executar.
@@ -157,8 +190,11 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                 .map(|entry| Worktree {
                     id: WorktreeId::new(state.next_id()),
                     name: entry.name,
+                    path: entry.path,
                     branch: entry.branch,
                     is_main: entry.is_main,
+                    pinned: false,
+                    archived: false,
                 })
                 .collect();
 
@@ -170,6 +206,83 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                     .first()
                     .map(|worktree| worktree.id);
             }
+        }
+        Event::TogglePin(id) => {
+            if let Some(worktree) = state.worktree_mut(id) {
+                worktree.pinned = !worktree.pinned;
+            }
+        }
+        Event::SetArchived { worktree, archived } => {
+            if let Some(found) = state.worktree_mut(worktree) {
+                found.archived = archived;
+            }
+        }
+        Event::CreateWorktreeFast {
+            repository,
+            seed,
+            path,
+            base,
+            ..
+        } => {
+            let Some(repo) = state.repositories.iter().find(|repo| repo.id == repository) else {
+                return Vec::new();
+            };
+
+            if repo.kind != RepoKind::Git {
+                state.last_error = Some("só repositórios git aceitam worktree".to_owned());
+                return Vec::new();
+            }
+
+            let branch = crate::names::worktree_name(seed);
+
+            return vec![Command::CreateWorktree {
+                repository,
+                root: repo.path.clone(),
+                branch,
+                path,
+                base,
+            }];
+        }
+        Event::WorktreeCreateFailed {
+            repository: _,
+            message,
+        } => {
+            state.last_error = Some(message);
+        }
+        Event::DeleteWorktree(id) => {
+            let Some((root, path, branch, kind)) =
+                state.worktree_location(id).map(|(repo, worktree)| {
+                    (
+                        repo.path.clone(),
+                        worktree.path.clone(),
+                        worktree.branch.clone(),
+                        repo.kind,
+                    )
+                })
+            else {
+                return Vec::new();
+            };
+
+            if kind != RepoKind::Git {
+                state.last_error = Some("só repositórios git têm worktree para apagar".to_owned());
+                return Vec::new();
+            }
+
+            return vec![Command::RemoveWorktree { root, path, branch }];
+        }
+        Event::WorktreeDeleteFailed(message) => {
+            state.last_error = Some(message);
+        }
+        Event::ReloadWorktrees => {
+            state.last_error = None;
+            return state
+                .repositories
+                .iter()
+                .map(|repo| Command::LoadWorktrees {
+                    repository: repo.id,
+                    path: repo.path.clone(),
+                })
+                .collect();
         }
         Event::SelectWorktree(id) => {
             if state
@@ -222,6 +335,7 @@ fn selected_title(state: &State, pane: PaneId) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Bucket;
 
     fn first_pane(state: &State) -> PaneId {
         state.layout.panes()[0].id
@@ -405,6 +519,7 @@ mod tests {
         );
         let repository = match &commands[0] {
             Command::LoadWorktrees { repository, .. } => *repository,
+            other => panic!("esperava LoadWorktrees, veio {other:?}"),
         };
 
         update(
@@ -414,11 +529,13 @@ mod tests {
                 entries: vec![
                     WorktreeEntry {
                         name: "api".to_owned(),
+                        path: PathBuf::from("/tmp/api"),
                         branch: Some("main".to_owned()),
                         is_main: true,
                     },
                     WorktreeEntry {
                         name: "feature".to_owned(),
+                        path: PathBuf::from("/tmp/feature"),
                         branch: Some("feature/x".to_owned()),
                         is_main: false,
                     },
@@ -439,6 +556,140 @@ mod tests {
         update(&mut state, Event::SelectWorktree(WorktreeId::new(99)));
 
         assert_eq!(state.selected_worktree, None);
+    }
+
+    fn com_worktrees() -> (State, RepoId, Vec<WorktreeId>) {
+        let mut state = State::new();
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/api"),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            other => panic!("esperava LoadWorktrees, veio {other:?}"),
+        };
+
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![
+                    WorktreeEntry {
+                        name: "api".to_owned(),
+                        path: PathBuf::from("/tmp/api"),
+                        branch: Some("main".to_owned()),
+                        is_main: true,
+                    },
+                    WorktreeEntry {
+                        name: "feature".to_owned(),
+                        path: PathBuf::from("/tmp/feature"),
+                        branch: Some("feature/x".to_owned()),
+                        is_main: false,
+                    },
+                ],
+            },
+        );
+
+        let ids: Vec<WorktreeId> = state.repositories[0]
+            .worktrees
+            .iter()
+            .map(|worktree| worktree.id)
+            .collect();
+
+        (state, repository, ids)
+    }
+
+    #[test]
+    fn pin_e_arquivar_movem_a_linha_de_bucket() {
+        let (mut state, _, ids) = com_worktrees();
+
+        update(&mut state, Event::TogglePin(ids[1]));
+        assert_eq!(state.repositories[0].worktrees[1].bucket(), Bucket::Pinned);
+        assert_eq!(state.repositories[0].by_bucket(Bucket::Pinned).count(), 1);
+
+        update(
+            &mut state,
+            Event::SetArchived {
+                worktree: ids[1],
+                archived: true,
+            },
+        );
+        // pin vence arquivado
+        assert_eq!(state.repositories[0].worktrees[1].bucket(), Bucket::Pinned);
+
+        update(&mut state, Event::TogglePin(ids[1]));
+        assert_eq!(
+            state.repositories[0].worktrees[1].bucket(),
+            Bucket::Archived
+        );
+    }
+
+    #[test]
+    fn criar_rapido_emite_comando_com_nome_gerado() {
+        let (mut state, repository, _) = com_worktrees();
+        let seed = 7;
+
+        let commands = update(
+            &mut state,
+            Event::CreateWorktreeFast {
+                repository,
+                seed,
+                path: PathBuf::from("/tmp/novo"),
+                base: "main".to_owned(),
+            },
+        );
+
+        match &commands[0] {
+            Command::CreateWorktree {
+                branch,
+                base,
+                path,
+                root,
+                ..
+            } => {
+                assert_eq!(branch, &crate::worktree_name(seed));
+                assert_eq!(base, "main");
+                assert_eq!(path, &PathBuf::from("/tmp/novo"));
+                assert_eq!(root, &PathBuf::from("/tmp/api"));
+            }
+            other => panic!("esperava CreateWorktree, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn apagar_worktree_emite_comando_com_branch() {
+        let (mut state, _, ids) = com_worktrees();
+
+        let commands = update(&mut state, Event::DeleteWorktree(ids[1]));
+
+        match &commands[0] {
+            Command::RemoveWorktree { branch, path, .. } => {
+                assert_eq!(branch.as_deref(), Some("feature/x"));
+                assert_eq!(path, &PathBuf::from("/tmp/feature"));
+            }
+            other => panic!("esperava RemoveWorktree, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn falha_de_criacao_vira_erro_na_barra_de_status() {
+        let (mut state, repository, _) = com_worktrees();
+
+        update(
+            &mut state,
+            Event::WorktreeCreateFailed {
+                repository,
+                message: "branch já existe".to_owned(),
+            },
+        );
+
+        assert_eq!(state.last_error.as_deref(), Some("branch já existe"));
+
+        update(&mut state, Event::ReloadWorktrees);
+        assert_eq!(state.last_error, None);
     }
 
     #[test]

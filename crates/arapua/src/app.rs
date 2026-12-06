@@ -5,7 +5,8 @@
 //! o `update` devolve `Command`s que o `Root` encaminha.
 
 use core_state::{
-    Axis, Command, Direction, Event, Layout, Pane, RepoKind, State, TabId, WorktreeEntry, update,
+    Axis, Bucket, Command, Direction, Event, Layout, Pane, RepoId, RepoKind, State, TabId,
+    WorktreeEntry, WorktreeId, update,
 };
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
@@ -21,6 +22,7 @@ use crate::{
     assets::Assets,
     theme,
     ui::{
+        dialog::{DialogProps, dialog},
         icon::IconName,
         icon_button::icon_button,
         sidebar,
@@ -42,6 +44,15 @@ pub struct Root {
     context: Option<WorktreeContext>,
     /// Foco de teclado da janela (recebe as ações do `keymap`).
     focus: FocusHandle,
+    /// Diálogo modal aberto, se houver.
+    dialog: Option<Dialog>,
+}
+
+/// Diálogo modal aberto.
+#[derive(Debug, Clone)]
+enum Dialog {
+    /// Confirmação de apagar worktree.
+    DeleteWorktree { id: WorktreeId, name: String },
 }
 
 impl Root {
@@ -52,11 +63,25 @@ impl Root {
             sidebar_visible: true,
             context: demo_context(),
             focus: cx.focus_handle(),
+            dialog: None,
         };
 
         for path in repositories_from_env() {
             let kind = classify(&path);
             root.dispatch(Event::OpenRepository { path, kind }, cx);
+        }
+
+        // Preview de UI: abre o diálogo de apagar na primeira worktree.
+        if std::env::var_os("ARAPUA_UI_DEMO_DIALOG").is_some()
+            && let Some(id) = root
+                .state
+                .repositories
+                .iter()
+                .flat_map(|repo| repo.worktrees.iter())
+                .map(|worktree| worktree.id)
+                .next()
+        {
+            root.ask_delete(id, cx);
         }
 
         root
@@ -78,12 +103,38 @@ impl Root {
     /// vira uma chamada a um client injetável.
     fn run(&mut self, command: Command) -> Vec<Event> {
         match command {
+            Command::CreateWorktree {
+                repository,
+                root,
+                branch,
+                path,
+                base,
+            } => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+
+                match git_repo::create_worktree(&root, &path, &branch, &base) {
+                    Ok(()) => vec![Event::ReloadWorktrees],
+                    Err(error) => vec![Event::WorktreeCreateFailed {
+                        repository,
+                        message: error.to_string(),
+                    }],
+                }
+            }
+            Command::RemoveWorktree { root, path, branch } => {
+                match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
+                    Ok(()) => vec![Event::ReloadWorktrees],
+                    Err(error) => vec![Event::WorktreeDeleteFailed(error.to_string())],
+                }
+            }
             Command::LoadWorktrees { repository, path } => {
                 let entries: Vec<WorktreeEntry> = git_repo::worktrees(&path)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|worktree| WorktreeEntry {
                         name: worktree.name(),
+                        path: worktree.path,
                         branch: worktree.branch,
                         is_main: worktree.is_main,
                     })
@@ -162,9 +213,12 @@ impl Render for Root {
             props = props.with_context(context);
         }
 
+        let dialog_element = self.dialog_element(cx);
+
         div()
             .flex()
             .flex_col()
+            .relative()
             .size_full()
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::TEXT))
@@ -187,13 +241,93 @@ impl Render for Root {
             ))
             .child(self.content(cx))
             .child(status_bar(self.status_line()))
+            .children(dialog_element)
     }
 }
 
 impl Root {
     fn status_line(&self) -> SharedString {
+        if let Some(error) = &self.state.last_error {
+            return format!("erro: {error}").into();
+        }
+
         let panes = self.state.layout.panes().len();
-        format!("em desenvolvimento · {panes} painel(is)").into()
+        let worktrees = self
+            .state
+            .repositories
+            .iter()
+            .map(|repo| repo.worktrees.len())
+            .sum::<usize>();
+
+        format!("em desenvolvimento · {panes} painel(is) · {worktrees} worktree(s)").into()
+    }
+
+    fn dialog_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let Dialog::DeleteWorktree { id, name } = self.dialog.as_ref()?;
+        let id = *id;
+        let name = name.clone();
+
+        Some(
+            dialog(
+                DialogProps::new(
+                    "apagar worktree",
+                    &format!("O diretório de {name} será removido do disco. Não dá para desfazer."),
+                    "Apagar",
+                ),
+                cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
+                cx.listener(|this, _, _, cx| this.close_dialog(cx)),
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = None;
+        cx.notify();
+    }
+
+    fn ask_delete(&mut self, id: WorktreeId, cx: &mut Context<Self>) {
+        let Some((_, worktree)) = self.state.worktree_location(id) else {
+            return;
+        };
+        let name = worktree.name.clone();
+
+        self.dialog = Some(Dialog::DeleteWorktree { id, name });
+        cx.notify();
+    }
+
+    fn confirm_delete(&mut self, id: WorktreeId, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.dispatch(Event::DeleteWorktree(id), cx);
+    }
+
+    /// Modo rápido (`03` §2.1): nome `<adjetivo>-<animal>` e base = branch padrão do repo.
+    fn create_worktree(&mut self, repository: RepoId, cx: &mut Context<Self>) {
+        let Some(repo) = self
+            .state
+            .repositories
+            .iter()
+            .find(|repo| repo.id == repository)
+        else {
+            return;
+        };
+
+        let base = git_repo::default_branch(&repo.path).unwrap_or_else(|_| "HEAD".to_owned());
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+        let name = core_state::worktree_name(seed);
+        let path = worktrees_base_directory().join(&repo.name).join(&name);
+
+        self.dispatch(
+            Event::CreateWorktreeFast {
+                repository,
+                seed,
+                path,
+                base,
+            },
+            cx,
+        );
     }
 
     fn content(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -214,24 +348,70 @@ impl Root {
         }
 
         for repository in &self.state.repositories {
-            sections.push(sidebar::section_header(repository.name.clone()).into_any_element());
+            let repo_id = repository.id;
 
-            for worktree in &repository.worktrees {
-                let id = worktree.id;
-                let selected = self.state.selected_worktree == Some(id);
+            sections.push(
+                sidebar::section_header(
+                    repository.name.clone(),
+                    cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
+                )
+                .into_any_element(),
+            );
 
-                sections.push(
-                    sidebar::row(
-                        id.get(),
-                        worktree.name.clone(),
-                        worktree.detail(),
-                        selected,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.dispatch(Event::SelectWorktree(id), cx);
-                        }),
-                    )
-                    .into_any_element(),
-                );
+            for bucket in [Bucket::Pinned, Bucket::Active, Bucket::Archived] {
+                for worktree in repository.by_bucket(bucket) {
+                    let id = worktree.id;
+                    let pinned = worktree.pinned;
+                    let archived = worktree.archived;
+                    let selected = self.state.selected_worktree == Some(id);
+
+                    let actions = vec![
+                        icon_button(
+                            gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
+                            IconName::Pin,
+                            cx.listener(move |this, _, _, cx| {
+                                this.dispatch(Event::TogglePin(id), cx);
+                            }),
+                        )
+                        .into_any_element(),
+                        icon_button(
+                            gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
+                            IconName::Archive,
+                            cx.listener(move |this, _, _, cx| {
+                                this.dispatch(
+                                    Event::SetArchived {
+                                        worktree: id,
+                                        archived: !archived,
+                                    },
+                                    cx,
+                                );
+                            }),
+                        )
+                        .into_any_element(),
+                        icon_button(
+                            gpui::ElementId::Name(format!("worktree-delete-{}", id.get()).into()),
+                            IconName::Trash,
+                            cx.listener(move |this, _, _, cx| this.ask_delete(id, cx)),
+                        )
+                        .into_any_element(),
+                    ];
+
+                    sections.push(
+                        sidebar::row(
+                            id.get(),
+                            worktree.name.clone(),
+                            worktree.detail(),
+                            selected,
+                            actions,
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.dispatch(Event::SelectWorktree(id), cx);
+                            }),
+                        )
+                        .into_any_element(),
+                    );
+
+                    let _ = pinned;
+                }
             }
         }
 
@@ -412,6 +592,14 @@ pub fn open(cx: &mut App) {
         },
     )
     .expect("falha ao abrir a janela principal");
+}
+
+/// Base padrão das worktrees criadas pelo app (`~/.arapua/repos`).
+fn worktrees_base_directory() -> std::path::PathBuf {
+    std::env::var_os("HOME").map_or_else(
+        || std::path::PathBuf::from(".arapua/repos"),
+        |home| std::path::PathBuf::from(home).join(".arapua").join("repos"),
+    )
 }
 
 /// Classifica o caminho usando o git (I/O de leitura, rápido).
