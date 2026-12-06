@@ -208,6 +208,40 @@ impl Layout {
         }
     }
 
+    /// O layout contém o painel?
+    pub fn contains_pane(&self, target: PaneId) -> bool {
+        self.pane(target).is_some()
+    }
+
+    /// Devolve o layout sem o painel, promovendo o irmão dele.
+    ///
+    /// `None` quando a árvore inteira era só esse painel (o chamador decide o que fazer).
+    pub fn without_pane(&self, target: PaneId) -> Option<Layout> {
+        if !self.contains_pane(target) {
+            return Some(self.clone());
+        }
+
+        match self {
+            Layout::Pane(_) => None,
+            Layout::Split(split) => {
+                match (
+                    split.first.without_pane(target),
+                    split.second.without_pane(target),
+                ) {
+                    (None, Some(second)) => Some(second),
+                    (Some(first), None) => Some(first),
+                    (Some(first), Some(second)) => Some(Layout::Split(Split {
+                        axis: split.axis,
+                        ratio: split.ratio,
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    })),
+                    (None, None) => None,
+                }
+            }
+        }
+    }
+
     /// Próximo painel na ordem de leitura, com volta ao início.
     pub fn cycle_pane(&self, from: PaneId, direction: Direction) -> Option<PaneId> {
         let panes = self.panes();

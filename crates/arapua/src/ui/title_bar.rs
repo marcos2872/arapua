@@ -5,7 +5,8 @@
 //! §1.1, ainda sem as ações do menu.
 
 use gpui::{
-    App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window, div, px, rgb,
+    App, ClickEvent, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    Styled, Window, div, px, rgb,
 };
 
 use crate::{
@@ -86,6 +87,14 @@ pub fn title_bar(
         .bg(rgb(theme::SURFACE))
         .border_b_1()
         .border_color(rgb(theme::BORDER))
+        // Arrastar a janela pela barra; os botões consomem o mousedown antes.
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
         .child(icon_button("title-bar-menu", IconName::Menu, on_menu_click))
         .child(
             div()

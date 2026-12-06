@@ -53,15 +53,41 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
             }
         }
         Event::CloseTab(tab) => {
-            if let Some(pane) = state
+            let Some(pane_id) = state
                 .layout
                 .panes()
                 .into_iter()
                 .find(|pane| pane.tabs.iter().any(|t| t.id == tab))
                 .map(|pane| pane.id)
-                && let Some(pane) = state.layout.pane_mut(pane)
-            {
+            else {
+                return Vec::new();
+            };
+
+            if let Some(pane) = state.layout.pane_mut(pane_id) {
                 pane.remove(tab);
+            }
+
+            // Painel sem abas com irmão na tela: some com a divisão e o foco vai para o vizinho.
+            // Painel único pode ficar vazio (estado válido, `01` §4).
+            let empty = state
+                .layout
+                .pane(pane_id)
+                .is_none_or(|pane| pane.tabs.is_empty());
+
+            if empty && state.layout.panes().len() > 1 {
+                let mut order: Vec<PaneId> = state.layout.panes().iter().map(|p| p.id).collect();
+                let index = order.iter().position(|id| *id == pane_id).unwrap_or(0);
+                order.remove(index);
+
+                if let Some(layout) = state.layout.without_pane(pane_id) {
+                    state.layout = layout;
+                }
+
+                let next = order
+                    .get(index.saturating_sub(1))
+                    .or_else(|| order.first())
+                    .copied();
+                state.focused = next;
             }
         }
         Event::SelectTab(tab) => {
@@ -258,6 +284,33 @@ mod tests {
         assert!(pane_state.tabs.is_empty());
         assert_eq!(pane_state.selected, None);
         assert_eq!(state.focused, Some(pane));
+    }
+
+    #[test]
+    fn fechar_a_ultima_aba_de_um_split_colapsa_a_divisao() {
+        let mut state = State::new();
+        let primeiro = first_pane(&state);
+        update(&mut state, Event::SplitPane(primeiro, Axis::Horizontal));
+        let segundo = state.focused.unwrap();
+        let tab = state.layout.pane(segundo).unwrap().tabs[0].id;
+
+        update(&mut state, Event::CloseTab(tab));
+
+        assert_eq!(state.layout.panes().len(), 1);
+        assert_eq!(state.layout.panes()[0].id, primeiro);
+        assert_eq!(state.focused, Some(primeiro));
+    }
+
+    #[test]
+    fn fechar_a_ultima_aba_do_painel_unico_mantem_a_divisao_vazia() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        let tab = state.layout.pane(pane).unwrap().tabs[0].id;
+
+        update(&mut state, Event::CloseTab(tab));
+
+        assert_eq!(state.layout.panes().len(), 1);
+        assert!(state.layout.pane(pane).unwrap().tabs.is_empty());
     }
 
     #[test]

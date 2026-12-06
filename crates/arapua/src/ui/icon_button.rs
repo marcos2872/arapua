@@ -1,7 +1,7 @@
 //! Botão de ícone (sem rótulo), usado na barra de título e nas toolbars.
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, Stateful,
+    App, ClickEvent, Div, ElementId, InteractiveElement, MouseButton, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
@@ -31,5 +31,7 @@ pub fn icon_button(
         })
         .cursor_pointer()
         .child(icon(name, theme::ICON_SIZE, rgb(theme::TEXT_MUTED)))
+        // O botão consome o mousedown para a barra de título não arrastar a janela ao clicar.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(on_click)
 }
