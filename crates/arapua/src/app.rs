@@ -956,6 +956,32 @@ impl Root {
                 }),
             ),
             icon_button(
+                gpui::ElementId::Name(format!("pane-shrink-{}", pane_id.get()).into()),
+                IconName::Minimize,
+                cx.listener(move |this, _, _, cx| {
+                    this.dispatch(
+                        Event::AdjustSplit {
+                            pane: pane_id,
+                            delta: -0.05,
+                        },
+                        cx,
+                    );
+                }),
+            ),
+            icon_button(
+                gpui::ElementId::Name(format!("pane-grow-{}", pane_id.get()).into()),
+                IconName::Maximize,
+                cx.listener(move |this, _, _, cx| {
+                    this.dispatch(
+                        Event::AdjustSplit {
+                            pane: pane_id,
+                            delta: 0.05,
+                        },
+                        cx,
+                    );
+                }),
+            ),
+            icon_button(
                 gpui::ElementId::Name(format!("pane-split-down-{}", pane_id.get()).into()),
                 IconName::SplitDown,
                 cx.listener(move |this, _, _, cx| {
