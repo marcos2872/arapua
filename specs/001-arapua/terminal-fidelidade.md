@@ -12,8 +12,8 @@ desenhamos. O nosso código é adaptador, não emulador.
 |---|---|---|
 | Cores 16/256/truecolor, default fg/bg | parcial | paleta xterm embutida; `Cell.fg/bg` sempre resolvidos |
 | bold, dim, italic, underline, blink, reverse, strikethrough, hidden | só bold | todos, lidos do emulador |
-| Largura de célula (CJK, emoji, combinantes) | fixa em 1 | a largura reportada pelo emulador |
-| Fallback de fonte (emoji, símbolos, nerd font) | `monospace` puro | mono do tema → Noto Color Emoji → Symbola |
+| Largura de célula (CJK, emoji, combinantes) | a largura reportada pelo emulador (2 colunas + espaçador) | idem, no desenho |
+| Fallback de fonte (emoji, símbolos, nerd font) | mono do tema → Noto Color Emoji → Symbols 2 → DejaVu | idem, com o avanço forçado na coluna |
 | Cursor: forma (bloco/barra/sublinhado), blink, cor | bloco, depende do app | DECSCUSR + pisca + cor do tema, sempre visível na aba focada |
 | Scrollback | não existe | histórico + scroll por roda/teclado |
 | Seleção, copiar/colar | não existe | seleção por célula, Ctrl+Shift+C/V + seleção primária |
@@ -47,6 +47,19 @@ desenhamos. O nosso código é adaptador, não emulador.
 - [x] 6a. Mouse repassado ao app quando ele pede (`954654a`)
 - [x] 6b. OSC 52: clipboard do app para o sistema (`ded7185`)
 - [ ] 6c. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
+
+### Fechado na revisão de render (2026-12-14)
+
+- **Alinhamento**: a largura da célula vem de `TextSystem::advance` (não de 0,6 em chutado) e o
+  desenho usa `shape_line(..., Some(largura))`, forçando cada glifo na sua coluna. Célula de
+  continuação de glifo largo não é desenhada (a crate manda "do not render").
+- **Desenho**: um único `canvas` pinta fundos/cursor/seleção como retângulos e o texto como
+  `ShapedLine` por trecho, em vez de uma `div` por trecho (eram ~9.300 por quadro numa tela cheia).
+- **Snapshot**: só as linhas que o `RenderState` marca como sujas são reconstruídas; sem mudança,
+  o quadro custa ~2 µs (era ~1,3 ms).
+- **Teclado, cola e mouse**: encoder do `ghostty-vt` (Alt, F1–F12, Shift+Tab, DECCKM, kitty),
+  *bracketed paste* e roda repassada a quem pede mouse.
+- **Pisca do cursor**: agenda no laço de leitura (530 ms), sem segundo timer.
 
 ## Ordem de execução
 

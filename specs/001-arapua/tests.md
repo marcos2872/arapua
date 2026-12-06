@@ -43,29 +43,47 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (14 testes, `crates/terminal/src/`)
+## terminal (35 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
 | Shell sobe na PTY e responde a comando | `pty::tests::shell_roda_e_responde_ao_comando` |
-| Resize da PTY não quebra a sessão | `pty::tests::resize_nao_quebra_a_sessao` |
+| Resize da PTY (com pixels da célula) não quebra a sessão | `pty::tests::resize_nao_quebra_a_sessao` |
 | Texto e quebra de linha na grade | `screen::tests::escreve_texto_e_quebra_linha` |
 | Cores e negrito chegam na célula | `screen::tests::cores_e_negrito_chegam_na_celula` |
+| Atributos completos do SGR e reset | `screen::tests::atributos_do_sgr_chegam_na_celula`, `screen::tests::reset_limpa_os_atributos` |
+| Paleta 256/truecolor resolvida; default não inventado | `screen::tests::paleta_256_e_truecolor_chegam_resolvidas`, `screen::tests::cor_default_nao_e_inventada` |
+| Caractere largo ocupa 2 colunas e marca o espaçador | `screen::tests::caractere_largo_ocupa_duas_colunas`, `screen::tests::texto_ascii_e_sempre_estreito` |
+| Snapshot incremental não perde linha intacta | `screen::tests::trocar_uma_linha_nao_perde_as_outras` |
+| Linha quebrada por largura é marcada (cópia sem `\n` falso) | `screen::tests::linha_quebrada_por_largura_e_marcada` |
+| Scroll no histórico e volta ao fim | `screen::tests::scroll_sobe_no_historico_e_volta_ao_fim` |
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
 | Título por OSC 0/2 | `screen::tests::titulo_reportado_por_osc_e_lido` |
-| Teclas de controle (Enter, Tab, Backspace, Esc) | `input::tests::teclas_de_controle_viram_sequencia` |
-| Setas e navegação viram CSI | `input::tests::setas_e_navegacao_viram_csi` |
-| Texto vai como UTF-8 (acentos incluídos) | `input::tests::caractere_digitado_vai_como_utf8` |
-| Ctrl+letra vira byte de controle | `input::tests::ctrl_letra_vira_byte_de_controle` |
-| Atalhos do app não vazam para o shell | `input::tests::atalhos_do_app_nao_vazam_para_o_shell` |
-| Ctrl+símbolo ignorado; tecla desconhecida é no-op | `input::tests::ctrl_com_simbolo_e_ignorado`, `input::tests::tecla_desconhecida_e_no_op` |
-| Shift não muda o texto digitado | `input::tests::shift_nao_muda_o_texto_digitado` |
+| Enter, Tab e setas pelo encoder do ghostty | `screen::tests::enter_tab_e_setas_viram_sequencia` |
+| Shift+Tab manda backtab | `screen::tests::shift_tab_manda_backtab` |
+| Alt prefixa ESC | `screen::tests::alt_prefixa_escape` |
+| Ctrl vira byte de controle (letra e espaço) | `screen::tests::ctrl_vira_byte_de_controle` |
+| F5 vira sequência de função | `screen::tests::f5_vira_sequencia_de_funcao` |
+| Setas respeitam DECCKM | `screen::tests::seta_respeita_modo_de_cursor_de_aplicacao` |
+| Tecla sem saída não escreve nada | `screen::tests::tecla_sem_saida_nao_escreve_nada` |
+| Bracketed paste segue o modo do app | `screen::tests::bracket_paste_segue_o_modo_do_app` |
+| Resize igual não faz trabalho | `screen::tests::resize_avisa_quando_nada_mudou` |
+| Teclado de ponta a ponta na PTY | `tests::tecla_sem_modificador_chega_no_shell` |
+| Colar envia o texto | `tests::colar_envia_o_texto` |
+| Grade acompanha o resize e ignora tamanho inválido | `tests::resize_muda_o_tamanho_da_grade`, `tests::resize_invalido_e_ignorado` |
+| Pump sem saída não marca sujo; kill sem pânico | `tests::pump_sem_saida_nao_marca_sujo`, `tests::kill_encerra_a_sessao_sem_panico` |
+| Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
+| Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 
-## arapua (binário, 1 teste)
+## arapua (binário, 8 testes)
 
 | Funcionalidade | Teste |
 |---|---|
 | Strings de atalho parseiam no keymap | `keymap::tests::atalhos_de_resize_parseiam` |
+| Área do painel vira células com a métrica da fonte | `app::tests::grid_size_converte_pixels_em_celulas`, `app::tests::grid_size_acompanha_a_metrica_medida` |
+| Grade nunca zera nem estoura; arredonda para baixo | `app::tests::grid_size_nunca_zera_nem_estoura`, `app::tests::grid_size_arredonda_para_baixo` |
+| SGR 2 (dim) mistura as cores | `ui::terminal_view::tests::blend_do_dim_fica_no_meio`, `ui::terminal_view::tests::mistura_zero_mantem_a_cor` |
+| Métrica de emergência segue o ratio do tema | `ui::terminal_view::tests::metrica_de_emergencia_segue_o_ratio_do_tema` |
 
 ## Sem teste (depende de janela/entrada — validado à mão por screenshot)
 
@@ -75,7 +93,10 @@ de nomes longos, abrir/fechar worktree de verdade no git.
 
 ## Lacunas conhecidas
 
-- ~~`key_to_bytes` sem teste~~: extraído para `terminal::input` (função pura sobre
-  `KeyChord`, 8 testes); o binário só converte `Keystroke` → `KeyChord`.
+- ~~`key_to_bytes` sem teste~~: ~~extraído para `terminal::input` (função pura sobre
+  `KeyChord`, 8 testes)~~ substituído pelo encoder do `ghostty-vt`: `input` só mapeia nome de
+  tecla + modificadores (2 testes) e a sequência de bytes é coberta em `screen` (6 testes).
+- Pintura da grade (`ui/terminal_view.rs`) depende de `Window` + `TextSystem`: a posição de cada
+  trecho é `coluna × largura` (sem avanço natural do texto), validada por screenshot.
 - Persistência (fase 4) e presença de agente (fase 6) ainda não existem — não há o que
   cobrir.

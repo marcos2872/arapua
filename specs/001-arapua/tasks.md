@@ -33,10 +33,11 @@ verde.
 
 - [x] **T201** `crates/ghostty`: bindings FFI do `libghostty-vt` atrás de `Terminal`/`Snapshot`
 - [x] **T202** PTY própria + `fork`/`exec` do shell, ligada ao `feed` do VT
-- [~] **T203** Render do grid no GPUI (glifos, cores por célula, cursor)
-  (texto, cores e negrito prontos; cursor desenhado só como célula, falta forma/blink)
+- [x] **T203** Render do grid no GPUI (glifos, cores por célula, cursor)
+  (canvas único: métrica medida na fonte, avanço forçado por coluna, largura de glifo do emulador,
+  cursor com forma e pisca)
 - [~] **T204** Teclado, seleção, copy/paste, scroll, IME
-  (teclado básico mapeado à mão; falta key encoder do libghostty, seleção, scroll e IME)
+  (key encoder do ghostty, seleção, scroll, bracketed paste; falta IME)
 - [x] **T205** Aba com conteúdo de terminal no lugar do placeholder
 
 ## Fase 4 — Sessões e persistência
