@@ -1,0 +1,56 @@
+# Terminal com fidelidade nativa
+
+Objetivo: o terminal do arapua se comporta como o terminal nativo do sistema, para **qualquer**
+aplicação (pi, lazydocker, btop, vim, htop), não para um conjunto de casos conhecidos.
+
+Regra de ouro: nada de lista de estilos "suportados". O que o `ghostty-vt` diz que a célula é, nós
+desenhamos. O nosso código é adaptador, não emulador.
+
+## Lacunas medidas
+
+| Requisito | Hoje | Alvo |
+|---|---|---|
+| Cores 16/256/truecolor, default fg/bg | parcial | paleta xterm embutida; `Cell.fg/bg` sempre resolvidos |
+| bold, dim, italic, underline, blink, reverse, strikethrough, hidden | só bold | todos, lidos do emulador |
+| Largura de célula (CJK, emoji, combinantes) | fixa em 1 | a largura reportada pelo emulador |
+| Fallback de fonte (emoji, símbolos, nerd font) | `monospace` puro | mono do tema → Noto Color Emoji → Symbola |
+| Cursor: forma (bloco/barra/sublinhado), blink, cor | bloco, depende do app | DECSCUSR + pisca + cor do tema, sempre visível na aba focada |
+| Scrollback | não existe | histórico + scroll por roda/teclado |
+| Seleção, copiar/colar | não existe | seleção por célula, Ctrl+Shift+C/V + seleção primária |
+| Mouse (clique, roda, arrasto) | não repassado | modos do xterm repassados ao app |
+| Hyperlinks (OSC 8), clipboard (OSC 52) | não existe | repassar ao emulador |
+
+## Decisões
+
+1. **Render pelo `ghostty-vt`**: usar a iteração de linhas/células da crate (atributos, largura,
+   cursor) em vez de extrair campo a campo no `screen.rs`. `Screen` vira adaptador fino.
+2. **Paleta**: 16 cores xterm fixas em `terminal` (independentes do tema, como num terminal real)
+   + `theme.rs` só para o default fg/bg. É o que faz o app escolher suas próprias cores.
+3. **Fontes**: pilha de famílias em `theme.rs`; mono do sistema primeiro, emoji/símbolos depois.
+   Família é configuração, não constante espalhada.
+4. **Cursor**: desenhado pelo arapua quando a aba está focada, respeitando forma/pisca do app;
+   a posição vem do snapshot, nunca do "último texto escrito".
+5. **Scrollback**: histórico no `Screen` (limite configurável), viewport deslocável sem mexer na
+   grade viva; ao digitar, volta ao fim.
+6. **Seleção/cópia**: seleção linear por célula (linha/coluna), cópia em texto puro preservando
+   quebras; colar envia os bytes ao shell.
+7. **Mouse/OSC**: traduzir eventos de mouse para sequências xterm quando o app pedir; OSC 52 liga
+   no clipboard do sistema.
+
+## Ordem de execução
+
+Cada passo fecha com teste (na crate `terminal`, quando possível) + `make check` + validação visual
+por screenshot no app.
+
+1. Atributos completos + paleta xterm + default fg/bg.
+2. Pilha de fontes com fallback (emoji/ícones).
+3. Cursor nativo (forma, pisca, cor, foco).
+4. Scrollback e viewport.
+5. Seleção, copiar e colar.
+6. Mouse e hyperlinks/OSC 52.
+
+## Critérios de pronto
+
+- `pi`, `lazydocker`, `btop`, `vim` e `htop` desenhados sem diferença visível do terminal do sistema.
+- Nenhum estilo descartado em silêncio: se o emulador reporta, o desenho mostra.
+- Regressão coberta por teste para cada item acima (grade, atributos, cursor, scroll, seleção).
