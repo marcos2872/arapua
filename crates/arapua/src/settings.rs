@@ -118,29 +118,19 @@ impl Settings {
         }
     }
 
-    /// Grava a configuração. Diretório criado se preciso; escrita atômica (tmp + rename).
+    /// Grava a configuração. Escrita atômica, sem quebrar symlink de dotfiles.
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = Self::path() else {
             return Ok(());
         };
 
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, self.to_json())?;
-        std::fs::rename(&temporary, &path)
+        persistence::escrever(&path, &self.to_json())
     }
 
     /// Caminho do arquivo de configuração, quando dá para descobrir.
     #[must_use]
     pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-
-        Some(base.join("arapua").join("config.json"))
+        persistence::config("config.json")
     }
 
     /// Ajusta o tamanho da fonte do terminal dentro do limite.
