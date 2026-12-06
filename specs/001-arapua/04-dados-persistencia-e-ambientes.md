@@ -242,7 +242,7 @@ Não são sugestões — o app sobrescreve o que o shell do usuário tentar expo
 | Variável | Por quê |
 |---|---|
 | `ZMX_DIR` | prende a sessão ao mesmo diretório de sockets que o *probe* de caminho validou; se o `.zshrc` reexportar outro valor, o socket estoura `sun_path` e o attach falha |
-| `PATH` | prefixa o diretório do CLI empacotado, para que `arapua` dentro do terminal resolva o CLI, e não o binário do app |
+| `PATH` | prefixa o diretório do CLI empacotado, para que `arapua` dentro do terminal resolva o CLI, e não o binário do app — **neste clone não há o que prefixar**: o binário do app é o CLI (fase 5) |
 
 Os IDs (`ARAPUA_REPO_ID`, `ARAPUA_WORKTREE_ID`) vão **percent-encoded** (conjunto
 `urlPathAllowed` menos `/`), porque podem carregar caminho com espaço/acento e são o

@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (33 testes, `crates/core-state/src/event.rs`)
+## core-state (48 testes, `crates/core-state/src/event.rs`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -52,7 +52,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (46 testes, `crates/terminal/src/`)
+## terminal (47 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -82,6 +82,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Resize igual não faz trabalho | `screen::tests::resize_avisa_quando_nada_mudou` |
 | Teclado de ponta a ponta na PTY | `tests::tecla_sem_modificador_chega_no_shell` |
 | Colar envia o texto | `tests::colar_envia_o_texto` |
+| Variáveis `ARAPUA_*` chegam na PTY | `pty::tests::variaveis_de_ambiente_chegam_na_sessao` |
 | Grade acompanha o resize e ignora tamanho inválido | `tests::resize_muda_o_tamanho_da_grade`, `tests::resize_invalido_e_ignorado` |
 | Pump sem saída não marca sujo; kill sem pânico | `tests::pump_sem_saida_nao_marca_sujo`, `tests::kill_encerra_a_sessao_sem_panico` |
 | Paleta é escolha do app: as 16 cores da paleta, os presets e o nome de cada uma | `palette::tests::toda_paleta_tem_16_cores_opacas`, `palette::tests::xterm_segue_os_valores_classicos`, `palette::tests::paletas_diferem_entre_si`, `palette::tests::nome_e_rotulo_de_cada_paleta_ida_e_volta` |
@@ -90,7 +91,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 
-## arapua (binário, 42 testes)
+## arapua (binário, 46 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -111,6 +112,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Métrica de emergência segue o ratio do tema | `ui::terminal_view::tests::metrica_de_emergencia_segue_o_ratio_do_tema` |
 | Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |
 | Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
+| Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
+| Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 
 ## persistence (29 testes, `crates/persistence/src/`)
 
@@ -139,6 +142,31 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | OSC: sequência partida, gigante descartada, CSI/escape ignorados, código desconhecido | `osc::tests::{sequencia_partida_entre_chamadas, sequencia_gigante_e_descartada_sem_engolir_a_seguinte, csi_e_escape_solto_sao_ignorados, escape_dentro_da_sequencia_nao_termina_errado, codigo_desconhecido_nao_gera_evento}` |
 | Leitor passivo contra socket de mentira: título, tags ignoradas, socket ausente | `passivo::tests::{le_titulo_de_sessao_dormente, frames_de_outras_tags_nao_viram_evento, socket_que_nao_existe_nao_derruba_o_app}` |
 
+## control (50 testes, `crates/control/src/`)
+
+| Funcionalidade | Teste |
+|---|---|
+| Deeplink: rotas de worktree, de aba e de painel; abrir janela e configurações | `deeplink::tests::{rotas_de_worktree, aba_nova_lê_input_titulo_painel_e_fundo, ações_de_aba_com_e_sem_alvo, ações_de_painel, abrir_janela_e_configuracoes}` |
+| Deeplink: percent-encoding ida e volta (com `/`, espaço e acento); inválido é erro | `deeplink::tests::{id_percent_encoded_ida_e_volta, escape_do_que_nao_e_reservado, percent_encoding_invalido_e_erro}` |
+| Deeplink: rota desconhecida, id não numérico, `send` sem `input` | `deeplink::tests::rota_desconhecida_e_erro_com_o_nome` |
+| Deeplink: `codificar` é o inverso de `parse` para todas as ações | `deeplink::tests::codificar_e_o_inverso_de_parse` |
+| Fio: ação vira deeplink e volta igual; origem vem no pedido; consulta com caminho encoded | `proto::tests::{acao_vira_deeplink_no_fio_e_volta_igual, origem_vem_no_fio_e_ausente_vale_cli, consulta_de_abas_leva_o_caminho_percent_encoded}` |
+| Fio: consulta desconhecida, pedido vazio e JSON torto são erro; resposta ida e volta por página | `proto::tests::{consulta_desconhecida_e_erro_com_o_nome, pedido_vazio_ou_json_torto_e_erro, resposta_ida_e_volta_para_cada_pagina}` |
+| Socket: `XDG_RUNTIME_DIR` ganha do `/tmp/arapua-<uid>`; relativo é ignorado | `socket::tests::runtime_dir_ganha_do_tmp` |
+| Socket: caminho acima de `sun_path` é recusado; nome `pid-<n>` reconhecido | `socket::tests::{caminho_longo_demais_e_recusado, nome_de_pid_e_reconhecido}` |
+| Socket: limpeza apaga pid morto e preserva o vivo; diretório ausente não quebra | `socket::tests::{limpeza_apaga_socket_de_processo_morto_e_preserva_o_vivo, diretorio_inexistente_nao_quebra_a_limpeza}` |
+| Socket: dono é o mais recente; linha vai e volta; linha acima do teto é erro | `socket::tests::{dono_e_o_socket_mais_recente, linha_vai_e_volta_sem_o_terminador, linha_acima_do_teto_e_erro}` |
+| Servidor: pedido vai e volta pela conexão; consulta chega como consulta | `servidor::tests::{pedido_vai_e_volta_pela_conexao, querys_chegam_como_consulta}` |
+| Servidor: pedido inválido responde erro sem chegar na UI; `Drop` apaga o socket; caminho longo recusa subir | `servidor::tests::{pedido_invalido_responde_erro_sem_chegar_na_ui, fechar_o_servidor_apaga_o_socket, caminho_longo_demais_recusa_subir}` |
+| CLI: primeiro argumento decide o modo (subcomando, URL, flag) | `cli::tests::primeiro_argumento_decide_o_modo` |
+| CLI: flags e posicionais; opção desconhecida é erro | `cli::tests::{flags_e_posicionais_sao_separados, opcao_desconhecida_e_erro}` |
+| CLI: cada subcomando vira o pedido certo; alvo ausente é erro claro | `cli::tests::{subcomandos_viram_o_pedido_certo, alvo_ausente_e_erro_claro}` |
+| CLI: TSV de lista; `surface` avisa a substituição; comando desconhecido e ajuda | `cli::tests::{tsv_de_lista, surface_avisa_a_substituicao, comando_desconhecido_mostra_o_uso, ajuda_sai_zero}` |
+| CLI: socket explícito é o dono; fala com o servidor e recebe o id; erro do app volta | `cli::tests::{socket_explicito_e_o_dono, cli_fala_com_o_servidor_e_recebe_o_id, servidor_calado_devolve_erro_do_app}` |
+| CLI: quem não responde estoura o orçamento; pedido serializado volta igual | `cli::tests::{quem_nao_responde_estoura_o_orcamento, pedido_serializado_no_fio_volta_como_acao}` |
+| Política: matriz 3 × 2 (política × origem) só para ação sensível | `politica::tests::politica_e_origem_decidem_a_confirmacao` |
+| Política: ação comum nunca pergunta; só apagar worktree é sensível; nome ida e volta | `politica::tests::{acao_comum_nunca_espera_confirmacao, so_apagar_worktree_e_sensivel, nome_da_politica_ida_e_volta}` |
+
 ## Sem teste (depende de janela/entrada — validado à mão por screenshot)
 
 Layout do título, strip de abas, sidebar (buckets, ações), diálogos, divisores
@@ -152,5 +180,7 @@ de nomes longos, abrir/fechar worktree de verdade no git.
   tecla + modificadores (2 testes) e a sequência de bytes é coberta em `screen` (6 testes).
 - Pintura da grade (`ui/terminal_view.rs`) depende de `Window` + `TextSystem`: a posição de cada
   trecho é `coluna × largura` (sem avanço natural do texto), validada por screenshot.
-- Persistência (fase 4) e presença de agente (fase 6) ainda não existem — não há o que
-  cobrir.
+- Presença de agente (fase 6) ainda não existe — não há o que cobrir.
+- O despacho do socket dentro do `Root` (tradução `Acao` → `Event`) roda no laço de quadro: é
+  validado à mão com o app aberto (`arapua tab new`, `arapua tab list`, deeplink `settings`), não
+  por teste — a crate do binário não roda sem display.

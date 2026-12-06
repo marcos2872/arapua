@@ -503,6 +503,12 @@ arapua settings general|notifications|worktrees|developer|shortcuts|scripts|upda
 arapua socket
 ```
 
+> **Neste clone (fase 5)**: entregues `open`, `tab list|new|focus|close|rename|send`,
+> `pane list|focus|split|close` e `socket`. `worktree`, `repo` e `settings` entram junto da criação
+> assíncrona de worktree; `surface` só imprime a substituição. O binário é o mesmo do app
+> (`argv[1]` decide), então não há CLI separado para instalar. Ver
+> [fase-5-plano.md](fase-5-plano.md).
+
 Regras:
 
 - Todo comando aceita **alvo por ID** ou usa o **contexto da sessão** (`$ARAPUA_WORKTREE_ID`,

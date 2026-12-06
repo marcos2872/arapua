@@ -31,13 +31,16 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 209):
+Testes individualizados (`make test` roda os 264):
 
 ```sh
-cargo test -p core-state            # estado, layout, eventos, nomes (33)
+cargo test -p control               # socket, protocolo, deeplinks, CLI, política (50)
+cargo test -p core-state            # estado, layout, eventos, nomes (48)
 cargo test -p git-repo              # worktrees com git real (8)
-cargo test -p terminal              # PTY, grade, paleta, teclado (45)
-cargo test -p arapua                # métrica da grade, tema, configuração, atalhos, Sobre (36)
+cargo test -p persistence           # XDG, leitura tolerante, escrita atômica, state.json (29)
+cargo test -p sessions              # zmx, frames do socket, OSC (36)
+cargo test -p terminal              # PTY, grade, paleta, teclado (47)
+cargo test -p arapua                # métrica da grade, tema, configuração, atalhos, Sobre (46)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -71,6 +74,7 @@ Cargo workspace com quatro crates (`Cargo.toml` → `members`):
 ```text
 crates/
 ├── arapua/       binário: boot, Root (composição, laço Event→Command→Event, telas), ui/*
+├── control/      socket de controle, protocolo do CLI, deeplinks arpua://, política
 ├── core-state/   State, Event, Command, update() puro — sem I/O, sem GPUI
 ├── git-repo/     repositórios e worktrees via binário git (leitura e mutação)
 ├── persistence/  caminhos XDG, leitura tolerante, escrita atômica, state.json, routes.json
@@ -80,14 +84,16 @@ vendor/xattr/     patch local de dependência transitiva do GPUI ([patch.crates-
 ```
 
 Regra de dependência: `arapua` conhece todas; `persistence` conhece `core-state` (o layout gravado é
-o tipo do domínio); **nenhuma crate de baixo conhece GPUI**.
+o tipo do domínio); `control` não conhece `core-state` nem GPUI (fala `Pedido`/`Resposta` e é o
+`Root` que traduz em `Event`); **nenhuma crate de baixo conhece GPUI**.
 
 Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
 
 | Arquivo | Papel |
 |---|---|
-| `main.rs` | boot: `Application`, assets, janela e `Root` |
+| `main.rs` | despacho por `argv`: subcomando/URL é o CLI (`control::cli`), sem argumento é a janela; boot do `Application` |
 | `app.rs` | `Root`: dono do `State`, das telas, dos terminais e dos arrastos (≈2k linhas — é o arquivo grande do repo) |
+| `app/controle.rs` | filho de `app`: atende o socket, traduz `control::Acao` → `core_state::Event` e monta o env `ARAPUA_*` das sessões |
 | `actions.rs` | ações de teclado (`actions!` do GPUI), sem payload |
 | `keymap.rs` | registro dos atalhos: nome, rótulo, chord padrão, `apply`/`resolve` |
 | `settings.rs` | preferências: leitura/escrita do JSON (sem serde) e limites de cada valor |
@@ -144,6 +150,18 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.
 - **Tema**: `Settings::theme` escolhe `theme::Palette::DARK`/`LIGHT`; `sistema` acompanha
   `WindowAppearance` por assinatura. Componentes recebem `&Palette`, nunca hex solto.
+- **Controle externo**: o mesmo binário é o CLI. `argv[1]` decide o modo — `open`/`tab`/`pane`/
+  `socket`/`surface`, URL `arapua://` ou qualquer flag vão para `control::cli` (sem tocar no GPUI);
+  sem argumento abre a janela. O CLI monta um deeplink e o manda pelo socket
+  `$XDG_RUNTIME_DIR/arapua/pid-<pid>`; o `Root` drena no laço de 8 ms (`atender_controle`) e
+  responde na mesma conexão. Um pedido que não cabe numa URL não cabe no CLI.
+- **Sessão recebe `ARAPUA_*`** (`terminal_for` → `app/controle.rs::ambiente_da_sessao`):
+  `ARAPUA_TAB_ID`, `ARAPUA_SURFACE_ID`, `ARAPUA_WORKTREE_ID` (caminho percent-encoded),
+  `ARAPUA_WORKTREE_PATH`, `ARAPUA_REPO_ID`, `ARAPUA_ROOT_PATH`, `ARAPUA_SOCKET_PATH`,
+  `ARAPUA_CLI_PATH`. É o contexto que faz `arapua tab new` acertar o worktree da aba.
+- **Política de ação automatizada**: `settings.automated_action_policy` (padrão `cliOnly`) decide se
+  a ação sensível (`control::sensivel`: apagar worktree) pergunta antes. Origem `cli` é a conexão no
+  socket; `deeplink` é URL vinda de fora.
 
 ## Convenções
 
