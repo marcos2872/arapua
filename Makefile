@@ -41,13 +41,18 @@ test: ## roda os testes
 
 check: fmt-check lint test ## fmt + clippy + testes (antes de commitar)
 
-deps: ## confere as dependências de sistema do GPUI
+deps: ## confere as dependências de sistema do GPUI e o Zig do libghostty-vt
 	@missing=""; \
 	for p in wayland-client xkbcommon vulkan x11 fontconfig freetype2; do \
 		pkg-config --exists $$p || missing="$$missing $$p"; \
 	done; \
+	if ! zig version 2>/dev/null | grep -q '^0.17'; then \
+		printf 'zig 0.17.x não encontrado no PATH (a crate ghostty-vt compila o libghostty-vt).\n'; \
+		printf 'nesta máquina: ~/.local/opt/zig-x86_64-linux-0.17.1/zig, ligado em ~/.local/bin/zig\n'; \
+		exit 1; \
+	fi; \
 	if [ -z "$$missing" ]; then \
-		echo "dependências de sistema: ok"; \
+		echo "dependências de sistema: ok (zig $$(zig version))"; \
 	else \
 		printf 'faltando no pkg-config:%s\n\nno Fedora:\n  sudo dnf install fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel vulkan-loader-devel libX11-devel\n' "$$missing"; \
 		exit 1; \

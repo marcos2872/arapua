@@ -12,4 +12,5 @@ pub mod sidebar;
 pub mod status_bar;
 pub mod tab;
 pub mod tab_strip;
+pub mod terminal_view;
 pub mod title_bar;

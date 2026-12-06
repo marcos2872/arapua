@@ -11,6 +11,7 @@ via niri). Para o *produto* e o comportamento, veja `specs/001-arapua/`.
 | `make` | `make -v` | atalhos do projeto |
 | Driver Vulkan (Mesa/RADV) | `ls /usr/share/vulkan/icd.d/` | **obrigatório**: sem ele o app sai com `Unable to init GPU context` |
 | Bibliotecas de desenvolvimento | `make deps` | fontconfig, freetype, wayland, xkbcommon, x11 |
+| Zig 0.17.x no `PATH` | `zig version` | a crate `ghostty-vt` compila o `libghostty-vt` a partir do fonte |
 
 Pacotes no Fedora (uma linha):
 
@@ -18,6 +19,10 @@ Pacotes no Fedora (uma linha):
 sudo dnf install fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel \
   libxkbcommon-x11-devel vulkan-loader-devel libX11-devel mesa-vulkan-drivers
 ```
+
+**Zig**: o Fedora só empacota 0.16, então o 0.17 foi baixado do ziglang.org em
+`~/.local/opt/zig-x86_64-linux-0.17.1/` com symlink em `~/.local/bin/zig` (sem root). O primeiro
+build do `ghostty-vt` compila o `libghostty-vt` e demora alguns minutos.
 
 Já instalados nesta máquina em 2026-12-06 (pelo helper privilegiado do desktop):
 
@@ -89,6 +94,8 @@ crates/arapua/
     └── ui/              componentes: icon, icon_button, chip, tab, tab_strip,
                          title_bar, sidebar, status_bar
 crates/core-state/       State, Event, Command e update() puro (sem I/O, sem GPUI)
+crates/git-repo/         leitura de repositórios/worktrees via git
+crates/terminal/         PTY (portable-pty) + emulador (libghostty-vt) + snapshot da grade
 vendor/xattr/            patch local de uma dependência transitiva do GPUI (ver §5)
 ```
 

@@ -1,0 +1,15 @@
+[package]
+name = "terminal"
+description = "Terminal do arapua: PTY própria + emulador libghostty-vt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ghostty-vt = "0.9"
+portable-pty = "0.9"
+
+[lints]
+workspace = true

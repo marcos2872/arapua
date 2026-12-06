@@ -1,0 +1,109 @@
+//! Desenho do grid do terminal.
+//!
+//! Recebe um snapshot (`terminal::Grid`) e devolve a grade em monoespaçado, agrupando células
+//! vizinhas de mesma cor num único span (uma linha de 80 colunas vira poucos elementos).
+
+use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div, px, rgb};
+
+use terminal::{Cell, Grid};
+
+use crate::theme;
+
+/// Desenha a grade inteira.
+pub fn terminal_view(grid: &Grid) -> impl IntoElement {
+    let mut view = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .overflow_hidden()
+        .p_2()
+        .font_family("monospace")
+        .text_size(px(theme::TERMINAL_FONT_SIZE))
+        .line_height(px(theme::TERMINAL_LINE_HEIGHT));
+
+    for line in &grid.lines {
+        view = view.child(line_view(line));
+    }
+
+    view
+}
+
+fn line_view(cells: &[Cell]) -> Div {
+    // Célula vazia no fim da linha não precisa desenhar espaço.
+    let mut end = cells.len();
+    while end > 0 && cells[end - 1].text.is_empty() && cells[end - 1].bg.is_none() {
+        end -= 1;
+    }
+
+    let mut line = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .h(px(theme::TERMINAL_LINE_HEIGHT));
+    let mut run = String::new();
+    let mut run_style: Option<Style> = None;
+
+    for cell in &cells[..end] {
+        let style = Style {
+            fg: cell.fg.map(terminal::Rgb::hex),
+            bg: cell.bg.map(terminal::Rgb::hex),
+            bold: cell.bold,
+            cursor: cell.cursor,
+        };
+        let text = if cell.text.is_empty() {
+            " "
+        } else {
+            &cell.text
+        };
+
+        if run_style != Some(style) {
+            if let Some(previous) = run_style {
+                line = line.child(span(&run, previous));
+            }
+            run.clear();
+            run_style = Some(style);
+        }
+
+        run.push_str(text);
+    }
+
+    if let Some(previous) = run_style {
+        line = line.child(span(&run, previous));
+    }
+
+    line
+}
+
+/// Estilo de um trecho de células.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Style {
+    fg: Option<u32>,
+    bg: Option<u32>,
+    bold: bool,
+    cursor: bool,
+}
+
+fn span(text: &str, style: Style) -> impl IntoElement {
+    // Célula do cursor desenha bloco invertido.
+    let (fg, bg) = if style.cursor {
+        (theme::TERMINAL_BG, Some(theme::TERMINAL_CURSOR))
+    } else {
+        (style.fg.unwrap_or(theme::TERMINAL_FG), style.bg)
+    };
+
+    let mut span = div()
+        .text_color(rgb(fg))
+        .child(SharedString::from(text.to_owned()));
+
+    if let Some(bg) = bg {
+        span = span.bg(rgb(bg));
+    }
+
+    if style.bold {
+        span = span.font_weight(gpui::FontWeight::BOLD);
+    }
+
+    span
+}

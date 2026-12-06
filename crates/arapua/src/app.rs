@@ -8,11 +8,13 @@ use core_state::{
     Axis, Bucket, Command, Direction, Event, Layout, Pane, RepoId, RepoKind, State, TabId,
     WorktreeEntry, WorktreeId, update,
 };
+use std::{collections::HashMap, time::Duration};
+
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, PathPromptOptions, Render, SharedString, Styled, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb,
-    size,
+    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, Styled,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, px,
+    relative, rgb, size,
 };
 
 use crate::{
@@ -29,6 +31,7 @@ use crate::{
         status_bar::status_bar,
         tab::tab,
         tab_strip::tab_strip,
+        terminal_view::terminal_view,
         title_bar::{TitleBarProps, WorktreeContext, title_bar},
     },
 };
@@ -46,6 +49,8 @@ pub struct Root {
     focus: FocusHandle,
     /// Diálogo modal aberto, se houver.
     dialog: Option<Dialog>,
+    /// Terminal de cada aba, por `TabId`.
+    terminals: HashMap<u64, terminal::Terminal>,
 }
 
 /// Diálogo modal aberto.
@@ -70,6 +75,7 @@ impl Root {
             context: demo_context(),
             focus: cx.focus_handle(),
             dialog: None,
+            terminals: HashMap::new(),
         };
 
         for path in repositories_from_env() {
@@ -90,7 +96,47 @@ impl Root {
             root.ask_delete(id, cx);
         }
 
+        // Lê o que os shells escreveram e redesenha quando muda algo (30 ms).
+        cx.spawn(async move |this: WeakEntity<Root>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(30))
+                    .await;
+
+                let alive = this
+                    .update(cx, |root, cx| {
+                        if root.pump_terminals() {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         root
+    }
+
+    /// Consome a saída das PTYs; devolve `true` se alguma tela mudou.
+    fn pump_terminals(&mut self) -> bool {
+        self.terminals
+            .values_mut()
+            .map(terminal::Terminal::pump)
+            .fold(false, |changed, tick| changed | tick)
+    }
+
+    /// Terminal da aba, criando na primeira vez.
+    fn terminal_for(&mut self, tab: TabId) -> &mut terminal::Terminal {
+        self.terminals.entry(tab.get()).or_insert_with(|| {
+            match terminal::Terminal::spawn(80, 24, None) {
+                Ok(terminal) => terminal,
+                Err(error) => panic!("falha ao abrir o terminal: {error}"),
+            }
+        })
     }
 
     /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
@@ -180,6 +226,30 @@ impl Root {
         self.state.focused
     }
 
+    /// Teclas digitadas vão para o terminal da aba focada.
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+
+        let Some(bytes) = key_to_bytes(&event.keystroke) else {
+            return;
+        };
+
+        let Some(tab) = self.focused_tab() else {
+            return;
+        };
+
+        self.terminal_for(tab).write(&bytes);
+        cx.notify();
+    }
+
+    fn focused_tab(&self) -> Option<TabId> {
+        self.focused_pane()
+            .and_then(|pane| self.state.layout.pane(pane))
+            .and_then(|pane| pane.selected)
+    }
+
     fn on_new_tab(&mut self, _: &NewTab, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.focused_pane() {
             self.dispatch(Event::NewTab(pane), cx);
@@ -246,6 +316,7 @@ impl Render for Root {
             .text_color(rgb(theme::TEXT))
             .track_focus(&self.focus)
             .key_context(crate::keymap::CONTEXT)
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(Self::on_new_tab))
             .on_action(cx.listener(Self::on_close_tab))
             .on_action(cx.listener(Self::on_split_right))
@@ -396,14 +467,15 @@ impl Root {
         );
     }
 
-    fn content(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn content(&mut self, cx: &Context<Self>) -> impl IntoElement {
         let mut row = div().flex().flex_row().flex_1().min_h(px(0.0));
 
         if self.sidebar_visible {
             row = row.child(self.sidebar_element(cx));
         }
 
-        row.child(self.layout_element(&self.state.layout, cx))
+        let layout = self.state.layout.clone();
+        row.child(self.layout_element(&layout, cx))
     }
 
     fn sidebar_element(&self, cx: &Context<Self>) -> AnyElement {
@@ -538,7 +610,7 @@ impl Root {
     }
 
     /// Desenha a árvore de layout: split vira linha/coluna com as razões, folha vira painel.
-    fn layout_element(&self, layout: &Layout, cx: &Context<Self>) -> AnyElement {
+    fn layout_element(&mut self, layout: &Layout, cx: &Context<Self>) -> AnyElement {
         match layout {
             Layout::Pane(pane) => self.pane_element(pane, cx),
             Layout::Split(split) => {
@@ -576,7 +648,7 @@ impl Root {
         }
     }
 
-    fn pane_element(&self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
+    fn pane_element(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
         let focused = self.state.focused == Some(pane.id);
         let pane_id = pane.id;
 
@@ -635,25 +707,7 @@ impl Root {
             .border_1()
             .border_color(border)
             .child(tab_strip(tabs, actions))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .text_color(rgb(theme::TEXT_MUTED))
-                    .child(match pane.selected_tab() {
-                        Some(tab) => format!("{} · terminal em breve", tab.title),
-                        None => "painel vazio".to_owned(),
-                    })
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.dispatch(Event::FocusPane(pane_id), cx);
-                        }),
-                    ),
-            )
+            .child(self.pane_content(pane, cx))
             .into_any_element()
     }
 }
@@ -684,6 +738,86 @@ pub fn open(cx: &mut App) {
         },
     )
     .expect("falha ao abrir a janela principal");
+}
+
+impl Root {
+    fn pane_content(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
+        let pane_id = pane.id;
+        let focus = cx.listener(move |this, _, _, cx| {
+            this.dispatch(Event::FocusPane(pane_id), cx);
+        });
+
+        let content = match pane.selected {
+            Some(tab) => {
+                let terminal = self.terminal_for(tab);
+                let grid = terminal.grid();
+                terminal_view(&grid).into_any_element()
+            }
+            None => div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child("painel vazio")
+                .into_any_element(),
+        };
+
+        div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .bg(rgb(theme::TERMINAL_BG))
+            .on_mouse_down(gpui::MouseButton::Left, focus)
+            .child(content)
+            .into_any_element()
+    }
+}
+
+/// Traduz a tecla em bytes para o shell (`libghostty-vt` faria isso; versão mínima por agora).
+fn key_to_bytes(keystroke: &gpui::Keystroke) -> Option<Vec<u8>> {
+    let control = keystroke.modifiers.control;
+
+    // Combos com ação do app não vão para o shell.
+    if control && matches!(keystroke.key.as_str(), "t" | "w" | "d" | "tab") {
+        return None;
+    }
+
+    let sequence = match keystroke.key.as_str() {
+        "enter" => Some(b"\r".to_vec()),
+        "tab" => Some(b"\t".to_vec()),
+        "backspace" => Some(b"\x7f".to_vec()),
+        "escape" => Some(b"\x1b".to_vec()),
+        "up" => Some(b"\x1b[A".to_vec()),
+        "down" => Some(b"\x1b[B".to_vec()),
+        "right" => Some(b"\x1b[C".to_vec()),
+        "left" => Some(b"\x1b[D".to_vec()),
+        "home" => Some(b"\x1b[H".to_vec()),
+        "end" => Some(b"\x1b[F".to_vec()),
+        "delete" => Some(b"\x1b[3~".to_vec()),
+        _ => None,
+    };
+
+    if sequence.is_some() {
+        return sequence;
+    }
+
+    let text = keystroke.key_char.clone().or_else(|| {
+        let key = keystroke.key.as_str();
+        (key.chars().count() == 1).then(|| key.to_owned())
+    })?;
+
+    if control {
+        let byte = text.as_bytes().first().copied()?;
+        if byte.is_ascii_alphabetic() {
+            return Some(vec![byte.to_ascii_lowercase() & 0x1f]);
+        }
+        return None;
+    }
+
+    Some(text.into_bytes())
 }
 
 /// Base padrão das worktrees criadas pelo app (`~/.arapua/repos`).

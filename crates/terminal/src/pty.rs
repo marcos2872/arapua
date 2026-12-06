@@ -1,0 +1,158 @@
+//! Shell rodando numa PTY do sistema.
+
+use std::{
+    io::{Read, Write},
+    sync::mpsc::{Receiver, channel},
+    thread,
+};
+
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+use crate::anyhow_like::Result;
+
+/// Shell numa PTY, com a leitura acontecendo numa thread própria.
+pub struct Session {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn Write + Send>,
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    rx: Receiver<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session").finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// Sobe o shell padrão do usuário (`$SHELL`, senão `/bin/sh`) no diretório dado.
+    pub fn spawn(cols: u16, rows: u16, cwd: Option<&std::path::Path>) -> Result<Self> {
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+
+        let pair = native_pty_system().openpty(size)?;
+
+        let mut command = CommandBuilder::new(shell());
+        command.env("TERM", "xterm-256color");
+        if let Some(cwd) = cwd {
+            command.cwd(cwd);
+        }
+
+        let child = pair.slave.spawn_command(command)?;
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader()?;
+        let writer = pair.master.take_writer()?;
+
+        // A leitura bloqueia; a thread termina quando a PTY fecha (EOF ou erro).
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if tx.send(buffer[..read].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            master: pair.master,
+            writer,
+            child,
+            rx,
+        })
+    }
+
+    /// Escreve no shell.
+    pub fn write(&mut self, bytes: &[u8]) {
+        self.writer.write_all(bytes).ok();
+        self.writer.flush().ok();
+    }
+
+    /// Avisa a PTY e o shell do novo tamanho.
+    pub fn resize(&self, cols: u16, rows: u16) {
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .ok();
+    }
+
+    /// Bytes que o shell escreveu desde a última chamada.
+    pub fn try_recv(&self) -> Option<Vec<u8>> {
+        self.rx.try_recv().ok()
+    }
+
+    /// Mata o shell.
+    pub fn kill(&mut self) {
+        self.child.kill().ok();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// Shell do usuário, com fallback para `/bin/sh`.
+fn shell() -> String {
+    std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn read_until(session: &Session, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut collected = Vec::new();
+
+        while Instant::now() < deadline {
+            if let Some(bytes) = session.try_recv() {
+                collected.extend(bytes);
+                let text = String::from_utf8_lossy(&collected);
+                if text.contains(needle) {
+                    return text.into_owned();
+                }
+            } else {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        String::from_utf8_lossy(&collected).into_owned()
+    }
+
+    #[test]
+    fn shell_roda_e_responde_ao_comando() {
+        let mut session = Session::spawn(80, 24, None).expect("abrir PTY");
+
+        session.write(b"echo arapua-ok\n");
+
+        let output = read_until(&session, "arapua-ok");
+        assert!(output.contains("arapua-ok"), "saída: {output:?}");
+    }
+
+    #[test]
+    fn resize_nao_quebra_a_sessao() {
+        let mut session = Session::spawn(80, 24, None).expect("abrir PTY");
+        session.resize(120, 40);
+        session.write(b"echo depois-do-resize\n");
+
+        let output = read_until(&session, "depois-do-resize");
+        assert!(output.contains("depois-do-resize"));
+    }
+}
