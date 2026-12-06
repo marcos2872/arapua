@@ -50,7 +50,7 @@ use crate::{
         icon_button::{icon_button, icon_button_tinted, icon_button_with_hint},
         menu::{MenuAction, menu},
         notifications as notificacoes_ui,
-        settings::{Section, SettingsAction, SettingsProps, settings_screen},
+        settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::status_bar,
         tab::tab,
@@ -192,6 +192,8 @@ pub struct Root {
     ultima_varredura: Option<Instant>,
     /// Sweep de boot rodando numa thread.
     varredura: Option<std::sync::mpsc::Receiver<Vec<u32>>>,
+    /// Agentes nesta máquina e o estado de cada integração (tela de Ajustes).
+    agentes: Vec<AgentRow>,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -303,6 +305,7 @@ impl Root {
             notificacoes_popover: None,
             ultima_varredura: None,
             varredura: None,
+            agentes: linhas_de_agentes(),
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -446,6 +449,13 @@ impl Root {
                     editing_path: false,
                     capturing: None,
                 });
+            }
+            Ok("agentes") => {
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Agentes,
+                    editing_path: false,
+                    capturing: None,
+                })
             }
             Ok("terminal") => {
                 root.overlay = Some(Overlay::Settings {
@@ -2335,7 +2345,32 @@ impl Root {
                 self.save_settings();
                 self.end_capture(cx);
             }
+            SettingsAction::InstalarAgente(nome) => {
+                if let Err(erro) = crate::agente::instalar_agente(nome) {
+                    self.state.last_error = Some(erro);
+                } else {
+                    crate::log_info!("integração do {nome} instalada");
+                }
+                self.recarregar_agentes(cx);
+            }
+            SettingsAction::RemoverAgente(nome) => {
+                if let Err(erro) = crate::agente::remover_agente(nome) {
+                    self.state.last_error = Some(erro);
+                } else {
+                    crate::log_info!("integração do {nome} removida");
+                }
+                self.recarregar_agentes(cx);
+            }
+            SettingsAction::RecarregarAgentes => {
+                self.recarregar_agentes(cx);
+            }
         }
+    }
+
+    /// Relê o disco: quais agentes existem e o que já está instalado.
+    fn recarregar_agentes(&mut self, cx: &mut Context<Self>) {
+        self.agentes = linhas_de_agentes();
+        cx.notify();
     }
 
     /// A tela de Configurações com o estado atual.
@@ -2367,6 +2402,7 @@ impl Root {
                 log_scroll: &self.log_scroll,
                 shortcuts: &self.settings.shortcuts,
                 capturing,
+                agentes: &self.agentes,
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -3580,6 +3616,21 @@ fn proxima_gravacao(agora: Instant, primeiro: Instant) -> Instant {
 }
 
 /// Caminhos dos repositórios abertos, na ordem da sidebar.
+/// As linhas da seção `agentes` da tela de Ajustes.
+fn linhas_de_agentes() -> Vec<AgentRow> {
+    crate::agente::situacoes()
+        .into_iter()
+        .map(|situacao| AgentRow {
+            nome: situacao.nome,
+            mecanismo: situacao.mecanismo,
+            estado: situacao.estado_nome(),
+            instalado: situacao.instalado(),
+            arquivo: situacao.arquivo,
+            presente: situacao.presente,
+        })
+        .collect()
+}
+
 /// Hora relativa curta para a lista de notificações.
 fn hora_relativa(quando: Instant) -> String {
     let segundos = quando.elapsed().as_secs();

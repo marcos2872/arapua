@@ -33,13 +33,21 @@ pub enum Section {
     Atalhos,
     /// Paleta, fonte e caminho do terminal.
     Terminal,
+    /// Agentes de código: instalar/remover a integração de cada um.
+    Agentes,
     /// Ferramentas de desenvolvimento: medição de quadro e registro de eventos.
     Dev,
 }
 
 impl Section {
     /// Todas as seções, na ordem da navegação.
-    pub const ALL: [Self; 4] = [Self::Geral, Self::Atalhos, Self::Terminal, Self::Dev];
+    pub const ALL: [Self; 5] = [
+        Self::Geral,
+        Self::Atalhos,
+        Self::Terminal,
+        Self::Agentes,
+        Self::Dev,
+    ];
 
     /// Rótulo na navegação.
     #[must_use]
@@ -48,6 +56,7 @@ impl Section {
             Self::Geral => "geral",
             Self::Atalhos => "atalhos",
             Self::Terminal => "terminal",
+            Self::Agentes => "agentes",
             Self::Dev => "dev",
         }
     }
@@ -82,6 +91,29 @@ pub enum SettingsAction {
     ResetShortcut(Shortcut),
     /// Volta todos os atalhos ao padrão.
     ResetShortcuts,
+    /// Instala a integração do agente.
+    InstalarAgente(&'static str),
+    /// Remove a integração do agente.
+    RemoverAgente(&'static str),
+    /// Relê o `PATH` e as pastas de config (identificação dos agentes).
+    RecarregarAgentes,
+}
+
+/// Uma linha da seção `agentes`, com o texto já resolvido pelo app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    /// Id do agente (`claude`, `codex`, …).
+    pub nome: &'static str,
+    /// `hooks` ou `plugin`.
+    pub mecanismo: &'static str,
+    /// Onde a integração mora (ou vazio quando não há `HOME`).
+    pub arquivo: String,
+    /// `instalado`, `desatualizado` ou `ausente`.
+    pub estado: &'static str,
+    /// Já tem a nossa integração (o botão vira "desinstalar").
+    pub instalado: bool,
+    /// O agente existe nesta máquina (`PATH` ou pasta de config).
+    pub presente: bool,
 }
 
 /// Estado da tela, pronto para desenhar.
@@ -113,6 +145,8 @@ pub struct SettingsProps<'a> {
     pub shortcuts: &'a Shortcuts,
     /// Atalho esperando a combinação.
     pub capturing: Option<Shortcut>,
+    /// Agentes e o estado de cada integração.
+    pub agentes: &'a [AgentRow],
 }
 
 /// Desenha a tela inteira (sem barra de título nem de status: quem monta é o `Root`).
@@ -221,7 +255,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "tema",
                 "tema",
                 segment.into_any_element(),
-                Some("escuro, claro ou seguindo o sistema"),
+                Some("escuro, claro ou seguindo o sistema".into()),
             ));
 
             let minus = {
@@ -251,7 +285,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     plus,
                 )
                 .into_any_element(),
-                Some("barra, sidebar e esta tela (o terminal tem a fonte dele)"),
+                Some("barra, sidebar e esta tela (o terminal tem a fonte dele)".into()),
             ));
         }
         Section::Atalhos => {
@@ -310,7 +344,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     shortcut.name(),
                     shortcut.label(),
                     control.into_any_element(),
-                    capturing.then_some("aperte a combinação: Esc cancela"),
+                    capturing.then_some("aperte a combinação: Esc cancela".into()),
                 ));
             }
 
@@ -351,7 +385,9 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                         }
                         lista.into_any_element()
                     },
-                    Some("vale para o que já está na tela e para o que for desenhado depois"),
+                    Some(
+                        "vale para o que já está na tela e para o que for desenhado depois".into(),
+                    ),
                 ));
 
             let minus = {
@@ -381,7 +417,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     plus,
                 )
                 .into_any_element(),
-                Some("vale para o terminal e para o Ctrl+= / Ctrl+-"),
+                Some("vale para o terminal e para o Ctrl+= / Ctrl+-".into()),
             ));
 
             let focus = {
@@ -396,8 +432,108 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "caminho",
                 "caminho padrão",
                 field(palette, props.default_path, props.editing_path, focus).into_any_element(),
-                Some("onde o shell abre quando não há worktree; Enter confirma, Esc sai"),
+                Some("onde o shell abre quando não há worktree; Enter confirma, Esc sai".into()),
             ));
+        }
+        Section::Agentes => {
+            column = column.child(section_title(palette, Section::Agentes));
+
+            let recarregar = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::RecarregarAgentes, window, cx)
+                }
+            };
+
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(choice(
+                        palette,
+                        "agentes-recarregar",
+                        "recarregar identificação",
+                        false,
+                        recarregar,
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child("relê o PATH e as pastas de configuração dos agentes"),
+                    ),
+            );
+
+            for agente in props.agentes {
+                let disponivel = if agente.presente {
+                    format!("{} · {}", agente.mecanismo, agente.arquivo)
+                } else {
+                    format!("{} · não encontrado nesta máquina", agente.mecanismo)
+                };
+
+                let cor = match agente.estado {
+                    "instalado" => palette.success,
+                    "desatualizado" => palette.warning,
+                    _ => palette.text_muted,
+                };
+
+                let estado = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_xs().text_color(rgb(cor)).child(agente.estado))
+                    .child(if agente.instalado {
+                        let nome = agente.nome;
+                        let acao = {
+                            let on_action = on_action.clone();
+                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                on_action(SettingsAction::RemoverAgente(nome), window, cx)
+                            }
+                        };
+                        choice(
+                            palette,
+                            format!("agente-desinstalar-{}", agente.nome),
+                            "desinstalar",
+                            false,
+                            acao,
+                        )
+                        .into_any_element()
+                    } else {
+                        let nome = agente.nome;
+                        let acao = {
+                            let on_action = on_action.clone();
+                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                on_action(SettingsAction::InstalarAgente(nome), window, cx)
+                            }
+                        };
+                        choice(
+                            palette,
+                            format!("agente-instalar-{}", agente.nome),
+                            "instalar",
+                            true,
+                            acao,
+                        )
+                        .into_any_element()
+                    });
+
+                column = column.child(row(
+                    palette,
+                    format!("agente-{}", agente.nome),
+                    agente.nome,
+                    estado.into_any_element(),
+                    Some(disponivel.into()),
+                ));
+            }
+
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child("o hook escreve no tty do agente; nada é instalado sem este botão"),
+            );
         }
         Section::Dev => {
             column = column.child(section_title(palette, Section::Dev));
@@ -421,7 +557,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "fps",
                 "mostrar fps",
                 fps.into_any_element(),
-                Some("fps e tempo de quadro na barra de status"),
+                Some("fps e tempo de quadro na barra de status".into()),
             ));
 
             let mut filtro = segmented("log-filtro");
@@ -458,7 +594,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .child(filtro)
                     .child(choice(palette, "log-limpar", "limpar", false, limpar))
                     .into_any_element(),
-                Some("tudo que o app registra desde o início desta sessão"),
+                Some("tudo que o app registra desde o início desta sessão".into()),
             ));
 
             column = column.child(
@@ -631,12 +767,14 @@ fn section_title(palette: &Palette, section: Section) -> impl IntoElement {
 /// Uma linha: rótulo à esquerda, controle à direita e dica embaixo.
 fn row(
     palette: &Palette,
-    key: &'static str,
-    label: &'static str,
+    key: impl Into<gpui::SharedString>,
+    label: impl Into<gpui::SharedString>,
     control: impl IntoElement + 'static,
-    hint: Option<&'static str>,
+    hint: Option<gpui::SharedString>,
 ) -> impl IntoElement {
     let palette = *palette;
+    let key: gpui::SharedString = key.into();
+    let label: gpui::SharedString = label.into();
 
     let mut value = div()
         .flex()
@@ -951,7 +1089,7 @@ mod tests {
     fn secoes_tem_rotulo_e_ordem_estavel() {
         assert_eq!(
             Section::ALL.map(Section::label),
-            ["geral", "atalhos", "terminal", "dev"]
+            ["geral", "atalhos", "terminal", "agentes", "dev"]
         );
         assert_eq!(Section::default(), Section::Geral);
     }

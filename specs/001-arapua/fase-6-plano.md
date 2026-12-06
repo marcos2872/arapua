@@ -45,7 +45,7 @@ O que fecha as quatro tarefas:
 | Instalador | `arapua agents list\|install\|remove` no `main.rs`, **antes** do GPUI | Não é ação de socket (mexe em arquivo de terceiro) e não pode subir a janela. Mesmo padrão do `arapua socket` |
 | Quatro agentes, dois mecanismos | **JSON com hooks por evento** (Claude, Codex) e **arquivo inteiro nosso** (OpenCode, Pi) | `03` §5.1 já separa hooks de plugin/extensão. Onde o agente lê JSON, `persistence::agentes` faz o merge tolerante; onde ele lê módulo JS/TS, o arquivo é só nosso e o `remove` apaga |
 | Arquivos de hook | `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.config/opencode/plugins/arapua.ts`, `~/.pi/agent/extensions/arapua.ts` | São os caminhos que cada agente carrega. TOML (`~/.codex/config.toml` → `notify`) exigiria parser novo; o `hooks.json` do Codex tem a mesma forma do Claude. No OpenCode, `plugin/` (V1) e `plugins/` (V2) existem: o instalador usa o diretório que já existir |
-| UI de instalação | só o CLI nesta fase (a seção `developer` dos Ajustes é T604) | Evita construir a tela de Ajustes pela metade |
+| UI de instalação | CLI (`arapua agents`) **e** a seção `agentes` em Configurações: lista os quatro com presença na máquina, estado da integração, botão de instalar/desinstalar por linha e "recarregar identificação" | O instalador já existia; a seção é a mesma função (`agente::situacoes`/`instalar_agente`/`remover_agente`), só com clique em vez de terminal. O resto da T604 continua fora |
 | Atalho de jump-to-unread | `Ctrl+Alt+U` (padrão), não `Ctrl+Shift+U` | O backend Wayland não reporta `Shift` no chord (`AGENTS.md`); `02` §9 pede `⇧⌘U` — troca registrada em §9 |
 
 ## 3. Contratos desta fase
@@ -485,7 +485,8 @@ seção `ativas` e popover. O que mudou em relação ao plano:
 
 ## 11. Fora desta fase
 
-- Tela de Ajustes `developer` (estado das integrações, botão instalar/remover) — T604.
+- O resto da T604: seções `geral`/`notificações`/`worktrees` da spec, grade de capacidades por
+  agente e pastas de config customizadas na tela.
 - Notificação de sistema (D-Bus/`notify-send`), som, "mover worktree notificado ao topo", contador na
   bandeja/hotkey global — fase 8.
 - Inspetor de notificações completo (filtros, agrupamento por worktree, escopo) — T602.

@@ -117,6 +117,7 @@ commits): [fase-6-plano.md](fase-6-plano.md).
 - [ ] **T602** Inspetores (git/PR, arquivos, notificações)
 - [ ] **T603** Scripts (setup, run, archive, delete) com env vars
 - [ ] **T604** Janela de Ajustes (atalhos customizáveis já entregues em T257)
+  (seção `agentes` — instalar/desinstalar/recarregar por agente — entregue junto da fase 6)
 
 ## Fase 8 — Forges
 

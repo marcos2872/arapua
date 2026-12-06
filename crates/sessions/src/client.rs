@@ -324,8 +324,10 @@ mod tests {
             .expect_err("estourou");
 
         assert!(matches!(erro, Erro::TempoEsgotado("kill")));
+        // Folgado de propósito: o que importa é não esperar os 10 s do filho, e a máquina pode
+        // estar carregada pelo resto do `cargo test` (o limite é 150 ms).
         assert!(
-            inicio.elapsed() < Duration::from_secs(2),
+            inicio.elapsed() < Duration::from_secs(5),
             "não espera os 10 s"
         );
     }

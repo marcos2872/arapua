@@ -223,6 +223,11 @@ o hook do agente, instalado por agente:
 | OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS |
 | Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
 
+O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com o estado de cada
+integração (`instalado`/`desatualizado`/`ausente`), um botão de instalar/desinstalar por linha e o
+botão **recarregar identificação**, que relê o `PATH` e as pastas de config. Para screenshot sem
+clique: `ARAPUA_UI_DEMO_OVERLAY=agentes make dev`.
+
 Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arapua-managed-hook`):
 é por ele que a instalação é podável e o `remove` não toca no que é de terceiro. O script emissor
 fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o

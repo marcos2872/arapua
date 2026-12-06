@@ -163,7 +163,9 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   processo: quatro fontes, carrinho de 0,5 s entre `OSC 9` e notify rico, retenção por worktree,
   lido/não lido). `Root::sinal` é a única tradução `sessions::Evento` → `Event`, usada pela aba viva
   e pela dormente. Badge, seção `ativas` e popover ficam em `ui/agent_badge` e `ui/notifications`.
-- **Hooks de agente**: `arapua agents list|install|remove` (em `main.rs`, antes do GPUI) escreve o
+- **Hooks de agente**: a mesma instalação aparece em Configurações → `agentes` (seção
+  `Section::Agentes`), com estado por agente e botão de instalar/desinstalar; `arapua agents
+  list|install|remove` (em `main.rs`, antes do GPUI) escreve o
   script em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e instala em Claude/Codex (JSON com hooks,
   podável pelo marcador `arapua-managed-hook`) e em OpenCode/Pi (módulo TS nosso). O hook escreve no
   **tty do processo pai**, nunca em stdout.

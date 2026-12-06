@@ -205,6 +205,45 @@ enum Mecanismo {
     Modulo(&'static str),
 }
 
+impl Mecanismo {
+    /// Texto curto para a tela de Ajustes.
+    fn rotulo(self) -> &'static str {
+        match self {
+            Self::Hooks => "hooks",
+            Self::Modulo(_) => "plugin",
+        }
+    }
+}
+
+/// Situação de um agente: o que existe na máquina e o que é nosso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Situacao {
+    /// Id do agente (`claude`, `codex`, `opencode`, `pi`).
+    pub nome: &'static str,
+    /// Onde vive a integração, por extenso (para a dica da tela).
+    pub arquivo: String,
+    /// Mecanismo (`hooks` ou `plugin`).
+    pub mecanismo: &'static str,
+    /// O binário está no `PATH` ou a pasta de config existe.
+    pub presente: bool,
+    /// Nós já estamos instalados nele?
+    pub estado: EstadoDeHook,
+}
+
+impl Situacao {
+    /// Nome do estado (`instalado`, `desatualizado`, `ausente`).
+    #[must_use]
+    pub fn estado_nome(&self) -> &'static str {
+        nome_do_estado(self.estado)
+    }
+
+    /// Já tem a nossa integração (instalada ou desatualizada).
+    #[must_use]
+    pub fn instalado(&self) -> bool {
+        self.estado != EstadoDeHook::Ausente
+    }
+}
+
 /// Eventos instalados no Claude (`~/.claude/settings.json`).
 const ALVOS_CLAUDE: [Alvo; 5] = [
     Alvo {
@@ -291,11 +330,36 @@ fn opencode_plugins(config: &Path) -> PathBuf {
     }
 }
 
-/// As quatro integrações, com os caminhos resolvidos.
-fn integracoes(home: &Path) -> Vec<Integracao> {
-    let config = persistence::Bases::do_ambiente()
+/// Raiz de configuração XDG (ou `~/.config`).
+fn config_root(home: &Path) -> PathBuf {
+    persistence::Bases::do_ambiente()
         .map(|bases| bases.config)
-        .unwrap_or_else(|| home.join(".config"));
+        .unwrap_or_else(|| home.join(".config"))
+}
+
+/// O binário do agente está no `PATH`? (é o que separa "instalado na máquina" de "só a config")
+fn no_path(binario: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    let Some(path) = path else {
+        return false;
+    };
+
+    std::env::split_paths(path).any(|dir| dir.join(binario).is_file())
+}
+
+/// Pasta de configuração de cada agente, relativa ao home/XDG.
+fn pasta_de_config(nome: &str, home: &Path, config: &Path) -> PathBuf {
+    match nome {
+        "claude" => home.join(".claude"),
+        "codex" => home.join(".codex"),
+        "opencode" => config.join("opencode"),
+        _ => home.join(".pi").join("agent"),
+    }
+}
+
+/// As quatro integrações, com os caminhos resolvidos.
+fn integracoes(home: &Path, config: &Path) -> Vec<Integracao> {
+    let home = home.to_path_buf();
+    let config = config.to_path_buf();
 
     vec![
         Integracao {
@@ -409,6 +473,100 @@ fn nome_do_estado(estado: EstadoDeHook) -> &'static str {
     }
 }
 
+/// Situação dos quatro agentes, lida do disco (e do `PATH`).
+///
+/// É o que a tela de Ajustes mostra e o que o botão "recarregar" refaz.
+#[must_use]
+pub fn situacoes() -> Vec<Situacao> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let config = config_root(&home);
+    let path = std::env::var_os("PATH");
+
+    situacoes_de(&home, &config, path.as_deref())
+}
+
+/// Mesma leitura, com as raízes já resolvidas (testável sem mexer no ambiente).
+#[must_use]
+pub fn situacoes_de(home: &Path, config: &Path, path: Option<&std::ffi::OsStr>) -> Vec<Situacao> {
+    let Some(script) = script() else {
+        return Vec::new();
+    };
+
+    integracoes(home, config)
+        .into_iter()
+        .map(|integracao| Situacao {
+            nome: integracao.nome,
+            arquivo: integracao.arquivo.display().to_string(),
+            mecanismo: integracao.mecanismo.rotulo(),
+            presente: no_path(integracao.nome, path)
+                || pasta_de_config(integracao.nome, home, config).is_dir(),
+            estado: estado(&integracao, &script),
+        })
+        .collect()
+}
+
+/// Instala a integração de um agente (script + arquivo + `agents.json`).
+pub fn instalar_agente(nome: &str) -> Result<(), String> {
+    let (home, config, script, integracao) = alvo(nome)?;
+
+    let _ = (home, config);
+    instalar_script(&script)?;
+    instalar(&integracao, &script)?;
+
+    let mut registro = registro();
+    registro.instalar(integracao.nome, None);
+    salvar_registro(&registro)
+}
+
+/// Remove o que é nosso de um agente (o resto do arquivo fica).
+pub fn remover_agente(nome: &str) -> Result<(), String> {
+    let (_, _, _, integracao) = alvo(nome)?;
+
+    remover(&integracao)?;
+
+    let mut registro = registro();
+    registro.remover(integracao.nome);
+    salvar_registro(&registro)
+}
+
+/// Home, raiz de config, script e integração de um agente — o que instalar/remover precisam.
+fn alvo(nome: &str) -> Result<(PathBuf, PathBuf, PathBuf, Integracao), String> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Err("sem HOME não dá para achar a configuração dos agentes".to_owned());
+    };
+    let config = config_root(&home);
+
+    let Some(script) = script() else {
+        return Err("sem XDG_DATA_HOME/HOME não dá para gravar o script do hook".to_owned());
+    };
+
+    integracoes(&home, &config)
+        .into_iter()
+        .find(|integracao| integracao.nome == nome)
+        .map(|integracao| (home.clone(), config.clone(), script.clone(), integracao))
+        .ok_or_else(|| {
+            format!(
+                "agente desconhecido: {nome} (use um de {})",
+                AGENTES.join(", ")
+            )
+        })
+}
+
+/// Registro do `agents.json`, já carregado.
+fn registro() -> persistence::Agentes {
+    persistence::Agentes::caminho()
+        .map(|caminho| persistence::Agentes::carregar_de(&caminho))
+        .unwrap_or_default()
+}
+
+fn salvar_registro(registro: &persistence::Agentes) -> Result<(), String> {
+    registro
+        .salvar()
+        .map_err(|erro| format!("agents.json não pôde ser gravado: {erro}"))
+}
+
 /// `arapua agents list|install|remove [agente|todos]`.
 pub fn cli(args: &[String]) -> i32 {
     let subcomando = args.first().map(String::as_str).unwrap_or("list");
@@ -423,7 +581,7 @@ pub fn cli(args: &[String]) -> i32 {
         return 1;
     };
 
-    let integracoes = integracoes(&home);
+    let integracoes = integracoes(&home, &config_root(&home));
     let escolhidas: Vec<&Integracao> = match args.get(1).map(String::as_str) {
         None | Some("todos") => integracoes.iter().collect(),
         Some(nome) => match integracoes
@@ -441,9 +599,7 @@ pub fn cli(args: &[String]) -> i32 {
         },
     };
 
-    let mut registro = persistence::Agentes::caminho()
-        .map(|caminho| persistence::Agentes::carregar_de(&caminho))
-        .unwrap_or_default();
+    let mut registro = registro();
 
     let resultado = match subcomando {
         "list" => {
@@ -508,14 +664,16 @@ pub fn cli(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{AGENTES, EXTENSAO_PI, PLUGIN_OPENCODE, SCRIPT, integracoes, opencode_plugins};
+    use super::{
+        AGENTES, EXTENSAO_PI, PLUGIN_OPENCODE, SCRIPT, integracoes, opencode_plugins, situacoes_de,
+    };
     use persistence::agentes::ASSINATURA;
     use std::path::Path;
 
     #[test]
     fn os_quatro_agentes_tem_destino() {
         let home = Path::new("/home/ana");
-        let lista = integracoes(home);
+        let lista = integracoes(home, &home.join(".config"));
 
         let nomes: Vec<&str> = lista.iter().map(|integracao| integracao.nome).collect();
         assert_eq!(nomes, AGENTES.to_vec());
@@ -541,6 +699,48 @@ mod tests {
         assert!(SCRIPT.contains("ps -o tty= -p"));
         assert!(PLUGIN_OPENCODE.contains("3008"));
         assert!(EXTENSAO_PI.contains("agent_start"));
+    }
+
+    #[test]
+    fn situacao_ve_presenca_na_maquina_e_o_que_e_nosso() {
+        let temp = tempfile::tempdir().expect("dir");
+        let home = temp.path();
+        let config = home.join(".config");
+
+        // Claude: pasta de config existe e o nosso comando está instalado.
+        let claude = home.join(".claude");
+        std::fs::create_dir_all(&claude).expect("dir");
+        let script = super::script().expect("script");
+        let alvos = super::ALVOS_CLAUDE;
+        let instalado =
+            persistence::agentes::instalar_hooks("", &script, &alvos).expect("instalar");
+        std::fs::write(claude.join("settings.json"), instalado).expect("gravar");
+
+        // Pi: só o binário no PATH.
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).expect("dir");
+        std::fs::write(bin.join("pi"), "").expect("binário");
+        let path = std::env::join_paths([bin]).expect("PATH");
+
+        let situacoes = situacoes_de(home, &config, Some(path.as_os_str()));
+        let de = |nome: &str| {
+            situacoes
+                .iter()
+                .find(|situacao| situacao.nome == nome)
+                .expect("agente")
+        };
+
+        assert!(de("claude").presente, "pasta de config conta como presente");
+        assert!(de("claude").instalado());
+        assert_eq!(de("claude").estado_nome(), "instalado");
+        assert!(de("claude").arquivo.ends_with(".claude/settings.json"));
+
+        assert!(de("pi").presente, "binário no PATH conta como presente");
+        assert!(!de("pi").instalado());
+
+        assert!(!de("codex").presente);
+        assert!(!de("opencode").presente);
+        assert_eq!(de("opencode").mecanismo, "plugin");
     }
 
     #[test]
