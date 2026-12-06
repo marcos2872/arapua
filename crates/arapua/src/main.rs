@@ -9,6 +9,7 @@
 
 mod about;
 mod actions;
+mod agente;
 mod app;
 mod assets;
 mod keymap;
@@ -19,6 +20,11 @@ mod ui;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // Instalador dos agentes: mexe em arquivo de terceiro, não fala com o socket nem abre janela.
+    if args.first().map(String::as_str) == Some("agents") {
+        std::process::exit(agente::cli(&args[1..]));
+    }
 
     // Um binário só: subcomando ou URL é o CLI (não toca no GPUI); sem argumento, a janela.
     if control::cli::e_comando(&args) {
