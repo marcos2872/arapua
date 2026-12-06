@@ -1,7 +1,8 @@
 # AGENTS.md
 
 Guia para agentes que trabalham neste repositório. Tudo aqui foi conferido no `Makefile`,
-`Cargo.toml` e nos arquivos citados — não há CI no projeto (`.github/` não existe).
+`Cargo.toml` e nos arquivos citados. O CI (`.github/workflows/ci.yml`) roda exatamente o
+`make check` em push para `main` e em PRs.
 
 ## Comandos
 
@@ -102,7 +103,7 @@ fica em `specs/001-arapua/tests.md`.
 - **Idioma**: nomes de código em inglês, domínio e comentários em português; mensagens de UI em
   pt-BR.
 - **Commits**: Conventional Commits em português (`tipo(escopo): resumo no presente`), corpo
-  explicando o porquê; um commit por assunto.
+  explicando o porquê; um commit por assunto. Guia de contribuição em `CONTRIBUTING.md`.
 - **Testes**: regra de negócio mora em `core-state`/`git-repo`/`terminal` e tem teste lá; UI é
   validada no app. Testes de git e de PTY usam `tempfile` e shell reais.
 - **Antes de mudar comportamento**, confira o documento correspondente em `specs/001-arapua/`:
