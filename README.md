@@ -2,6 +2,9 @@
 
 <img src="branding/arapua-icon.svg" alt="Marca do arapua" width="88" align="right">
 
+[![ci](https://github.com/marcos2872/arapua/actions/workflows/ci.yml/badge.svg)](https://github.com/marcos2872/arapua/actions/workflows/ci.yml)
+[![licença: MIT ou Apache-2.0](https://img.shields.io/badge/licen%C3%A7a-MIT%20ou%20Apache--2.0-blue.svg)](#licença)
+
 Um terminal nativo para **Linux**, em desenvolvimento, que organiza o trabalho de vários agentes
 de código (Claude Code, Codex, Copilot, OpenCode, Pi…) rodando em paralelo, cada um no seu próprio
 *git worktree*.
