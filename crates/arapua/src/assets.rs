@@ -28,6 +28,10 @@ const INFO: &[u8] = include_bytes!("../assets/icons/info.svg");
 const COG: &[u8] = include_bytes!("../assets/icons/cog.svg");
 const CHEVRON_LEFT: &[u8] = include_bytes!("../assets/icons/chevron-left.svg");
 const EXTERNAL_LINK: &[u8] = include_bytes!("../assets/icons/external-link.svg");
+const AGENT_CLAUDE: &[u8] = include_bytes!("../assets/icons/agent-claude.svg");
+const AGENT_CODEX: &[u8] = include_bytes!("../assets/icons/agent-codex.svg");
+const AGENT_OPENCODE: &[u8] = include_bytes!("../assets/icons/agent-opencode.svg");
+const AGENT_PI: &[u8] = include_bytes!("../assets/icons/agent-pi.svg");
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -49,6 +53,10 @@ impl AssetSource for Assets {
             "icons/cog.svg" => COG,
             "icons/chevron-left.svg" => CHEVRON_LEFT,
             "icons/external-link.svg" => EXTERNAL_LINK,
+            "icons/agent-claude.svg" => AGENT_CLAUDE,
+            "icons/agent-codex.svg" => AGENT_CODEX,
+            "icons/agent-opencode.svg" => AGENT_OPENCODE,
+            "icons/agent-pi.svg" => AGENT_PI,
             _ => return Ok(None),
         };
 

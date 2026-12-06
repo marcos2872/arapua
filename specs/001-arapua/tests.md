@@ -101,13 +101,14 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 52 testes)
+## arapua (binário, 53 testes)
 
 | Funcionalidade | Teste |
 |---|---|
 | Chaves de agente e notificação ida e volta; retenção inválida cai no padrão e `0` é ilimitado | `settings::tests::{chaves_de_agente_e_notificacao_vao_e_voltem, retencao_invalida_cai_no_padrao_e_zero_e_ilimitado}` |
 | Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate, OpenCode escolhe `plugin/`/`plugins/` | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_gate, opencode_usa_o_diretorio_que_existe}` |
 | Tela de agentes: presença na máquina (`PATH` ou pasta de config) e estado da integração | `agente::tests::situacao_ve_presenca_na_maquina_e_o_que_e_nosso` |
+| Marca de cada agente existe no `AssetSource`; agente sem marca não inventa ícone | `ui::icon::tests::marca_de_cada_agente_tem_asset` |
 | Todo atalho padrão é um chord válido, sem repetição, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |

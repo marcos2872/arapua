@@ -13,7 +13,10 @@ use core_state::agente::{Agente, Presenca};
 
 use crate::{
     theme::{self, Palette},
-    ui::tooltip,
+    ui::{
+        icon::{IconName, icon},
+        tooltip,
+    },
 };
 
 /// Cor do estado (só da paleta).
@@ -78,9 +81,11 @@ pub fn marca(
         .text_color(rgb(palette.background))
         .tooltip(tooltip::hint(dica, *palette));
 
-    match inicial {
+    match (IconName::do_agente(&agente.id), inicial) {
+        // Marca do agente, na cor do fundo do chip (o chip já carrega o estado).
+        (Some(marca), _) => chip.child(icon(marca, 10.0, rgb(palette.background))),
         // `OSC 7501` não diz qual agente falou: o registro vira ponto de estado.
-        None => chip,
-        Some(inicial) => chip.child(inicial),
+        (None, None) => chip,
+        (None, Some(inicial)) => chip.child(inicial),
     }
 }

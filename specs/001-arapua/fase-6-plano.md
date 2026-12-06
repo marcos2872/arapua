@@ -33,7 +33,7 @@ O que fecha as quatro tarefas:
 | Direção da dependência | `terminal` passa a depender de `sessions` (que não tem dependências) | Reusa um scanner já testado; o contrário puxaria `portable-pty` para dentro de `sessions`. Registrado em §10 e no `AGENTS.md` |
 | Onde mora o parser do payload | `core-state::agente` (puro) | Gramática e regras (evento desconhecido, base64, limites, `error` pegajoso) são domínio testável sem I/O |
 | `OSC 7501` não identifica agente | registro com `id` vazio; a UI desenha **ponto de estado**, não marca de agente | O `program_status` é do "programa" (`05` §4.2), não de um agente nomeado. Evita inventar um id |
-| Marca do agente | **chip com a inicial** do id, colorido pelo estado | Não há asset de marca no repo (`assets/icons/` tem 17 ícones genéricos) e desenhar marca de terceiro não paga o custo. Desvio de `02` §5.5 registrado em §9 |
+| Marca do agente | **marca de cada agente** em `assets/icons/agent-*.svg` (simple-icons CC0 e lobe-icons MIT, normalizadas para 24×24 monocromático), tingida pelo estado no chip de 14 px | `02` §5.5 pede marca por agente; os arquivos e a licença estão em `assets/icons/LEIA-ME.md` |
 | Estado "reconhecido" em vez de apagar | `Agente { estado, reconhecido }`: focar a superfície marca `reconhecido`, o estado de origem fica | `05` §4.2 exige guardar o estado de origem do `blocked` (o programa continua bloqueado) e FR-026 pede `error` pegajoso |
 | Presença no disco | `Tab.agents` em `state.json` (aditivo, `serde(default)`), gravado no **flush do quit** (`04` §2.3/§7) | Os agentes só emitem `session_start` uma vez por processo: sem persistir, todo relançamento perde o badge. Fora da assinatura de layout para não gravar a cada pulso de estado |
 | Notificações no disco | **não** — só memória do processo | `04` §2.3 não persiste notificação, e a retenção por worktree continua valendo dentro da sessão. Registrado em §10 |
@@ -450,7 +450,7 @@ seção `ativas` e popover. O que mudou em relação ao plano:
 | Silenciamento decidido só no `Root` | `Root` calcula e manda `silenciar: bool` no evento | sobra a regra pura em `core-state` (com teste), sem a crate de domínio conhecer foco de tela |
 | Abrir item do popover sem evento próprio | `Event::AbrirNotificacao(u64)` | `IrParaNaoLida` só serve para a mais recente; o clique precisa da escolhida |
 | Hover abre o popover | clique alterna (o cartão flutua fora da linha) | com o cartão ancorado à esquerda, o hover fecharia antes do mouse chegar nele |
-| Marca com asset por agente | chip de 14 px com a inicial | não há asset no repo; o estado é a informação |
+| Marca com asset por agente | **feito**: `agent-claude/codex/opencode/pi.svg` (simple-icons + lobe-icons), usados na lista e no chip do badge | primeiro ficou a inicial; com os SVGs embutidos o chip passou a mostrar a marca |
 | `Ctrl+Alt+U` para jump-to-unread | igual | Wayland não reporta `Shift` no chord (`AGENTS.md`) |
 | `notificationRetentionLimit` com `0` ilimitado | igual | `RETENCAO_OPCOES` valida o valor; fora da lista cai em 200 |
 

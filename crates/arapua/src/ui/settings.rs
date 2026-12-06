@@ -467,10 +467,14 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
             );
 
             for agente in props.agentes {
-                let disponivel = if agente.presente {
+                // Na máquina: onde o agente mora, ou o aviso de que ele não está aqui.
+                let local = if agente.presente {
                     format!("{} · {}", agente.mecanismo, agente.arquivo)
                 } else {
-                    format!("{} · não encontrado nesta máquina", agente.mecanismo)
+                    format!(
+                        "{} · não encontrado nesta máquina (instale o agente para integrar)",
+                        agente.mecanismo
+                    )
                 };
 
                 let cor = match agente.estado {
@@ -479,52 +483,70 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     _ => palette.text_muted,
                 };
 
+                let botao = if agente.instalado {
+                    let nome = agente.nome;
+                    let acao = {
+                        let on_action = on_action.clone();
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::RemoverAgente(nome), window, cx)
+                        }
+                    };
+                    choice(
+                        palette,
+                        format!("agente-desinstalar-{}", agente.nome),
+                        "desinstalar",
+                        false,
+                        acao,
+                    )
+                    .into_any_element()
+                } else if agente.presente {
+                    let nome = agente.nome;
+                    let acao = {
+                        let on_action = on_action.clone();
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::InstalarAgente(nome), window, cx)
+                        }
+                    };
+                    choice(
+                        palette,
+                        format!("agente-instalar-{}", agente.nome),
+                        "instalar",
+                        true,
+                        acao,
+                    )
+                    .into_any_element()
+                } else {
+                    // Sem o agente na máquina não há o que integrar: o botão fica desabilitado.
+                    choice_disabled(
+                        palette,
+                        format!("agente-instalar-{}", agente.nome),
+                        "instalar",
+                    )
+                    .into_any_element()
+                };
+
                 let estado = div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(div().text_xs().text_color(rgb(cor)).child(agente.estado))
-                    .child(if agente.instalado {
-                        let nome = agente.nome;
-                        let acao = {
-                            let on_action = on_action.clone();
-                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                on_action(SettingsAction::RemoverAgente(nome), window, cx)
-                            }
-                        };
-                        choice(
-                            palette,
-                            format!("agente-desinstalar-{}", agente.nome),
-                            "desinstalar",
-                            false,
-                            acao,
-                        )
-                        .into_any_element()
-                    } else {
-                        let nome = agente.nome;
-                        let acao = {
-                            let on_action = on_action.clone();
-                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                on_action(SettingsAction::InstalarAgente(nome), window, cx)
-                            }
-                        };
-                        choice(
-                            palette,
-                            format!("agente-instalar-{}", agente.nome),
-                            "instalar",
-                            true,
-                            acao,
-                        )
-                        .into_any_element()
-                    });
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(88.0))
+                            .text_xs()
+                            .text_color(rgb(cor))
+                            .child(agente.estado),
+                    )
+                    .child(botao);
 
-                column = column.child(row(
+                column = column.child(agent_row(
                     palette,
-                    format!("agente-{}", agente.nome),
                     agente.nome,
+                    agente.estado,
+                    agente.presente,
                     estado.into_any_element(),
-                    Some(disponivel.into()),
+                    local,
                 ));
             }
 
@@ -878,6 +900,99 @@ fn palette_preview(
                 .child(texto(cores[9], "- linha removida"))
                 .child(texto(palette.terminal_fg, "texto")),
         )
+}
+
+/// Linha de agente: marca do agente, nome e o controle à direita.
+fn agent_row(
+    palette: &Palette,
+    nome: &'static str,
+    estado: &'static str,
+    presente: bool,
+    control: AnyElement,
+    hint: String,
+) -> impl IntoElement {
+    let palette = *palette;
+    let cor = if estado == "instalado" {
+        palette.text
+    } else {
+        palette.text_muted
+    };
+
+    let titulo = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(match IconName::do_agente(nome) {
+            Some(icone) => icon(icone, 14.0, rgb(palette.text_muted)).into_any_element(),
+            None => div()
+                .size(px(14.0))
+                .rounded(px(3.0))
+                .bg(rgb(palette.surface_hover))
+                .into_any_element(),
+        })
+        .child(div().text_sm().text_color(rgb(cor)).child(nome));
+
+    div()
+        .id(ElementId::Name(format!("settings-agente-{nome}").into()))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        // Agente ausente fica apagado, mas continua legível (é informação, não erro).
+        .opacity(if presente { 1.0 } else { 0.7 })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(titulo)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child(hint),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(control),
+        )
+}
+
+/// Mesmo chip do `choice`, mas sem clique: o agente não está nesta máquina.
+fn choice_disabled(
+    palette: &Palette,
+    key: impl Into<gpui::SharedString>,
+    label: impl Into<gpui::SharedString>,
+) -> impl IntoElement {
+    let palette = *palette;
+    let key: gpui::SharedString = key.into();
+    let label: gpui::SharedString = label.into();
+
+    div()
+        .id(ElementId::Name(format!("choice-{key}").into()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(26.0))
+        .px_3()
+        .rounded(px(theme::RADIUS_SM))
+        .text_sm()
+        .bg(rgb(palette.surface))
+        .text_color(rgb(palette.border))
+        .child(label)
 }
 
 /// Grupo de escolha exclusiva (um botão por opção).

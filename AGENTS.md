@@ -203,6 +203,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   no primeiro (`ElementId` compartilhado).
 - **Texto longo em coluna**: `flex_1` + `min_w(px(0.))` + `truncate` + `whitespace_nowrap` no texto
   e `flex_none` no grupo de ações, senão os botões saem da área visível.
+- **Marca de agente**: `assets/icons/agent-*.svg` (origem e licença em `assets/icons/LEIA-ME.md`),
+  exposta por `IconName::do_agente(id)`; agente sem arquivo cai no chip com a inicial.
 - **Ícone SVG** só pinta se o próprio elemento tiver cor de texto resolvida: `ui::icon(name, size,
   color)` aplica a cor no `svg()`, não no pai.
 - **Idioma**: nomes de código em inglês, domínio e comentários em português; mensagens de UI em

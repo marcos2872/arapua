@@ -888,16 +888,25 @@ impl Root {
         let Some(worktree) = self.state.selected_worktree else {
             return;
         };
-        let Some((pane, tab)) = self
-            .state
-            .layout
-            .panes()
-            .first()
-            .and_then(|pane| pane.selected.map(|tab| (pane.id, tab)))
-        else {
+        let Some(pane) = self.state.layout.panes().first().map(|pane| pane.id) else {
             return;
         };
-        let _ = pane;
+
+        // Sem aba na tela não há onde pendurar o badge: abre uma.
+        if self
+            .state
+            .layout
+            .pane(pane)
+            .and_then(|pane| pane.selected)
+            .is_none()
+        {
+            self.dispatch(Event::NewTab(pane), cx);
+        }
+
+        let Some(tab) = self.state.layout.pane(pane).and_then(|pane| pane.selected) else {
+            return;
+        };
+        let _ = worktree;
 
         let agora = Instant::now();
         for (id, estado) in [

@@ -223,9 +223,11 @@ o hook do agente, instalado por agente:
 | OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS |
 | Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
 
-O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com o estado de cada
-integração (`instalado`/`desatualizado`/`ausente`), um botão de instalar/desinstalar por linha e o
-botão **recarregar identificação**, que relê o `PATH` e as pastas de config. Para screenshot sem
+O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com a marca de cada um,
+o estado de cada integração (`instalado`/`desatualizado`/`ausente`), um botão de
+instalar/desinstalar por linha e o botão **recarregar identificação**, que relê o `PATH` e as
+pastas de config. Agente que não existe na máquina aparece apagado, com "não encontrado nesta
+máquina" e o botão de instalar **desabilitado** — não há o que integrar. Para screenshot sem
 clique: `ARAPUA_UI_DEMO_OVERLAY=agentes make dev`.
 
 Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arapua-managed-hook`):
