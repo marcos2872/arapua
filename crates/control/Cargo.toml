@@ -1,0 +1,18 @@
+[package]
+name = "control"
+description = "Controle externo do arapua: socket local, protocolo das queries e deeplinks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

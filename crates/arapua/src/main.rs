@@ -1,8 +1,11 @@
 //! arapua — centro de comando de agentes de código em terminal persistente.
 //!
-//! Este binário só faz o boot: monta a aplicação GPUI com os assets do app, abre a janela
-//! principal e entrega o controle para a view raiz (`app::Root`). Regra de arquitetura herdada de
+//! Este binário faz o boot: monta a aplicação GPUI com os assets do app, abre a janela principal
+//! e entrega o controle para a view raiz (`app::Root`). Regra de arquitetura herdada de
 //! `specs/001-arapua/01-conceitos-e-arquitetura.md` §6: nenhum I/O aqui.
+//!
+//! O mesmo binário é o CLI (`arapua tab new …`): o primeiro argumento decide o modo
+//! (`specs/001-arapua/fase-5-plano.md` §4.2).
 
 mod about;
 mod actions;
@@ -15,6 +18,19 @@ mod theme;
 mod ui;
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // Um binário só: subcomando ou URL é o CLI (não toca no GPUI); sem argumento, a janela.
+    if control::cli::e_comando(&args) {
+        match control::cli::executar(&args) {
+            control::cli::Saida::Codigo(codigo) => std::process::exit(codigo),
+            control::cli::Saida::AbrirApp { url } => {
+                app::abrir_janela(url);
+                std::process::exit(0);
+            }
+        }
+    }
+
     gpui::Application::new()
         .with_assets(app::assets())
         .run(app::open);

@@ -390,9 +390,11 @@ Todas as operações (`git`, `zmx`, terminal) compartilham **uma** conexão SSH:
 ### 7.1 Descoberta do app
 
 - Diretório: `/tmp/arapua-<uid>/` (permissão `0700`), um socket por processo:
-  `pid-<pid>`.
-- O CLI lista os sockets, descarta os de processos mortos (probe `kill(pid,0)` com `ESRCH`)
-  e escolhe o dono vivo.
+  `pid-<pid>`. **Neste clone**: `$XDG_RUNTIME_DIR/arapua/` (já é `0700` do sistema) e
+  `/tmp/arapua-<uid>/` só como fallback, quando não há `XDG_RUNTIME_DIR`.
+- O CLI lista os sockets, descarta os de processos mortos (probe `kill(pid,0)` com `ESRCH`;
+  neste clone, a existência de `/proc/<pid>`, sem `libc`) e escolhe o dono vivo — o mais recente
+  por `mtime`, com `--socket` e `ARAPUA_SOCKET_PATH` para escolher explicitamente.
 - `ARAPUA_SOCKET_PATH` também é exportado nas sessões, mas está deprecado como API
   pública.
 

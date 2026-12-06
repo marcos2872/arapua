@@ -12,6 +12,7 @@ Tudo o que o arapua grava no sistema, e quem lê cada arquivo:
 | `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-t"`, um por linha) | `crates/arapua/src/settings.rs` |
 | `$XDG_CONFIG_HOME/arapua/routes.json` (ou `~/.config/arapua/routes.json`) | repositórios abertos (`{"local": ["/caminho", …]}`), reabertos no boot | `crates/persistence/src/rotas.rs` |
 | `$XDG_STATE_HOME/arapua/state.json` (ou `~/.local/state/arapua/state.json`) | layout de cada worktree (splits, painéis, abas, títulos, foco) e a worktree selecionada | `crates/persistence/src/estado.rs` |
+| `$XDG_RUNTIME_DIR/arapua/pid-<pid>` (aqui `/run/user/1000/arapua/`) | socket de controle externo do app vivo (CLI e `arapua://`); o `Drop` apaga, socket de processo morto é limpo no boot | `crates/control/src/socket.rs` |
 | `~/.local/share/arapua/bin/zmx` | o daemon das sessões persistentes, instalado por `make zmx` | `crates/sessions/src/client.rs` |
 | `$XDG_RUNTIME_DIR/zmx/` (aqui `/run/user/1000/zmx`) | sockets das sessões vivas, um por aba; some no logout | `zmx` |
 | `~/.local/state/zmx/logs/` | log de cada sessão do `zmx` | `zmx` |
@@ -163,6 +164,44 @@ ARAPUA_HIBERNATE_MS=2000 ARAPUA_UI_DEMO_HIBERNATE=1 ./target/debug/arapua
 
 O `state.json` fica em `$XDG_STATE_HOME/arapua/` (ou `~/.local/state/arapua/`): dá para semeá-lo
 para testar restauração sem passar pelo mouse.
+
+## 2.3 Controle externo: CLI e `arapua://`
+
+O binário é o app **e** o CLI: `argv[1]` decide. Sem argumento abre a janela; com subcomando (ou
+URL) fala com a instância viva pelo socket e sai.
+
+```sh
+./target/debug/arapua help                       # todos os comandos e flags
+./target/debug/arapua socket                     # socket da instância viva
+./target/debug/arapua tab list                   # TSV: id, focada, título
+./target/debug/arapua tab new -i 'make test'     # cria a aba e digita o comando (Enter no fim)
+./target/debug/arapua pane split -d v -i btop    # imprime o id da aba nova
+./target/debug/arapua tab send 7 -i 'ls'         # digita e dá Enter na aba 7
+```
+
+Dentro de uma aba, o alvo vem da sessão (`ARAPUA_TAB_ID`, `ARAPUA_WORKTREE_ID`), então
+`arapua tab new` nasce no worktree daquela aba. Do lado de fora, o alvo é `-p`/`--worktree` ou a
+aba/painel focada do app.
+
+O `arapua://…` é registrado pelo `make release` (o `.desktop` leva `%u` e
+`MimeType=x-scheme-handler/arapua`). Conferir e registrar à mão:
+
+```sh
+xdg-mime query default x-scheme-handler/arapua   # deve responder arapua.desktop
+xdg-mime default arapua.desktop x-scheme-handler/arapua
+./target/debug/arapua 'arapua://settings/atalhos'
+./target/debug/arapua 'arapua://worktree/%2Fhome%2Fana%2Fapi/select'
+```
+
+Sem instância viva, `arapua open` e uma URL abrem a janela (a URL vai pelo ambiente
+`ARAPUA_DEEPLINK`, porque em `argv` ela seria modo CLI e voltaria em laço).
+
+Ação destrutiva vinda de link (apagar worktree) pede confirmação em diálogo; a política fica em
+`config.json`:
+
+```json
+{ "automatedActionPolicy": "cliOnly" }   // cliOnly (padrão) | never | always
+```
 
 ## 3. Qualidade antes de commitar
 

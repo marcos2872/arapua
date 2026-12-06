@@ -35,18 +35,22 @@ ICON_DIR    := $(HOME)/.local/share/icons/hicolor/scalable/apps
 ICON_THEME  := $(HOME)/.local/share/icons/hicolor
 EXEC_PATH   := $(CURDIR)/target/release/$(PKG)
 
-desktop: ## instala o .desktop e o ícone do app (usado pelo release)
+desktop: ## instala o .desktop, o ícone e o handler de `arapua://` (usado pelo release)
 	@mkdir -p "$(DESKTOP_DIR)" "$(ICON_DIR)"
 	@install -m 644 branding/arapua-icon.svg "$(ICON_DIR)/arapua.svg"
 	@{ \
 		echo '[Desktop Entry]'; \
 		echo 'Type=Application'; \
 		echo 'Name=arapua'; \
-		echo 'Exec=$(EXEC_PATH)'; \
+		echo 'Exec=$(EXEC_PATH) %u'; \
 		echo 'Icon=arapua'; \
 		echo 'Terminal=false'; \
 		echo 'Categories=Development;'; \
+		echo 'MimeType=x-scheme-handler/arapua;'; \
 	} > "$(DESKTOP_DIR)/arapua.desktop"
+	@xdg-mime default arapua.desktop x-scheme-handler/arapua >/dev/null 2>&1 \
+		&& echo "desktop: arapua:// registrado (xdg-mime)" \
+		|| echo "desktop: rode `xdg-mime default arapua.desktop x-scheme-handler/arapua` para registrar arapua://"
 	@if [ -f "$(ICON_THEME)/index.theme" ]; then \
 		gtk-update-icon-cache -f -t "$(ICON_THEME)" >/dev/null 2>&1 || true; \
 	fi

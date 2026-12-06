@@ -79,9 +79,18 @@ Plano detalhado (contratos do `zmx` verificados, schema do `state.json`, testes 
 
 ## Fase 5 — Controle externo
 
-- [ ] **T401** `crates/control`: socket local + protocolo do CLI
-- [ ] **T402** Binário `arapua` (`open`, `tab`, `pane`) com contexto por env var
-- [ ] **T403** Handler de `arapua://` com `automatedActionPolicy`
+Plano detalhado (protocolo do socket, rotas de deeplink, política e env das sessões):
+[fase-5-plano.md](fase-5-plano.md).
+
+- [x] **T401** `crates/control`: socket local + protocolo do CLI
+  (diretório em `$XDG_RUNTIME_DIR/arapua` com `pid-<pid>`, linha JSON por conexão, queries
+  `worktrees`/`tabs`/`panes`, cliente e servidor sem GPUI; socket de pid morto é limpo no boot)
+- [x] **T402** Binário `arapua` (`open`, `tab`, `pane`) com contexto por env var
+  (binário único com despacho por `argv`: `tab list|new|focus|close|rename|send`,
+  `pane list|focus|split|close`, `socket`; alvo por id ou pelos `ARAPUA_*` que a sessão recebe)
+- [x] **T403** Handler de `arapua://` com `automatedActionPolicy`
+  (rotas de worktree/aba/painel/settings; `cliOnly`|`never`|`always` no `config.json`; `make
+  desktop` registra `x-scheme-handler/arapua` com `xdg-mime`)
 
 ## Fase 6 — Agentes e notificações
 
