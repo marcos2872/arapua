@@ -85,8 +85,6 @@ pub const MENU_WIDTH: f32 = 220.0;
 pub const OVERLAY_CARD_WIDTH: f32 = 420.0;
 /// Largura da coluna de navegação da tela de Configurações.
 pub const SETTINGS_NAV_WIDTH: f32 = 200.0;
-/// Largura máxima da coluna de conteúdo das Configurações.
-pub const SETTINGS_CONTENT_WIDTH: f32 = 720.0;
 /// Pilha de fontes do terminal: mono do sistema primeiro, depois fallback para símbolos e emoji.
 ///
 /// Sem o fallback, emoji (logo do pi, ícones de TUI) viram quadrado vazio.

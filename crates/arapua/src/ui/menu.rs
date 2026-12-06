@@ -81,6 +81,9 @@ pub fn menu(
 
     backdrop.child(
         div()
+            // `occlude` impede que o clique no cartão chegue ao backdrop (que fecha o menu):
+            // sem isso o item abre o "Sobre" e o backdrop fecha em seguida.
+            .occlude()
             .absolute()
             .top(px(theme::TITLE_BAR_HEIGHT + 4.0))
             .left(px(8.0))

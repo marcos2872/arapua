@@ -47,6 +47,7 @@ pub fn dialog(
         .bg(rgba(0x0000_00B0))
         .child(
             div()
+                .occlude()
                 .flex()
                 .flex_col()
                 .gap_3()

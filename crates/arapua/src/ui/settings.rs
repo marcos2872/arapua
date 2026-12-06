@@ -10,7 +10,10 @@ use gpui::{
 };
 
 use crate::{
-    settings::{FONT_SIZE_MAX, FONT_SIZE_MIN, TerminalTheme, ThemePref},
+    settings::{
+        APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_MIN, TerminalTheme,
+        ThemePref,
+    },
     theme::{self, Palette},
     ui::icon::{IconName, icon},
 };
@@ -53,8 +56,10 @@ pub enum SettingsAction {
     Theme(ThemePref),
     /// Escolhe a paleta do terminal.
     TerminalTheme(TerminalTheme),
-    /// Soma `delta` ao tamanho da fonte.
+    /// Soma `delta` ao tamanho da fonte do terminal.
     FontDelta(f32),
+    /// Soma `delta` ao tamanho da fonte da interface.
+    AppFontDelta(f32),
     /// Começa a editar o caminho padrão.
     FocusPath,
 }
@@ -70,6 +75,8 @@ pub struct SettingsProps<'a> {
     pub terminal_theme: TerminalTheme,
     /// Tamanho da fonte do terminal.
     pub font_size: f32,
+    /// Tamanho da fonte da interface.
+    pub app_font_size: f32,
     /// Caminho padrão já em texto (vazio = home).
     pub default_path: &'a str,
     /// Se o campo do caminho está em edição.
@@ -142,8 +149,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
         .min_w(px(0.0))
         .min_h(px(0.0))
         .p_6()
-        .gap_6()
-        .max_w(px(theme::SETTINGS_CONTENT_WIDTH));
+        .gap_6();
 
     match props.section {
         Section::Geral => {
@@ -183,6 +189,36 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 segment.into_any_element(),
                 Some("escuro, claro ou seguindo o sistema"),
             ));
+
+            let minus = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::AppFontDelta(-1.0), window, cx)
+                }
+            };
+            let plus = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::AppFontDelta(1.0), window, cx)
+                }
+            };
+
+            column = column.child(row(
+                palette,
+                "fonte-app",
+                "fonte da interface",
+                stepper(
+                    palette,
+                    "fonte-app",
+                    &format!("{:.0} px", props.app_font_size),
+                    props.app_font_size <= APP_FONT_SIZE_MIN,
+                    props.app_font_size >= APP_FONT_SIZE_MAX,
+                    minus,
+                    plus,
+                )
+                .into_any_element(),
+                Some("barra, sidebar e esta tela (o terminal tem a fonte dele)"),
+            ));
         }
         Section::Terminal => {
             column = column
@@ -192,23 +228,22 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     "tema-terminal",
                     "tema do terminal",
                     {
-                        let mut segment = segmented("paletas");
-                        for paleta in TerminalTheme::ALL {
-                            let selected = props.terminal_theme == paleta;
+                        let mut lista = div().flex().flex_col().gap_1();
+                        for tema in TerminalTheme::ALL {
+                            let selected = props.terminal_theme == tema;
                             let on_action = on_action.clone();
-                            segment = segment.child(choice(
+                            lista = lista.child(palette_preview(
                                 palette,
-                                format!("paleta-{}", paleta.name()),
-                                paleta.label(),
+                                tema,
                                 selected,
                                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                    on_action(SettingsAction::TerminalTheme(paleta), window, cx)
+                                    on_action(SettingsAction::TerminalTheme(tema), window, cx)
                                 },
                             ));
                         }
-                        segment.into_any_element()
+                        lista.into_any_element()
                     },
-                    None,
+                    Some("vale para o que já está na tela e para o que for desenhado depois"),
                 ));
 
             let minus = {
@@ -227,9 +262,10 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
             column = column.child(row(
                 palette,
                 "fonte",
-                "tamanho da fonte",
+                "fonte do terminal",
                 stepper(
                     palette,
+                    "fonte-terminal",
                     &format!("{:.0} px", props.font_size),
                     props.font_size <= FONT_SIZE_MIN,
                     props.font_size >= FONT_SIZE_MAX,
@@ -306,13 +342,12 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
         );
     }
 
-    // Ocupa o resto da janela e encosta a navegação na borda direita.
+    // Largura fixa: o conteúdo é quem ocupa o resto, e as linhas vão até a divisória.
     div()
         .flex()
         .flex_row()
-        .justify_end()
-        .flex_1()
-        .min_w(px(0.0))
+        .flex_none()
+        .w(px(theme::SETTINGS_NAV_WIDTH))
         .child(column)
 }
 
@@ -379,6 +414,72 @@ fn row(
         .child(value)
 }
 
+/// Cartão de uma paleta: nome, as 16 cores e um trecho de diff sintético.
+fn palette_preview(
+    palette: &Palette,
+    tema: TerminalTheme,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = *palette;
+    let cores = tema.colors();
+
+    let mut amostras = div().flex().flex_row().items_center().gap_2();
+    for (indice, cor) in cores.iter().enumerate() {
+        // Chips das 8 cores normais e das 8 vivas, na ordem ANSI.
+        let _ = indice;
+        amostras = amostras.child(div().w(px(14.0)).h(px(10.0)).rounded(px(2.0)).bg(rgb(*cor)));
+    }
+
+    let texto = |cor: u32, trecho: &'static str| {
+        div()
+            .text_xs()
+            .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
+            .text_color(rgb(cor))
+            .child(trecho)
+    };
+
+    div()
+        .id(ElementId::Name(format!("paleta-{}", tema.name()).into()))
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2()
+        .w(px(380.0))
+        .rounded(px(theme::RADIUS_SM))
+        .bg(rgb(palette.terminal_bg))
+        .border_1()
+        .border_color(rgb(if selected {
+            palette.accent
+        } else {
+            palette.border
+        }))
+        .cursor_pointer()
+        .hover(move |style| style.border_color(rgb(palette.text_muted)))
+        .on_click(on_click)
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(if selected {
+                    palette.accent
+                } else {
+                    palette.text
+                }))
+                .child(tema.label()),
+        )
+        .child(amostras)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_3()
+                .child(texto(cores[10], "+ arquivo novo"))
+                .child(texto(cores[9], "- linha removida"))
+                .child(texto(palette.terminal_fg, "texto")),
+        )
+}
+
 /// Grupo de escolha exclusiva (um botão por opção).
 fn segmented(key: &'static str) -> Stateful<Div> {
     div()
@@ -436,9 +537,20 @@ fn choice(
         .child(label)
 }
 
+/// Chave de id dos botões do stepper (`fonte-terminal` + `menos`).
+fn key_more(key: &'static str, sufixo: &'static str) -> &'static str {
+    match (key, sufixo) {
+        ("fonte-terminal", "menos") => "font-terminal-menos",
+        ("fonte-terminal", _) => "font-terminal-mais",
+        ("fonte-app", "menos") => "font-app-menos",
+        _ => "font-app-mais",
+    }
+}
+
 /// `[−] valor [+]`, com as pontas desabilitadas no limite.
 fn stepper(
     palette: &Palette,
+    key: &'static str,
     value: &str,
     at_min: bool,
     at_max: bool,
@@ -452,7 +564,13 @@ fn stepper(
         .flex_row()
         .items_center()
         .gap_2()
-        .child(step_button(palette, "fonte-menos", "−", at_min, on_minus))
+        .child(step_button(
+            palette,
+            key_more(key, "menos"),
+            "−",
+            at_min,
+            on_minus,
+        ))
         .child(
             div()
                 .w(px(56.0))
@@ -460,7 +578,13 @@ fn stepper(
                 .text_color(rgb(palette.text))
                 .child(value.to_owned()),
         )
-        .child(step_button(palette, "fonte-mais", "+", at_max, on_plus))
+        .child(step_button(
+            palette,
+            key_more(key, "mais"),
+            "+",
+            at_max,
+            on_plus,
+        ))
 }
 
 fn step_button(
@@ -470,7 +594,7 @@ fn step_button(
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let mut button = div()
+    let button = div()
         .id(ElementId::Name(format!("settings-{key}").into()))
         .flex()
         .items_center()
@@ -481,18 +605,18 @@ fn step_button(
         .border_1()
         .border_color(rgb(palette.border))
         .text_sm()
-        .text_color(rgb(palette.text));
+        // O rótulo entra sempre: no limite o botão fica apagado, não vazio.
+        .child(label);
 
     if disabled {
         return button.text_color(rgb(palette.text_muted)).cursor_default();
     }
 
-    button = button
+    button
+        .text_color(rgb(palette.text))
         .cursor_pointer()
         .hover(move |style| style.bg(rgb(palette.surface_hover)))
-        .on_click(on_click);
-
-    button.child(label)
+        .on_click(on_click)
 }
 
 /// Campo de texto do caminho: mono, com borda de destaque quando em edição.

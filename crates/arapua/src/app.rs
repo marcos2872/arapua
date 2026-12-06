@@ -713,6 +713,8 @@ impl Render for Root {
         // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
         self.cell = cell_metrics(window, self.font_size);
         self.appearance = window.appearance();
+        // A UI inteira é dimensionada em `rem` (text_sm, text_xs…): uma linha muda a escala.
+        window.set_rem_size(px(self.settings.app_font_size));
         let palette = *self.palette();
 
         // Sem projeto aberto a barra mostra só o nome do app; o contexto de worktree/branch
@@ -1001,6 +1003,12 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::FontDelta(delta) => self.zoom(delta, cx),
+            SettingsAction::AppFontDelta(delta) => {
+                self.settings
+                    .set_app_font_size(self.settings.app_font_size + delta);
+                self.save_settings();
+                cx.notify();
+            }
             SettingsAction::FocusPath => {
                 if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
                     *editing_path = true;
@@ -1029,6 +1037,7 @@ impl Root {
                 theme: self.settings.theme,
                 terminal_theme: self.settings.terminal_theme,
                 font_size: self.settings.font_size,
+                app_font_size: self.settings.app_font_size,
                 default_path: &self.path_draft,
                 editing_path: editing,
             },

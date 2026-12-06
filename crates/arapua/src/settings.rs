@@ -57,6 +57,12 @@ impl ThemePref {
 pub const FONT_SIZE_MIN: f32 = 9.0;
 /// Limite superior do tamanho da fonte do terminal.
 pub const FONT_SIZE_MAX: f32 = 22.0;
+/// Limite inferior do tamanho da fonte da interface.
+pub const APP_FONT_SIZE_MIN: f32 = 12.0;
+/// Limite superior do tamanho da fonte da interface.
+pub const APP_FONT_SIZE_MAX: f32 = 20.0;
+/// Tamanho padrão da fonte da interface (o `rem` do GPUI).
+pub const APP_FONT_SIZE_DEFAULT: f32 = 16.0;
 
 /// Preferências do app.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +73,8 @@ pub struct Settings {
     pub terminal_theme: TerminalTheme,
     /// Tamanho da fonte do terminal, em pixels.
     pub font_size: f32,
+    /// Tamanho da fonte da interface (barra, sidebar, tela de configurações).
+    pub app_font_size: f32,
     /// Diretório onde o shell abre quando não há worktree selecionada.
     pub default_path: Option<PathBuf>,
 }
@@ -77,6 +85,7 @@ impl Default for Settings {
             theme: ThemePref::default(),
             terminal_theme: TerminalTheme::default(),
             font_size: theme::TERMINAL_FONT_SIZE,
+            app_font_size: APP_FONT_SIZE_DEFAULT,
             default_path: None,
         }
     }
@@ -125,9 +134,14 @@ impl Settings {
         Some(base.join("arapua").join("config.json"))
     }
 
-    /// Ajusta o tamanho da fonte dentro do limite.
+    /// Ajusta o tamanho da fonte do terminal dentro do limite.
     pub fn set_font_size(&mut self, size: f32) {
         self.font_size = size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX).round();
+    }
+
+    /// Ajusta o tamanho da fonte da interface dentro do limite.
+    pub fn set_app_font_size(&mut self, size: f32) {
+        self.app_font_size = size.clamp(APP_FONT_SIZE_MIN, APP_FONT_SIZE_MAX).round();
     }
 
     /// JSON plano, duas chaves por linha.
@@ -140,10 +154,11 @@ impl Settings {
             .unwrap_or_else(|| "null".to_owned());
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"default_path\": {default_path}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
+            self.app_font_size,
         )
     }
 
@@ -166,6 +181,10 @@ impl Settings {
 
         if let Some(value) = number_of(text, "font_size") {
             settings.set_font_size(value as f32);
+        }
+
+        if let Some(value) = number_of(text, "app_font_size") {
+            settings.set_app_font_size(value as f32);
         }
 
         if let Some(value) = value_of(text, "default_path")
@@ -236,6 +255,7 @@ mod tests {
         assert_eq!(settings.theme, ThemePref::System);
         assert_eq!(settings.terminal_theme, TerminalTheme::Xterm);
         assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
+        assert_eq!(settings.app_font_size, APP_FONT_SIZE_DEFAULT);
         assert_eq!(settings.default_path, None);
     }
 
@@ -245,6 +265,7 @@ mod tests {
             theme: ThemePref::Light,
             terminal_theme: TerminalTheme::SolarizedDark,
             font_size: 16.0,
+            app_font_size: 18.0,
             default_path: Some(PathBuf::from("/home/marcos/projetos")),
         };
 
@@ -308,6 +329,26 @@ mod tests {
 
         settings.set_font_size(13.6);
         assert_eq!(settings.font_size, 14.0);
+    }
+
+    #[test]
+    fn fonte_do_app_e_limitada_ao_intervalo() {
+        let mut settings = Settings::default();
+
+        settings.set_app_font_size(100.0);
+        assert_eq!(settings.app_font_size, APP_FONT_SIZE_MAX);
+
+        settings.set_app_font_size(1.0);
+        assert_eq!(settings.app_font_size, APP_FONT_SIZE_MIN);
+    }
+
+    #[test]
+    fn configuracao_antiga_sem_fonte_do_app_usa_o_padrao() {
+        let settings = Settings::parse("{\"theme\": \"dark\", \"font_size\": 16}");
+
+        assert_eq!(settings.theme, ThemePref::Dark);
+        assert_eq!(settings.font_size, 16.0);
+        assert_eq!(settings.app_font_size, APP_FONT_SIZE_DEFAULT);
     }
 
     #[test]
