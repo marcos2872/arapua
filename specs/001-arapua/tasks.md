@@ -14,14 +14,15 @@ verde.
 - [x] **T005** `ui/tab_strip` e `ui/tab`: abas com título, botão `+`, fechar, aba selecionada
 - [x] **T006** `ui/pane` + `ui/split_tree`: render recursivo por razão, foco por direção
 - [x] **T007** Ligar o `Root` ao `core-state` (despachar eventos e `cx.notify`)
-- [~] **T008** Atalhos: nova aba, fechar aba, split vertical/horizontal, foco por direção
+- [x] **T008** Atalhos: nova aba, fechar aba, split vertical/horizontal, foco por direção
+  (Ctrl+T/W/D, Ctrl+Shift+D, Ctrl+Tab, Ctrl+Alt+←/→; não exercitados por falta de injetor de teclado)
 
 ## Fase 2 — Repositórios e worktrees
 
-- [ ] **T101** `ui/sidebar` com seções (pinned, ativas, arquivadas) e linhas por worktree
-- [ ] **T102** `crates/git-repo`: listar worktrees e branches via `git worktree list --porcelain`
-- [ ] **T103** Adicionar repositório por caminho; classificar git × pasta
-- [ ] **T104** `Event`/`Command` de repositório e worktree no `core-state`
+- [~] **T101** `ui/sidebar` com seções (pinned, ativas, arquivadas) e linhas por worktree
+- [x] **T102** `crates/git-repo`: listar worktrees e branches via `git worktree list --porcelain`
+- [x] **T103** Adicionar repositório por caminho; classificar git × pasta
+- [x] **T104** `Event`/`Command` de repositório e worktree no `core-state`
 - [ ] **T105** Criar worktree (rápido e com prompt) + linha de progresso
 - [ ] **T106** Pin, arquivar, deletar com confirmação
 

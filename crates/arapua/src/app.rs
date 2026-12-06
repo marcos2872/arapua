@@ -4,20 +4,26 @@
 //! painéis, o strip de abas e o conteúdo de cada aba. Nenhum I/O aqui — quando os clients entrarem,
 //! o `update` devolve `Command`s que o `Root` encaminha.
 
-use core_state::{Axis, Event, Layout, Pane, State, TabId, update};
+use core_state::{
+    Axis, Command, Direction, Event, Layout, Pane, RepoKind, State, TabId, WorktreeEntry, update,
+};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, PathPromptOptions, Render, SharedString, Styled, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb,
+    size,
 };
 
 use crate::{
+    actions::{
+        CloseTab, NewTab, NextPane, NextTab, PreviousPane, PreviousTab, SplitDown, SplitRight,
+    },
     assets::Assets,
     theme,
     ui::{
         icon::IconName,
         icon_button::icon_button,
-        sidebar::sidebar,
+        sidebar,
         status_bar::status_bar,
         tab::tab,
         tab_strip::tab_strip,
@@ -34,21 +40,116 @@ pub struct Root {
     sidebar_visible: bool,
     /// Contexto de worktree/branch a exibir na barra de título.
     context: Option<WorktreeContext>,
+    /// Foco de teclado da janela (recebe as ações do `keymap`).
+    focus: FocusHandle,
 }
 
 impl Root {
     /// Cria a view raiz com um painel e uma aba.
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut root = Self {
             state: State::new(),
             sidebar_visible: true,
             context: demo_context(),
+            focus: cx.focus_handle(),
+        };
+
+        for path in repositories_from_env() {
+            let kind = classify(&path);
+            root.dispatch(Event::OpenRepository { path, kind }, cx);
+        }
+
+        root
+    }
+
+    /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
+    fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
+        let mut pending = update(&mut self.state, event);
+
+        while let Some(command) = pending.pop() {
+            let follow_up = self.run(command);
+            self.dispatch_many(follow_up, cx);
+        }
+
+        cx.notify();
+    }
+
+    /// Executa um comando. Hoje é aqui que o I/O mora; quando os clients entrarem, cada `Command`
+    /// vira uma chamada a um client injetável.
+    fn run(&mut self, command: Command) -> Vec<Event> {
+        match command {
+            Command::LoadWorktrees { repository, path } => {
+                let entries: Vec<WorktreeEntry> = git_repo::worktrees(&path)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|worktree| WorktreeEntry {
+                        name: worktree.name(),
+                        branch: worktree.branch,
+                        is_main: worktree.is_main,
+                    })
+                    .collect();
+
+                vec![Event::WorktreesLoaded {
+                    repository,
+                    entries,
+                }]
+            }
         }
     }
 
-    fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
-        let _commands = update(&mut self.state, event);
-        cx.notify();
+    fn dispatch_many(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
+        for event in events {
+            self.dispatch(event, cx);
+        }
+    }
+
+    fn focused_pane(&self) -> Option<core_state::PaneId> {
+        self.state.focused
+    }
+
+    fn on_new_tab(&mut self, _: &NewTab, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.focused_pane() {
+            self.dispatch(Event::NewTab(pane), cx);
+        }
+    }
+
+    fn on_close_tab(&mut self, _: &CloseTab, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self
+            .focused_pane()
+            .and_then(|pane| self.state.layout.pane(pane))
+            .and_then(|pane| pane.selected_tab())
+            .map(|tab| tab.id)
+        {
+            self.dispatch(Event::CloseTab(tab), cx);
+        }
+    }
+
+    fn on_split_right(&mut self, _: &SplitRight, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.focused_pane() {
+            self.dispatch(Event::SplitPane(pane, Axis::Horizontal), cx);
+        }
+    }
+
+    fn on_split_down(&mut self, _: &SplitDown, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.focused_pane() {
+            self.dispatch(Event::SplitPane(pane, Axis::Vertical), cx);
+        }
+    }
+
+    fn on_next_tab(&mut self, _: &NextTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Event::CycleTab(Direction::Next), cx);
+    }
+
+    fn on_previous_tab(&mut self, _: &PreviousTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Event::CycleTab(Direction::Previous), cx);
+    }
+
+    fn on_next_pane(&mut self, _: &NextPane, _: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Event::CycleFocus(Direction::Next), cx);
+    }
+
+    fn on_previous_pane(&mut self, _: &PreviousPane, _: &mut Window, cx: &mut Context<Self>) {
+        self.dispatch(Event::CycleFocus(Direction::Previous), cx);
     }
 }
 
@@ -67,6 +168,16 @@ impl Render for Root {
             .size_full()
             .bg(rgb(theme::BACKGROUND))
             .text_color(rgb(theme::TEXT))
+            .track_focus(&self.focus)
+            .key_context(crate::keymap::CONTEXT)
+            .on_action(cx.listener(Self::on_new_tab))
+            .on_action(cx.listener(Self::on_close_tab))
+            .on_action(cx.listener(Self::on_split_right))
+            .on_action(cx.listener(Self::on_split_down))
+            .on_action(cx.listener(Self::on_next_tab))
+            .on_action(cx.listener(Self::on_previous_tab))
+            .on_action(cx.listener(Self::on_next_pane))
+            .on_action(cx.listener(Self::on_previous_pane))
             .child(title_bar(
                 props,
                 cx.listener(|this, _, _, cx| {
@@ -89,10 +200,69 @@ impl Root {
         let mut row = div().flex().flex_row().flex_1().min_h(px(0.0));
 
         if self.sidebar_visible {
-            row = row.child(sidebar());
+            row = row.child(self.sidebar_element(cx));
         }
 
         row.child(self.layout_element(&self.state.layout, cx))
+    }
+
+    fn sidebar_element(&self, cx: &Context<Self>) -> AnyElement {
+        let mut sections: Vec<AnyElement> = Vec::new();
+
+        if self.state.repositories.is_empty() {
+            sections.push(sidebar::empty_state("nenhuma worktree ainda").into_any_element());
+        }
+
+        for repository in &self.state.repositories {
+            sections.push(sidebar::section_header(repository.name.clone()).into_any_element());
+
+            for worktree in &repository.worktrees {
+                let id = worktree.id;
+                let selected = self.state.selected_worktree == Some(id);
+
+                sections.push(
+                    sidebar::row(
+                        id.get(),
+                        worktree.name.clone(),
+                        worktree.detail(),
+                        selected,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.dispatch(Event::SelectWorktree(id), cx);
+                        }),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+
+        sidebar::sidebar(
+            cx.listener(|this, _: &ClickEvent, window, cx| this.pick_repository(window, cx)),
+            sections,
+        )
+        .into_any_element()
+    }
+
+    /// Abre o seletor de diretórios e adiciona o que for escolhido.
+    fn pick_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("abrir repositório".into()),
+        });
+
+        cx.spawn_in(window, async move |this: WeakEntity<Root>, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                for path in paths {
+                    let kind = classify(&path);
+                    this.update_in(cx, |root, _, cx| {
+                        root.dispatch(Event::OpenRepository { path, kind }, cx);
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
     }
 
     /// Desenha a árvore de layout: split vira linha/coluna com as razões, folha vira painel.
@@ -218,6 +388,8 @@ impl Root {
 
 /// Abre a janela principal com a view raiz.
 pub fn open(cx: &mut App) {
+    crate::keymap::bind_defaults(cx);
+
     let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
 
     cx.open_window(
@@ -234,10 +406,31 @@ pub fn open(cx: &mut App) {
         },
         |window, cx| {
             window.set_window_title("arapua");
-            cx.new(Root::new)
+            let root = cx.new(Root::new);
+            window.focus(&root.read(cx).focus);
+            root
         },
     )
     .expect("falha ao abrir a janela principal");
+}
+
+/// Classifica o caminho usando o git (I/O de leitura, rápido).
+fn classify(path: &std::path::Path) -> RepoKind {
+    match git_repo::classify(path) {
+        git_repo::Kind::Git => RepoKind::Git,
+        git_repo::Kind::Folder => RepoKind::Folder,
+    }
+}
+
+/// Repositórios abertos no boot, separados por `:` em `ARAPUA_REPO` (atalho de desenvolvimento).
+fn repositories_from_env() -> Vec<std::path::PathBuf> {
+    std::env::var_os("ARAPUA_REPO")
+        .map(|value| {
+            std::env::split_paths(&value)
+                .filter(|path| path.exists())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Contexto de mentira para desenhar a barra com worktree/branch antes da integração com o git:

@@ -10,10 +10,12 @@
 mod event;
 mod id;
 mod layout;
+mod repo;
 
 pub use event::{Event, update};
-pub use id::{PaneId, TabId};
+pub use id::{PaneId, RepoId, TabId, WorktreeId};
 pub use layout::{Axis, Direction, Layout, Pane, Split, Tab};
+pub use repo::{RepoKind, Repository, Worktree, WorktreeEntry};
 
 /// Estado completo do app.
 #[derive(Debug, Clone, Default)]
@@ -22,6 +24,10 @@ pub struct State {
     pub layout: Layout,
     /// Painel com foco.
     pub focused: Option<PaneId>,
+    /// Repositórios na sidebar, na ordem de entrada.
+    pub repositories: Vec<Repository>,
+    /// Worktree selecionada (o detalhe mostra ela).
+    pub selected_worktree: Option<WorktreeId>,
     next_id: u64,
 }
 
@@ -56,8 +62,15 @@ impl State {
     }
 }
 
-/// Comando de I/O devolvido pelo `update`.
-///
-/// Vazio enquanto a fase 1 não tem integração: o layout inteiro é estado puro.
+/// Comando de I/O devolvido pelo `update`, executado por quem chama.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Command {}
+pub enum Command {
+    /// Ler as worktrees do repositório (o chamador consulta o git e devolve
+    /// `Event::WorktreesLoaded`).
+    LoadWorktrees {
+        /// Repositório a consultar.
+        repository: RepoId,
+        /// Caminho no disco.
+        path: std::path::PathBuf,
+    },
+}

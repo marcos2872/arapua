@@ -1,0 +1,28 @@
+//! Ações de teclado do app.
+//!
+//! Cada ação é um evento de UI sem payload; o `Root` traduz para `core_state::Event`. Os atalhos
+//! ficam em `crate::keymap`.
+
+use gpui::actions;
+
+actions!(
+    arapua,
+    [
+        /// Nova aba no painel focado.
+        NewTab,
+        /// Fecha a aba selecionada.
+        CloseTab,
+        /// Divide o painel à direita.
+        SplitRight,
+        /// Divide o painel abaixo.
+        SplitDown,
+        /// Próxima aba do painel focado.
+        NextTab,
+        /// Aba anterior do painel focado.
+        PreviousTab,
+        /// Próximo painel.
+        NextPane,
+        /// Painel anterior.
+        PreviousPane,
+    ]
+);

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/arapua", "crates/core-state"]
+members = ["crates/arapua", "crates/core-state", "crates/git-repo"]
 
 [workspace.package]
 version = "0.1.0"

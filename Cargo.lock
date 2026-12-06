@@ -82,6 +82,7 @@ name = "arapua"
 version = "0.1.0"
 dependencies = [
  "core-state",
+ "git-repo",
  "gpui",
 ]
 
@@ -2005,6 +2006,13 @@ checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
 dependencies = [
  "color_quant",
  "weezl",
+]
+
+[[package]]
+name = "git-repo"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

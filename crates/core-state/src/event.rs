@@ -1,9 +1,12 @@
 //! Eventos e o `update` puro.
 
+use std::path::PathBuf;
+
 use crate::{
     Command, State,
-    id::{PaneId, TabId},
+    id::{PaneId, RepoId, TabId, WorktreeId},
     layout::{Axis, Direction},
+    repo::{RepoKind, Repository, Worktree, WorktreeEntry},
 };
 
 /// Tudo o que pode acontecer com o estado. Cada mutação é um evento nomeado com payload
@@ -22,6 +25,17 @@ pub enum Event {
     FocusPane(PaneId),
     /// Move o foco para o próximo painel (ou o anterior).
     CycleFocus(Direction),
+    /// Vai para a próxima aba (ou a anterior) do painel focado.
+    CycleTab(Direction),
+    /// Abre um repositório ou pasta (o `kind` já foi classificado por quem chamou).
+    OpenRepository { path: PathBuf, kind: RepoKind },
+    /// Worktrees lidas do git para um repositório.
+    WorktreesLoaded {
+        repository: RepoId,
+        entries: Vec<WorktreeEntry>,
+    },
+    /// Seleciona a worktree.
+    SelectWorktree(WorktreeId),
 }
 
 /// Aplica um evento e devolve os comandos de I/O a executar.
@@ -75,6 +89,82 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
         Event::FocusPane(pane) => {
             if state.layout.pane(pane).is_some() {
                 state.focused = Some(pane);
+            }
+        }
+        Event::OpenRepository { path, kind } => {
+            // Abrir o mesmo caminho de novo é idempotente: só relê as worktrees.
+            if let Some(existing) = state.repositories.iter().find(|repo| repo.path == path) {
+                return vec![Command::LoadWorktrees {
+                    repository: existing.id,
+                    path,
+                }];
+            }
+
+            let id = RepoId::new(state.next_id());
+            state.repositories.push(Repository {
+                id,
+                name: Repository::name_from_path(&path),
+                path: path.clone(),
+                kind,
+                worktrees: Vec::new(),
+            });
+
+            return vec![Command::LoadWorktrees {
+                repository: id,
+                path,
+            }];
+        }
+        Event::WorktreesLoaded {
+            repository,
+            entries,
+        } => {
+            let Some(index) = state
+                .repositories
+                .iter()
+                .position(|repo| repo.id == repository)
+            else {
+                return Vec::new();
+            };
+
+            let worktrees: Vec<Worktree> = entries
+                .into_iter()
+                .map(|entry| Worktree {
+                    id: WorktreeId::new(state.next_id()),
+                    name: entry.name,
+                    branch: entry.branch,
+                    is_main: entry.is_main,
+                })
+                .collect();
+
+            state.repositories[index].worktrees = worktrees;
+
+            if state.selected_worktree.is_none() {
+                state.selected_worktree = state.repositories[index]
+                    .worktrees
+                    .first()
+                    .map(|worktree| worktree.id);
+            }
+        }
+        Event::SelectWorktree(id) => {
+            if state
+                .repositories
+                .iter()
+                .any(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id))
+            {
+                state.selected_worktree = Some(id);
+            }
+        }
+        Event::CycleTab(direction) => {
+            let focused = state.focused;
+            if let Some(pane) = focused.and_then(|id| state.layout.pane_mut(id))
+                && pane.tabs.len() > 1
+            {
+                let current = pane.selected_index().unwrap_or(0);
+                let next = match direction {
+                    Direction::Next => (current + 1) % pane.tabs.len(),
+                    Direction::Previous => (current + pane.tabs.len() - 1) % pane.tabs.len(),
+                };
+                pane.selected = Some(pane.tabs[next].id);
             }
         }
         Event::CycleFocus(direction) => {
@@ -206,6 +296,117 @@ mod tests {
 
         update(&mut state, Event::CycleFocus(Direction::Previous));
         assert_eq!(state.focused, Some(segundo));
+    }
+
+    #[test]
+    fn abrir_repositorio_emite_comando_de_leitura() {
+        let mut state = State::new();
+
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/api"),
+                kind: RepoKind::Git,
+            },
+        );
+
+        assert_eq!(state.repositories.len(), 1);
+        assert_eq!(state.repositories[0].name, "api");
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(commands[0], Command::LoadWorktrees { .. }));
+    }
+
+    #[test]
+    fn abrir_o_mesmo_caminho_nao_duplica_e_rele() {
+        let mut state = State::new();
+        let path = PathBuf::from("/tmp/api");
+        update(
+            &mut state,
+            Event::OpenRepository {
+                path: path.clone(),
+                kind: RepoKind::Git,
+            },
+        );
+
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path,
+                kind: RepoKind::Git,
+            },
+        );
+
+        assert_eq!(state.repositories.len(), 1);
+        assert_eq!(commands.len(), 1);
+    }
+
+    #[test]
+    fn worktrees_carregadas_entram_e_a_primeira_e_selecionada() {
+        let mut state = State::new();
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/api"),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+        };
+
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![
+                    WorktreeEntry {
+                        name: "api".to_owned(),
+                        branch: Some("main".to_owned()),
+                        is_main: true,
+                    },
+                    WorktreeEntry {
+                        name: "feature".to_owned(),
+                        branch: Some("feature/x".to_owned()),
+                        is_main: false,
+                    },
+                ],
+            },
+        );
+
+        let worktrees = &state.repositories[0].worktrees;
+        assert_eq!(worktrees.len(), 2);
+        assert_eq!(state.selected_worktree, Some(worktrees[0].id));
+        assert_eq!(worktrees[1].detail(), "feature/x");
+    }
+
+    #[test]
+    fn selecionar_worktree_inexistente_nao_muda_nada() {
+        let mut state = State::new();
+
+        update(&mut state, Event::SelectWorktree(WorktreeId::new(99)));
+
+        assert_eq!(state.selected_worktree, None);
+    }
+
+    #[test]
+    fn ciclo_de_abas_anda_e_da_a_volta() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        update(&mut state, Event::NewTab(pane));
+        let ids: Vec<TabId> = state
+            .layout
+            .pane(pane)
+            .unwrap()
+            .tabs
+            .iter()
+            .map(|t| t.id)
+            .collect();
+
+        update(&mut state, Event::CycleTab(Direction::Next));
+        assert_eq!(state.layout.pane(pane).unwrap().selected, Some(ids[0]));
+
+        update(&mut state, Event::CycleTab(Direction::Previous));
+        assert_eq!(state.layout.pane(pane).unwrap().selected, Some(ids[1]));
     }
 
     #[test]

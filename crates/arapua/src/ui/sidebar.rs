@@ -1,37 +1,115 @@
 //! Sidebar de repositórios e worktrees.
 //!
-//! Por enquanto só o cabeçalho e o estado vazio; as seções (pinned, ativas, arquivadas) e a lista
-//! virtualizada entram com o estado de verdade (`specs/001-arapua/02-interface-e-aparencia.md` §2).
+//! Recebe as seções já montadas (mesma regra do `tab_strip`): assim não conhece ids, estado nem
+//! eventos, só desenha.
 
-use gpui::{IntoElement, ParentElement, Styled, div, px, rgb};
+use gpui::{
+    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+};
 
 use crate::theme;
 
-/// Desenha a sidebar.
-pub fn sidebar() -> impl IntoElement {
+/// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
+pub fn sidebar(
+    on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    sections: impl IntoIterator<Item = impl IntoElement>,
+) -> impl IntoElement {
+    let mut body = div().flex().flex_col().gap_2();
+
+    for section in sections {
+        body = body.child(section);
+    }
+
     div()
         .flex()
         .flex_col()
         .flex_none()
         .w(px(theme::SIDEBAR_WIDTH))
         .h_full()
-        .gap_1()
-        .px_3()
-        .py_3()
+        .px_2()
+        .py_2()
         .bg(rgb(theme::SURFACE))
         .border_r_1()
         .border_color(rgb(theme::BORDER))
         .child(
             div()
-                .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .child("worktrees"),
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .px_1()
+                .pb_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::TEXT_MUTED))
+                        .child("worktrees"),
+                )
+                .child(crate::ui::icon_button::icon_button(
+                    "sidebar-add-repository",
+                    crate::ui::icon::IconName::Plus,
+                    on_add,
+                )),
+        )
+        .child(body)
+}
+
+/// Título de seção (nome do repositório).
+pub fn section_header(title: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .px_1()
+        .pt_2()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(title.into())
+}
+
+/// Estado vazio da sidebar.
+pub fn empty_state(message: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .px_1()
+        .text_sm()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(message.into())
+}
+
+/// Linha de worktree (ou de pasta).
+pub fn row(
+    key: u64,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let background = if selected {
+        rgb(theme::SURFACE_HOVER)
+    } else {
+        rgb(theme::SURFACE)
+    };
+
+    div()
+        .id(ElementId::Name(format!("worktree-row-{key}").into()))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded(px(theme::RADIUS_SM))
+        .bg(background)
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_HOVER)))
+        .on_click(on_click)
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(theme::TEXT))
+                .child(title.into()),
         )
         .child(
             div()
-                .mt_2()
-                .text_sm()
+                .text_xs()
                 .text_color(rgb(theme::TEXT_MUTED))
-                .child("nenhuma worktree ainda"),
+                .child(detail.into()),
         )
 }

@@ -1,0 +1,72 @@
+//! Repositórios e worktrees: modelos e regras de entrada na sidebar.
+
+use std::path::PathBuf;
+
+use crate::id::{RepoId, WorktreeId};
+
+/// O que a coisa aberta é.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoKind {
+    /// Repositório git.
+    Git,
+    /// Pasta comum.
+    Folder,
+}
+
+/// Uma worktree (ou a pasta comum, que ganha uma worktree sintética).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    /// Identificador estável.
+    pub id: WorktreeId,
+    /// Nome de exibição (branch ou nome da pasta).
+    pub name: String,
+    /// Branch, quando existe.
+    pub branch: Option<String>,
+    /// É a worktree principal (raiz do repositório).
+    pub is_main: bool,
+}
+
+impl Worktree {
+    /// Texto secundário da linha: a branch, ou "HEAD destacado".
+    pub fn detail(&self) -> String {
+        self.branch
+            .clone()
+            .unwrap_or_else(|| "HEAD destacado".to_owned())
+    }
+}
+
+/// Um repositório da sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Repository {
+    /// Identificador estável.
+    pub id: RepoId,
+    /// Nome de exibição (último componente do caminho).
+    pub name: String,
+    /// Caminho no disco.
+    pub path: PathBuf,
+    /// git ou pasta.
+    pub kind: RepoKind,
+    /// Worktrees conhecidas.
+    pub worktrees: Vec<Worktree>,
+}
+
+impl Repository {
+    /// Nome de exibição a partir do caminho.
+    pub fn name_from_path(path: &std::path::Path) -> String {
+        path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+}
+
+/// Dados de uma worktree vindos do git, prontos para entrar no estado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeEntry {
+    /// Nome de exibição.
+    pub name: String,
+    /// Branch, se houver.
+    pub branch: Option<String>,
+    /// É a principal.
+    pub is_main: bool,
+}
