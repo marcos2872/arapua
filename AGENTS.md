@@ -19,7 +19,7 @@ a lista viva).
 |---|---|
 | `make dev` | compila e roda o app (`cargo run -p arapua`) |
 | `make watch` | modo dev com hot reload via `cargo-watch` (`-w crates -w Cargo.toml`); reinicia o processo, não é hot-swap de código |
-| `make build` / `make release` | compila o binário em debug / otimizado |
+| `make build` / `make release` | compila o binário em debug / otimizado; o `release` também instala o `~/.local/share/applications/arapua.desktop` e o ícone em `hicolor` (é o que dá ícone à janela no Wayland — o compositor resolve pelo `app_id`, o GPUI não expõe ícone) |
 | `make fmt` | `cargo fmt --all` |
 | `make fmt-check` | `cargo fmt --all -- --check` |
 | `make lint` | `cargo clippy --workspace --all-targets -- -D warnings` |

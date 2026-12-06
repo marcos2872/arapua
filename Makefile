@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release fmt fmt-check lint test check deps zmx coverage coverage-check clean
+.PHONY: help dev watch build release desktop fmt fmt-check lint test check deps zmx coverage coverage-check clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -24,8 +24,33 @@ watch: ## roda em modo dev com hot reload (reinicia ao salvar)
 build: ## compila em debug
 	$(CARGO) build -p $(PKG)
 
-release: ## compila otimizado
+release: desktop ## compila otimizado e instala o .desktop e o ícone
 	$(CARGO) build -p $(PKG) --release
+
+# Ícone da janela no Wayland: o compositor não recebe ícone do cliente, resolve pelo `app_id`
+# ("arapua", app.rs) -> `arapua.desktop` -> `Icon=` -> tema de ícones. O GPUI só expõe `app_id`
+# (WindowOptions não tem ícone), então sem estes dois arquivos a janela cai no ícone genérico.
+DESKTOP_DIR := $(HOME)/.local/share/applications
+ICON_DIR    := $(HOME)/.local/share/icons/hicolor/scalable/apps
+ICON_THEME  := $(HOME)/.local/share/icons/hicolor
+EXEC_PATH   := $(CURDIR)/target/release/$(PKG)
+
+desktop: ## instala o .desktop e o ícone do app (usado pelo release)
+	@mkdir -p "$(DESKTOP_DIR)" "$(ICON_DIR)"
+	@install -m 644 branding/arapua-icon.svg "$(ICON_DIR)/arapua.svg"
+	@{ \
+		echo '[Desktop Entry]'; \
+		echo 'Type=Application'; \
+		echo 'Name=arapua'; \
+		echo 'Exec=$(EXEC_PATH)'; \
+		echo 'Icon=arapua'; \
+		echo 'Terminal=false'; \
+		echo 'Categories=Development;'; \
+	} > "$(DESKTOP_DIR)/arapua.desktop"
+	@if [ -f "$(ICON_THEME)/index.theme" ]; then \
+		gtk-update-icon-cache -f -t "$(ICON_THEME)" >/dev/null 2>&1 || true; \
+	fi
+	@echo "desktop: $(DESKTOP_DIR)/arapua.desktop -> $(EXEC_PATH)"
 
 fmt: ## formata o código
 	$(CARGO) fmt --all
