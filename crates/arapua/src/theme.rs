@@ -44,12 +44,9 @@ pub const TERMINAL_CURSOR: u32 = 0xF2A33C;
 /// Pilha de fontes do terminal: mono do sistema primeiro, depois fallback para símbolos e emoji.
 ///
 /// Sem o fallback, emoji (logo do pi, ícones de TUI) viram quadrado vazio.
-pub const TERMINAL_FONTS: [&str; 4] = [
-    "monospace",
-    "Noto Sans Mono",
-    "Noto Color Emoji",
-    "Noto Sans Symbols2",
-];
+pub const TERMINAL_FONT_FAMILY: &str = "Noto Sans Mono";
+/// Fallback de glifos (emoji, símbolos) — o GPUI recebe isso por `Font::fallbacks`.
+pub const TERMINAL_FONT_FALLBACKS: [&str; 2] = ["Noto Color Emoji", "Noto Sans Symbols2"];
 /// Tamanho da fonte monoespaçada do terminal.
 pub const TERMINAL_FONT_SIZE: f32 = 13.0;
 /// Altura da linha do terminal, como razão do tamanho da fonte.

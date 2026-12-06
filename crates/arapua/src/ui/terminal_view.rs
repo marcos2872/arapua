@@ -9,6 +9,20 @@ use terminal::{Attributes, Cell, Grid};
 
 use crate::theme;
 
+/// Fonte do terminal com fallback para emoji/símbolos (sem isso o logo do pi vira quadrado).
+fn fonte_terminal() -> gpui::Font {
+    gpui::Font {
+        family: theme::TERMINAL_FONT_FAMILY.into(),
+        fallbacks: Some(gpui::FontFallbacks::from_fonts(
+            theme::TERMINAL_FONT_FALLBACKS
+                .iter()
+                .map(|fonte| (*fonte).to_owned())
+                .collect(),
+        )),
+        ..gpui::font(theme::TERMINAL_FONT_FAMILY)
+    }
+}
+
 /// Desenha a grade inteira. `focused` controla o bloco do cursor (terminal nativo some sem foco).
 pub fn terminal_view(grid: &Grid, font_size: f32, focused: bool) -> impl IntoElement {
     let mut view = div()
@@ -19,7 +33,7 @@ pub fn terminal_view(grid: &Grid, font_size: f32, focused: bool) -> impl IntoEle
         .min_h(px(0.0))
         .overflow_hidden()
         .p(px(theme::TERMINAL_PADDING))
-        .font_family(theme::TERMINAL_FONTS[0])
+        .font(fonte_terminal())
         .text_size(px(font_size))
         .line_height(px(font_size * theme::TERMINAL_LINE_RATIO));
 
