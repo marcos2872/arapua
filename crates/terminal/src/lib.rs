@@ -6,6 +6,7 @@
 //! Nada de GPUI nesta crate: dá para testar com `cargo test` sem abrir janela.
 
 pub mod input;
+pub mod palette;
 mod pty;
 mod screen;
 
@@ -70,6 +71,11 @@ impl Terminal {
     /// Cores da UI para o emulador reportar em OSC 10/11 (tema claro/escuro dos apps).
     pub fn set_colors(&mut self, fg: u32, bg: u32) {
         self.screen.set_colors(fg, bg);
+    }
+
+    /// Paleta de 16 cores que os programas veem (`ESC[31m` e companhia).
+    pub fn set_palette(&mut self, theme: palette::Theme) {
+        self.screen.set_palette(theme.colors());
     }
 
     /// Se o app (btop, vim, …) quer receber o mouse.

@@ -16,28 +16,6 @@ use ghostty_vt::{
 
 use crate::anyhow_like::Result;
 
-/// As 16 cores ANSI da xterm, fixas como num terminal real: o app escolhe as cores dele sem
-/// depender do tema da UI (decisão 2 de `specs/001-arapua/terminal-fidelidade.md`). As posições
-/// 16–255 seguem a fórmula padrão e ficam como o Ghostty entrega.
-const XTERM_PALETTE: [u32; 16] = [
-    0x0000_0000, // preto
-    0x00CD_0000, // vermelho
-    0x0000_CD00, // verde
-    0x00CD_CD00, // amarelo
-    0x0000_00EE, // azul
-    0x00CD_00CD, // magenta
-    0x0000_CDCD, // ciano
-    0x00E5_E5E5, // cinza claro
-    0x007F_7F7F, // cinza
-    0x00FF_0000, // vermelho vivo
-    0x0000_FF00, // verde vivo
-    0x00FF_FF00, // amarelo vivo
-    0x005C_5CFF, // azul vivo
-    0x00FF_00FF, // magenta vivo
-    0x0000_FFFF, // ciano vivo
-    0x00FF_FFFF, // branco
-];
-
 /// Cor RGB de uma célula.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
@@ -185,28 +163,22 @@ impl std::fmt::Debug for Screen {
     }
 }
 
-/// Aplica a paleta xterm fixa no emulador recém-criado.
-trait XtermPalette {
-    fn with_palette(self) -> Self;
-}
+/// Aplica as 16 cores ANSI no emulador, preservando 16–255.
+fn apply_palette(mut terminal: Terminal, colors: [u32; 16]) -> Terminal {
+    let Ok(mut palette) = terminal.color_palette() else {
+        return terminal;
+    };
 
-impl XtermPalette for Terminal {
-    fn with_palette(mut self) -> Self {
-        let Ok(mut palette) = self.color_palette() else {
-            return self;
+    for (indice, hex) in colors.iter().enumerate() {
+        palette.0[indice] = RgbColor {
+            r: (hex >> 16) as u8,
+            g: (hex >> 8) as u8,
+            b: *hex as u8,
         };
-
-        for (indice, hex) in XTERM_PALETTE.iter().enumerate() {
-            palette.0[indice] = RgbColor {
-                r: (hex >> 16) as u8,
-                g: (hex >> 8) as u8,
-                b: *hex as u8,
-            };
-        }
-
-        self.set_default_color_palette(Some(palette)).ok();
-        self
     }
+
+    terminal.set_default_color_palette(Some(palette)).ok();
+    terminal
 }
 
 impl Screen {
@@ -222,7 +194,7 @@ impl Screen {
 
         Ok(Self {
             pending_output: Vec::new(),
-            terminal: terminal.with_palette(),
+            terminal: apply_palette(terminal, crate::palette::Theme::default().colors()),
             render_state: RenderState::new()?,
             rows_it: RowIterator::new()?,
             cells_it: CellIterator::new()?,
@@ -437,6 +409,32 @@ impl Screen {
         }
 
         requests
+    }
+
+    /// Troca as 16 cores ANSI da tela (vale para o conteúdo já desenhado).
+    pub fn set_palette(&mut self, colors: [u32; 16]) {
+        let Ok(mut palette) = self.terminal.color_palette() else {
+            return;
+        };
+
+        for (indice, hex) in colors.iter().enumerate() {
+            palette.0[indice] = RgbColor {
+                r: (hex >> 16) as u8,
+                g: (hex >> 8) as u8,
+                b: *hex as u8,
+            };
+        }
+
+        self.terminal.set_default_color_palette(Some(palette)).ok();
+        // A tela inteira depende da paleta: força o próximo snapshot a reconstruir tudo.
+        if let (Ok(state), Ok(rows_it), Ok(cells_it)) =
+            (RenderState::new(), RowIterator::new(), CellIterator::new())
+        {
+            self.render_state = state;
+            self.rows_it = rows_it;
+            self.cells_it = cells_it;
+        }
+        self.lines = (0..self.rows).map(|_| Rc::new(Vec::new())).collect();
     }
 
     /// Diz ao emulador quais são as cores da UI: é o que ele responde ao OSC 10/11, que os apps
@@ -924,6 +922,32 @@ mod tests {
                 r: 0xCD,
                 g: 0xCD,
                 b: 0
+            })
+        );
+    }
+
+    #[test]
+    fn trocar_a_paleta_muda_a_cor_resolvida() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.feed(b"\x1b[32mG");
+        assert_eq!(
+            screen.grid().lines[0][0].fg,
+            Some(Rgb {
+                r: 0,
+                g: 0xCD,
+                b: 0
+            })
+        );
+
+        screen.set_palette(crate::palette::Theme::Tomorrow.colors());
+        let grid = screen.grid();
+
+        assert_eq!(
+            grid.lines[0][0].fg,
+            Some(Rgb {
+                r: 0xB5,
+                g: 0xBD,
+                b: 0x68
             })
         );
     }
