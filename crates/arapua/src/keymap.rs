@@ -24,8 +24,13 @@ pub fn bind_defaults(cx: &mut App) {
         KeyBinding::new("ctrl-alt-right", NextPane, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-left", PreviousPane, Some(CONTEXT)),
         // O log mostrou que Shift/Alt não chegam no chord: fica só ctrl. O eixo vem do split.
+        // O chord chega de formas diferentes conforme o backend/teclado: aceita todas.
         KeyBinding::new("ctrl-=", GrowWidth, Some(CONTEXT)),
         KeyBinding::new("ctrl--", ShrinkWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-=", GrowWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt--", ShrinkWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-=", GrowWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift--", ShrinkWidth, Some(CONTEXT)),
     ]);
 }
 
@@ -38,7 +43,14 @@ mod tests {
     /// Os atalhos precisam parsear: `KeyBinding::new` entra em pânico com string inválida.
     #[test]
     fn atalhos_de_resize_parseiam() {
-        for keys in ["ctrl-=", "ctrl--"] {
+        for keys in [
+            "ctrl-=",
+            "ctrl--",
+            "ctrl-alt-=",
+            "ctrl-alt--",
+            "ctrl-shift-=",
+            "ctrl-shift--",
+        ] {
             gpui::Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error:?}"));
         }
     }
