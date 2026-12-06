@@ -16,6 +16,8 @@ path = "src/main.rs"
 ghostty-vt = "0.9"
 core-state = { path = "../core-state" }
 git-repo = { path = "../git-repo" }
+persistence = { path = "../persistence" }
+sessions = { path = "../sessions" }
 terminal = { path = "../terminal" }
 gpui.workspace = true
 

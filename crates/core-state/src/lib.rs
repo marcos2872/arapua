@@ -17,7 +17,7 @@ mod repo;
 
 pub use event::{Event, update};
 pub use id::{PaneId, RepoId, TabId, WorktreeId};
-pub use layout::{Axis, Direction, Layout, Pane, Split, Tab};
+pub use layout::{Axis, Direction, Layout, Pane, Restauracao, Split, Tab};
 pub use names::worktree_name;
 pub use repo::{Bucket, RepoKind, Repository, Worktree, WorktreeEntry};
 
@@ -48,6 +48,13 @@ impl State {
         state.layout = Layout::leaf(pane, tab);
         state.focused = Some(pane);
         state
+    }
+
+    /// Garante que o contador passe do maior id restaurado (o próximo id não colide).
+    pub(crate) fn avancar_para(&mut self, id: u64) {
+        if id > self.next_id {
+            self.next_id = id;
+        }
     }
 
     pub(crate) fn next_id(&mut self) -> u64 {
@@ -140,6 +147,8 @@ pub enum Command {
         /// Ref base.
         base: String,
     },
+    /// Gravar o estado dos layouts (`state.json`), pedido por toda mutação de layout.
+    SaveState,
     /// Remover uma worktree (`git worktree remove` e, opcionalmente, a branch).
     RemoveWorktree {
         /// Raiz do repositório.

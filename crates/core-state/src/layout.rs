@@ -4,10 +4,12 @@
 //! lista de abas e a sua aba selecionada — não existe "lista de abas do worktree"
 //! (`specs/001-arapua/01-conceitos-e-arquitetura.md` §4).
 
-use crate::id::{PaneId, TabId};
+use crate::id::{PaneId, TabId, WorktreeId};
+use serde::{Deserialize, Serialize};
 
 /// Direção de um split.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// Um painel ao lado do outro (split à direita).
     Horizontal,
@@ -25,11 +27,15 @@ pub enum Direction {
 }
 
 /// Uma aba de terminal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// É também o formato gravado em `state.json`: campo que falta vira padrão, campo desconhecido é
+/// ignorado (`04` §5.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tab {
     /// Identificador imutável.
     pub id: TabId,
     /// Título exibido (custom > reportado > automático, ver `01` §4).
+    #[serde(default)]
     pub title: String,
 }
 
@@ -44,13 +50,15 @@ impl Tab {
 }
 
 /// Folha da árvore: um painel com abas.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
     /// Identificador imutável.
     pub id: PaneId,
     /// Abas na ordem do strip.
+    #[serde(default)]
     pub tabs: Vec<Tab>,
     /// Aba selecionada; `None` quando o painel ficou sem abas.
+    #[serde(default)]
     pub selected: Option<TabId>,
 }
 
@@ -105,7 +113,7 @@ impl Pane {
 }
 
 /// Nó interno da árvore.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Split {
     /// Direção da divisão.
     pub axis: Axis,
@@ -118,12 +126,26 @@ pub struct Split {
 }
 
 /// Árvore de layout de um worktree.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// A forma no disco é a desta enum: `{"pane": …}` ou `{"split": …}` (`fase-4-plano.md` §4.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Layout {
     /// Painel (folha).
     Pane(Pane),
     /// Divisão (nó interno).
     Split(Split),
+}
+
+/// Layout lido do disco: onde ele entra e qual painel fica com o foco.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Restauracao {
+    /// Worktree dona do layout; `None` é o layout raiz (sem worktree selecionada).
+    pub worktree: Option<WorktreeId>,
+    /// Árvore como foi gravada.
+    pub layout: Layout,
+    /// Painel com foco ao restaurar.
+    pub foco: Option<PaneId>,
 }
 
 /// Fração padrão de um split novo.
@@ -179,6 +201,72 @@ impl Layout {
                 .first
                 .pane_mut(id)
                 .or_else(|| split.second.pane_mut(id)),
+        }
+    }
+
+    /// Ids de todas as abas da árvore, na ordem de leitura.
+    pub fn tabs_ids(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.panes()
+            .into_iter()
+            .flat_map(|pane| pane.tabs.iter().map(|tab| tab.id))
+    }
+
+    /// Maior id (painel ou aba) da árvore.
+    ///
+    /// O contador do `State` precisa ficar acima dele, senão a próxima aba criada colide com uma
+    /// restaurada.
+    #[must_use]
+    pub fn maior_id(&self) -> u64 {
+        match self {
+            Self::Pane(pane) => pane
+                .tabs
+                .iter()
+                .map(|tab| tab.id.get())
+                .chain(std::iter::once(pane.id.get()))
+                .max()
+                .unwrap_or(0),
+            Self::Split(split) => split.first.maior_id().max(split.second.maior_id()),
+        }
+    }
+
+    /// Ids de painel e de aba existem (diferentes de zero) e não se repetem.
+    ///
+    /// Registro com id repetido é descartado em vez de derrubar o arquivo (`04` §5.8).
+    #[must_use]
+    pub fn ids_validos(&self) -> bool {
+        let mut vistos: Vec<u64> = Vec::new();
+
+        for pane in self.panes() {
+            if pane.id.get() == 0 {
+                return false;
+            }
+            vistos.push(pane.id.get());
+
+            for tab in &pane.tabs {
+                if tab.id.get() == 0 {
+                    return false;
+                }
+                vistos.push(tab.id.get());
+            }
+        }
+
+        let mut ordenados = vistos.clone();
+        ordenados.sort_unstable();
+        ordenados.dedup();
+
+        ordenados.len() == vistos.len()
+    }
+
+    /// Traz as razões de volta ao intervalo permitido (arquivo editado à mão, `04` §5.1).
+    pub fn normalizar(&mut self) {
+        if let Self::Split(split) = self {
+            split.ratio = if split.ratio.is_finite() {
+                split.ratio.clamp(MIN_RATIO, MAX_RATIO)
+            } else {
+                DEFAULT_RATIO
+            };
+            split.first.normalizar();
+            split.second.normalizar();
         }
     }
 

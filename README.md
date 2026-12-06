@@ -1,9 +1,13 @@
-# arapua
+<p align="center">
+  <img src="branding/arapua-icon.svg" alt="Marca do arapua" width="88">
+</p>
 
-<img src="branding/arapua-icon.svg" alt="Marca do arapua" width="88" align="right">
+<h1 align="center">arapua</h1>
 
-[![ci](https://github.com/marcos2872/arapua/actions/workflows/ci.yml/badge.svg)](https://github.com/marcos2872/arapua/actions/workflows/ci.yml)
-[![licença: MIT ou Apache-2.0](https://img.shields.io/badge/licen%C3%A7a-MIT%20ou%20Apache--2.0-blue.svg)](#licença)
+<p align="center">
+  <a href="https://github.com/marcos2872/arapua/actions/workflows/ci.yml"><img src="https://github.com/marcos2872/arapua/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="#licença"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT%20ou%20Apache--2.0-blue.svg" alt="licença: MIT ou Apache-2.0"></a>
+</p>
 
 Um terminal nativo para **Linux**, em desenvolvimento, que organiza o trabalho de vários agentes
 de código (Claude Code, Codex, Copilot, OpenCode, Pi…) rodando em paralelo, cada um no seu próprio
@@ -29,7 +33,9 @@ enxame; o produto = vários agentes em paralelo sob um comando. Todo logo parte 
 O mark é um **favo ligado por grafo**: três hexágonos (células = worktrees) unidos por uma linha fina
 que dobra em “Y” — um grafo de git desenhado com favo.
 
-<img src="branding/arapua-mark.svg" alt="Mark do arapua: três células de favo ligadas por um grafo" width="160">
+<p align="center">
+  <img src="branding/arapua-mark.svg" alt="Mark do arapua: três células de favo ligadas por um grafo" width="160">
+</p>
 
 A 16px os três hexágonos viram três pontos e a linha ainda se lê. Monocromático perfeito. Escala
 para ícone de app (favo grande) e para a bandeja (só a linha + 3 nós).

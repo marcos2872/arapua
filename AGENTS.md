@@ -19,18 +19,19 @@ a lista viva).
 |---|---|
 | `make dev` | compila e roda o app (`cargo run -p arapua`) |
 | `make watch` | modo dev com hot reload via `cargo-watch` (`-w crates -w Cargo.toml`); reinicia o processo, não é hot-swap de código |
-| `make build` / `make release` | compila o binário em debug / otimizado |
+| `make build` / `make release` | compila o binário em debug / otimizado; o `release` também instala o `~/.local/share/applications/arapua.desktop` e o ícone em `hicolor` (é o que dá ícone à janela no Wayland — o compositor resolve pelo `app_id`, o GPUI não expõe ícone) |
 | `make fmt` | `cargo fmt --all` |
 | `make fmt-check` | `cargo fmt --all -- --check` |
 | `make lint` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `make test` | `cargo test --workspace` |
 | `make check` | `fmt-check` + `lint` + `test` — é o portão antes de commitar |
-| `make deps` | confere via `pkg-config` fontconfig, freetype, wayland, xkbcommon, x11 e exige **Zig 0.17.x** no `PATH` |
+| `make deps` | confere via `pkg-config` fontconfig, freetype, wayland, xkbcommon, x11, exige **Zig 0.17.x** no `PATH` e instala o `zmx` |
+| `make zmx` | empacota o `zmx` 1.0.2 (release com sha256 conferido) em `~/.local/share/arapua/bin/zmx`; é o daemon das sessões persistentes |
 | `make coverage` | `cargo llvm-cov --workspace --summary-only` (precisa de `cargo-llvm-cov` + `llvm-tools-preview`) |
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 109):
+Testes individualizados (`make test` roda os 209):
 
 ```sh
 cargo test -p core-state            # estado, layout, eventos, nomes (33)
@@ -72,11 +73,14 @@ crates/
 ├── arapua/       binário: boot, Root (composição, laço Event→Command→Event, telas), ui/*
 ├── core-state/   State, Event, Command, update() puro — sem I/O, sem GPUI
 ├── git-repo/     repositórios e worktrees via binário git (leitura e mutação)
+├── persistence/  caminhos XDG, leitura tolerante, escrita atômica, state.json, routes.json
+├── sessions/     zmx (argv, timeout, kill/ls) + leitor passivo do socket + varredura de OSC
 └── terminal/     PTY (portable-pty) + emulador libghostty-vt (crate ghostty-vt) + input
 vendor/xattr/     patch local de dependência transitiva do GPUI ([patch.crates-io])
 ```
 
-Regra de dependência: `arapua` conhece as outras três; **nenhuma crate de baixo conhece GPUI**.
+Regra de dependência: `arapua` conhece todas; `persistence` conhece `core-state` (o layout gravado é
+o tipo do domínio); **nenhuma crate de baixo conhece GPUI**.
 
 Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
 

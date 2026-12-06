@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/arapua", "crates/core-state", "crates/git-repo", "crates/terminal"]
+members = [
+    "crates/arapua",
+    "crates/core-state",
+    "crates/git-repo",
+    "crates/persistence",
+    "crates/sessions",
+    "crates/terminal",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +18,10 @@ rust-version = "1.90"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+# JSON de `state.json`/`routes.json`: serde com tipos derivados.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 # GPUI 0.2.x: o backend de plataforma (Wayland/X11/Win32/Metal) vem nos features do próprio crate.
 gpui = "0.2"
 

@@ -3,6 +3,25 @@
 Tudo o que é preciso para compilar, rodar e iterar no arapua nesta máquina (Fedora 45, Wayland
 via niri). Para o *produto* e o comportamento, veja `specs/001-arapua/`.
 
+## 0. Onde ficam os arquivos do app
+
+Tudo o que o arapua grava no sistema, e quem lê cada arquivo:
+
+| Arquivo | Conteúdo | Lido/gravado por |
+|---|---|---|
+| `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-t"`, um por linha) | `crates/arapua/src/settings.rs` |
+| `$XDG_CONFIG_HOME/arapua/routes.json` (ou `~/.config/arapua/routes.json`) | repositórios abertos (`{"local": ["/caminho", …]}`), reabertos no boot | `crates/persistence/src/rotas.rs` |
+| `$XDG_STATE_HOME/arapua/state.json` (ou `~/.local/state/arapua/state.json`) | layout de cada worktree (splits, painéis, abas, títulos, foco) e a worktree selecionada | `crates/persistence/src/estado.rs` |
+| `~/.local/share/arapua/bin/zmx` | o daemon das sessões persistentes, instalado por `make zmx` | `crates/sessions/src/client.rs` |
+| `$XDG_RUNTIME_DIR/zmx/` (aqui `/run/user/1000/zmx`) | sockets das sessões vivas, um por aba; some no logout | `zmx` |
+| `~/.local/state/zmx/logs/` | log de cada sessão do `zmx` | `zmx` |
+| `~/.arapua/repos/<repo>/<branch>/` | diretório base padrão das worktrees criadas pelo app (`ARAPUA_WORKTREES_DIR` muda) | `crates/arapua/src/app.rs` |
+
+`config.json` e `state.json` são independentes de propósito: apagar o segundo zera o layout (e só
+ele), apagar o primeiro volta às preferências de fábrica. Arquivo ilegível **não** é sobrescrito;
+corrompido é movido para `<nome>.corrupt` antes de o app cair no padrão. Os dois aceitam edição à
+mão com o app fechado — a gravação é atômica (temporário + rename) e não quebra symlink de dotfiles.
+
 ## 1. Requisitos
 
 | Item | Como conferir | Observação |
@@ -107,6 +126,43 @@ reinício rápido, não hot-swap de código. Se `cargo-watch` não estiver insta
 ```sh
 cargo install cargo-watch
 ```
+
+## 2.2 Sessões persistentes (`zmx`)
+
+`make zmx` (e `make deps`) empacota o `zmx` **1.0.2** em `~/.local/share/arapua/bin/zmx`,
+conferindo o sha256 do release publicado. Compilar da fonte puxa `ghostty` e `translate_c` por git
+(~20 min, cache Zig de ~1 GB) para chegar no mesmo binário; se precisar, o upstream é
+`github.com/neurosnap/zmx` e a exigência é Zig 0.17.
+
+```sh
+make zmx                                   # instala/atualiza o pacote
+~/.local/share/arapua/bin/zmx version      # mostra socket_dir e log_dir
+~/.local/share/arapua/bin/zmx ls           # sessões vivas: name, pid, clients, created, cwd
+```
+
+Cada aba roda `zmx attach app-<tabid> <shell>`. `ARAPUA_ZMX=/caminho/falso` simula a máquina sem
+`zmx`: a aba abre normal e a barra de status avisa que não persiste.
+
+Validar à mão (é o que a fase 4 mudou):
+
+```sh
+./target/debug/arapua &                    # abre uma aba; a sessão aparece em `zmx ls --short`
+~/.local/share/arapua/bin/zmx send app-0000000000000006 'echo marca
+'
+pkill -x arapua                            # a sessão continua viva
+./target/debug/arapua &                    # reabre com o scrollback e o layout de antes
+rm -rf ~/.local/state/arapua ~/.config/arapua/routes.json   # começa do zero
+```
+
+Hibernação (aba oculta de worktree não recente, 5 min por padrão):
+
+```sh
+ARAPUA_HIBERNATE_MS=2000 ARAPUA_UI_DEMO_HIBERNATE=1 ./target/debug/arapua
+# na aba dev do registro: "aba N hibernou (sessão viva, sem renderizador)"
+```
+
+O `state.json` fica em `$XDG_STATE_HOME/arapua/` (ou `~/.local/state/arapua/`): dá para semeá-lo
+para testar restauração sem passar pelo mouse.
 
 ## 3. Qualidade antes de commitar
 

@@ -160,8 +160,10 @@ Contrato:
    (`watched == dormant`), reconciliado a cada mudança de visibilidade;
 2. o cliente **não** envia `.Init` — recebe `Output` sem replay de tela; é um leitor de
    stream, não um segundo renderizador (não mantém grid nem cursor);
-3. o stream é decodificado em **frames**: cabeçalho de 8 bytes (`tag` em 1 byte,
-   comprimento `u32` little-endian, 3 bytes de padding) + payload. Chunks chegam
+3. o stream é decodificado em **frames**: cabeçalho de 8 bytes (`tag` em 1 byte, `protocol_version`
+   em 1 byte, `reservado` `u16`, comprimento `u32` little-endian) + payload; versão diferente de `1`
+   derruba a conexão em vez de virar lixo. **Medido no `zmx` 1.0.2**: o cliente manda 8 bytes
+   `[23, 1, 0, 0, 0, 0, 0, 0]` (`Tail`) e só então recebe `Output` (tag `1`) sem replay de tela. Chunks chegam
    partidos arbitrariamente; um comprimento acima de 1 MiB é desync e derruba a conexão;
    tags desconhecidas são ignoradas (só `Output` importa);
 4. o payload passa por um **scanner de OSC incremental** (terminador BEL ou `ST`, máximo
@@ -179,6 +181,9 @@ Contrato:
 
 Requisitos do lado do daemon para o clone: o socket da sessão é um stream Unix, aceita
 mais de um cliente e entrega o `Output` para todos — é o que permite ler sem renderizar.
+
+**Não use `zmx tail` para isso**: o subcomando passa o payload por `stripAnsi` e come justamente as
+sequências OSC que o leitor precisa. O caminho é o socket direto (`crates/sessions/src/passivo.rs`).
 
 Para o porte: `zmx` é um binário externo multiplataforma; basta empacotá-lo e reproduzir
 este contrato de argv e de socket.

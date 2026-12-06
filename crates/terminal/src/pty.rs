@@ -27,6 +27,19 @@ impl std::fmt::Debug for Session {
 impl Session {
     /// Sobe o shell padrão do usuário (`$SHELL`, senão `/bin/sh`) no diretório dado.
     pub fn spawn(cols: u16, rows: u16, cwd: Option<&std::path::Path>) -> Result<Self> {
+        Self::spawn_with(cols, rows, cwd, &[])
+    }
+
+    /// Sobe um comando prefixado ao shell (usado para `zmx attach … <shell>`).
+    ///
+    /// O prefixo é argv, não string de shell: o shell do usuário continua sendo o shell real
+    /// (`specs/001-arapua/05-integracoes-e-protocolos.md` §2.1).
+    pub fn spawn_with(
+        cols: u16,
+        rows: u16,
+        cwd: Option<&std::path::Path>,
+        prefixo: &[std::ffi::OsString],
+    ) -> Result<Self> {
         let size = PtySize {
             rows,
             cols,
@@ -36,7 +49,17 @@ impl Session {
 
         let pair = native_pty_system().openpty(size)?;
 
-        let mut command = CommandBuilder::new(shell());
+        let mut command = match prefixo.split_first() {
+            Some((programa, args)) => {
+                let mut command = CommandBuilder::new(programa);
+                for arg in args {
+                    command.arg(arg);
+                }
+                command.arg(shell());
+                command
+            }
+            None => CommandBuilder::new(shell()),
+        };
         command.env("TERM", "xterm-256color");
         // Sem COLORTERM, TUIs como pi desligam cor/estilo e emoji (caem em texto puro).
         command.env("COLORTERM", "truecolor");
@@ -146,6 +169,22 @@ mod tests {
 
         let output = read_until(&session, "arapua-ok");
         assert!(output.contains("arapua-ok"), "saída: {output:?}");
+    }
+
+    #[test]
+    fn prefixo_de_argv_embrulha_o_shell_sem_string_de_shell() {
+        // `env ARAPUA_TESTE=1 <shell>`: o embrulho é argv, o shell do usuário continua sendo o
+        // último argumento (é o que o `zmx attach` usa).
+        let prefixo = [
+            std::ffi::OsString::from("/usr/bin/env"),
+            std::ffi::OsString::from("ARAPUA_TESTE=1"),
+        ];
+        let mut session = Session::spawn_with(80, 24, None, &prefixo).expect("abrir PTY");
+
+        session.write(b"echo embrulho=$ARAPUA_TESTE\n");
+
+        let output = read_until(&session, "embrulho=1");
+        assert!(output.contains("embrulho=1"), "saída: {output:?}");
     }
 
     #[test]

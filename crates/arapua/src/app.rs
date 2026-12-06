@@ -5,10 +5,18 @@
 //! o `update` devolve `Command`s que o `Root` encaminha.
 
 use core_state::{
-    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, State, TabId,
-    WorktreeEntry, WorktreeId, update,
+    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, Restauracao,
+    State, TabId, WorktreeEntry, WorktreeId, update,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
@@ -59,6 +67,17 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(60);
 /// Sem essa janela a medição de fps misturaria "custo de desenho" com "esperando evento" e o
 /// número cairia para ~24 fps com o app ocioso.
 const ACTIVITY_WINDOW: Duration = Duration::from_millis(300);
+/// Aba oculta por quanto tempo antes de hibernar (FR-005). `ARAPUA_HIBERNATE_MS` encurta para
+/// testar à mão.
+const HIBERNATE_AFTER: Duration = Duration::from_secs(5 * 60);
+/// De quanto em quanto se reavalia quem hiberna.
+const HIBERNATE_TICK: Duration = Duration::from_secs(1);
+/// Quantas worktrees recentes ficam com as abas sempre vivas (FR-005).
+const WORKTREES_VIVAS: usize = 3;
+/// Espera antes de gravar o layout: um arrasto de divisor pede gravação a cada quadro.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
+/// Teto da espera: arrasto que não termina não pode adiar a gravação para sempre.
+const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
 /// Pisca do cursor, no ritmo do Ghostty.
 const BLINK_INTERVAL_MS: u64 = 530;
 /// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
@@ -132,6 +151,26 @@ pub struct Root {
     last_activity: Option<std::time::Instant>,
     /// O app está ocioso (sem atividade recente) no quadro atual.
     idle: bool,
+    /// Layouts gravados que ainda esperam a worktree aparecer no boot.
+    restauracao: Option<Estado>,
+    /// O `state.json` pode ser regravado (arquivo de versão mais nova bloqueia).
+    estado_gravavel: bool,
+    /// Há mudança de layout para gravar.
+    pending_save: bool,
+    /// Quando a gravação pendente vence.
+    save_due: Option<Instant>,
+    /// Quando a gravação pendente foi pedida pela primeira vez (teto de [`SAVE_MAX_DELAY`]).
+    save_requested_at: Option<Instant>,
+    /// Repositórios como estavam na última gravação de `routes.json`.
+    routes_saved: Vec<PathBuf>,
+    /// Leitores passivos das abas hibernadas (sessão viva, sem renderizador).
+    watchers: HashMap<u64, sessions::Watcher>,
+    /// Última vez que cada aba esteve visível (relógio da hibernação).
+    tabs_vistas: HashMap<u64, Instant>,
+    /// Worktrees usadas recentemente, da mais recente para a mais antiga.
+    worktrees_recentes: Vec<WorktreeId>,
+    /// Última avaliação da hibernação.
+    hibernate_check: Option<Instant>,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -224,6 +263,16 @@ impl Root {
             sizes_changed_at: None,
             last_activity: None,
             idle: false,
+            restauracao: None,
+            estado_gravavel: true,
+            pending_save: false,
+            save_due: None,
+            save_requested_at: None,
+            routes_saved: Vec::new(),
+            watchers: HashMap::new(),
+            tabs_vistas: HashMap::new(),
+            worktrees_recentes: Vec::new(),
+            hibernate_check: None,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -231,11 +280,49 @@ impl Root {
             crate::log_warn!("configuração não pôde ser gravada: {error}");
         }
 
-        for path in repositories_from_env() {
+        // Estado gravado: o layout raiz entra agora; os das worktrees esperam o git responder
+        // (o id da worktree só existe depois de `git worktree list`).
+        let (estado, gravavel, aviso) = Estado::carregar();
+        root.estado_gravavel = gravavel;
+        if let Some(aviso) = aviso {
+            crate::log_warn!("{aviso}");
+        }
+        if let Some(raiz) = &estado.root {
+            root.dispatch(
+                Event::Restore(Restauracao {
+                    worktree: None,
+                    layout: raiz.layout.clone(),
+                    foco: raiz.focused,
+                }),
+                cx,
+            );
+        }
+        let mut restauracao = estado;
+        restauracao.root = None;
+        root.restauracao = Some(restauracao);
+
+        // `ARAPUA_REPO` (atalho de dev) e `routes.json` (repositórios da última sessão).
+        let (rotas, aviso_rotas) = Rotas::carregar();
+        if let Some(aviso) = aviso_rotas {
+            crate::log_warn!("{aviso}");
+        }
+        let mut caminhos = repositories_from_env();
+        for caminho in rotas.local {
+            if !caminhos.contains(&caminho) {
+                caminhos.push(caminho);
+            }
+        }
+
+        for path in caminhos {
+            if !path.exists() {
+                crate::log_warn!("repositório sumiu do disco: {}", path.display());
+                continue;
+            }
             let kind = classify(&path);
             crate::log_info!("abrindo repositório {}", path.display());
             root.dispatch(Event::OpenRepository { path, kind }, cx);
         }
+        root.routes_saved = caminhos_dos_repositorios(&root.state);
 
         // Preview de UI: abre o diálogo de apagar na primeira worktree.
         if std::env::var_os("ARAPUA_UI_DEMO_DIALOG").is_some()
@@ -248,6 +335,18 @@ impl Root {
                 .next()
         {
             root.ask_delete(id, cx);
+        }
+
+        // Depuração: abre terminal em toda aba (inclusive oculta) para ver a hibernação agir sem
+        // precisar usar o teclado.
+        if std::env::var_os("ARAPUA_UI_DEMO_HIBERNATE").is_some() {
+            let abas: Vec<TabId> = std::iter::once(&root.state.layout)
+                .chain(root.state.layouts.values())
+                .flat_map(|layout| layout.tabs_ids())
+                .collect();
+            for aba in abas {
+                root.terminal_for(aba);
+            }
         }
 
         // Medição: arrasta o divisor de um split sozinho (16 ms por passo), para medir o quadro
@@ -331,10 +430,13 @@ impl Root {
                     .update(cx, |root, cx| {
                         root.refresh_blink(cx);
                         root.refresh_idle(cx);
+                        root.save_state_if_due();
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
-                        if root.pump_terminals() {
+                        root.hibernate_if_due(cx);
+                        let leu = root.drain_watchers(cx);
+                        if root.pump_terminals() || leu {
                             cx.notify();
                         }
                     })
@@ -561,9 +663,19 @@ impl Root {
     /// `None` quando a PTY não sobe: a falha vai para a barra de status em vez de derrubar o app.
     fn terminal_for(&mut self, tab: TabId) -> Option<&mut terminal::Terminal> {
         if !self.terminals.contains_key(&tab.get()) {
+            // Acordar: o leitor passivo sai antes do novo cliente, senão os dois disputam o
+            // stream (`05` §2.3, item 8).
+            if self.watchers.remove(&tab.get()).is_some() {
+                crate::log_info!(
+                    "aba {} insistiu em ser desenhada: reatando sessão",
+                    tab.get()
+                );
+            }
+            self.tabs_vistas.insert(tab.get(), Instant::now());
             let cwd = self.worktree_directory();
+            let prefixo = self.sessao_para(tab);
             // O tamanho real chega no primeiro `apply_pending_sizes`; aqui só precisa existir.
-            match terminal::Terminal::spawn(80, 24, cwd.as_deref()) {
+            match terminal::Terminal::spawn_with(80, 24, cwd.as_deref(), &prefixo) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
@@ -571,9 +683,14 @@ impl Root {
                     terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
                     terminal.set_palette(self.settings.terminal_theme);
                     crate::log_info!(
-                        "terminal aberto em {}",
+                        "terminal aberto em {}{}",
                         cwd.as_ref()
-                            .map_or_else(|| "casa".to_owned(), |dir| dir.display().to_string())
+                            .map_or_else(|| "casa".to_owned(), |dir| dir.display().to_string()),
+                        if prefixo.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (sessão {})", sessions::nome(tab.get()))
+                        }
                     );
                     self.terminals.insert(tab.get(), terminal);
                 }
@@ -587,20 +704,248 @@ impl Root {
         self.terminals.get_mut(&tab.get())
     }
 
-    /// Derruba o shell das abas que não existem mais (senão ficam vivas para sempre).
-    fn forget_closed_terminals(&mut self) {
-        let live: Vec<u64> = self
-            .state
+    /// Hiberna as abas que ficaram ocultas tempo suficiente (FR-005).
+    ///
+    /// Hibernar = largar o renderizador e manter um leitor passivo: o shell continua no daemon,
+    /// e título/sino continuam chegando.
+    fn hibernate_if_due(&mut self, cx: &mut Context<Self>) {
+        let agora = Instant::now();
+        if self
+            .hibernate_check
+            .is_some_and(|ultima| agora.duration_since(ultima) < HIBERNATE_TICK)
+        {
+            return;
+        }
+        self.hibernate_check = Some(agora);
+
+        // Toda aba desenhada agora zera o relógio dela.
+        for tab in self.tabs_desenhadas() {
+            self.tabs_vistas.insert(tab, agora);
+        }
+
+        for tab in self.candidatas_a_hibernar(agora) {
+            self.hibernar(tab, cx);
+        }
+    }
+
+    /// Abas do layout ativo que estão na tela (a selecionada de cada painel).
+    fn tabs_desenhadas(&self) -> Vec<u64> {
+        self.state
             .layout
             .panes()
             .iter()
-            .flat_map(|pane| pane.tabs.iter().map(|tab| tab.id.get()))
+            .filter_map(|pane| pane.selected)
+            .map(|tab| tab.get())
+            .collect()
+    }
+
+    /// Abas com sessão viva, ocultas além do limite, de worktree que não está entre as recentes.
+    fn candidatas_a_hibernar(&self, agora: Instant) -> Vec<u64> {
+        let grupos: Vec<(Option<WorktreeId>, Vec<u64>)> = std::iter::once((
+            self.state.selected_worktree,
+            self.state.layout.tabs_ids().map(|tab| tab.get()).collect(),
+        ))
+        .chain(self.state.layouts.iter().map(|(worktree, layout)| {
+            (
+                Some(*worktree),
+                layout.tabs_ids().map(|tab| tab.get()).collect(),
+            )
+        }))
+        .collect();
+
+        candidatas(
+            agora,
+            hibernate_after(),
+            &self.tabs_desenhadas(),
+            &self.terminals.keys().copied().collect::<Vec<_>>(),
+            &self.tabs_vistas,
+            &self.worktrees_recentes,
+            &grupos,
+        )
+    }
+
+    /// Leitores passivos das abas que o app restaurou mas não está desenhando.
+    ///
+    /// É o que faz o título de uma aba oculta mudar: a sessão ficou viva no daemon da execução
+    /// anterior e o app só precisa escutá-la (`05` §2.3).
+    fn abrir_watchers_ocultos(&mut self) {
+        if !sessions_disponiveis() {
+            return;
+        }
+
+        let Ok(vivas) = sessions::nomes() else {
+            return;
+        };
+
+        let desenhadas = self.tabs_desenhadas();
+        let ocultas: Vec<u64> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(|layout| layout.tabs_ids())
+            .map(|tab| tab.get())
+            .filter(|tab| {
+                !desenhadas.contains(tab)
+                    && !self.terminals.contains_key(tab)
+                    && !self.watchers.contains_key(tab)
+            })
             .collect();
 
-        let antes = self.terminals.len();
+        let mut abertos = 0;
+        for tab in ocultas {
+            if !vivas.contains(&sessions::nome(tab)) {
+                continue;
+            }
+
+            if let Some(watcher) = sessions::Watcher::abrir(tab) {
+                self.watchers.insert(tab, watcher);
+                abertos += 1;
+            }
+        }
+
+        if abertos > 0 {
+            crate::log_info!("{abertos} aba(s) oculta(s) acompanhando a sessão");
+        }
+    }
+
+    /// Larga o renderizador e passa a ler a sessão de fora.
+    fn hibernar(&mut self, tab: u64, cx: &mut Context<Self>) {
+        if !sessions_disponiveis() {
+            // Sem daemon, hibernar mataria o shell: a aba fica viva e só não persiste.
+            return;
+        }
+
+        let Some(terminal) = self.terminals.remove(&tab) else {
+            return;
+        };
+        drop(terminal);
+
+        if let Some(watcher) = sessions::Watcher::abrir(tab) {
+            crate::log_info!("aba {tab} hibernou (sessão viva, sem renderizador)");
+            self.watchers.insert(tab, watcher);
+        } else {
+            crate::log_warn!("aba {tab} hibernou sem sessão para acompanhar");
+        }
+
+        cx.notify();
+    }
+
+    /// Título, sino e notificação das abas hibernadas.
+    fn drain_watchers(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut eventos = Vec::new();
+        for (tab, watcher) in &self.watchers {
+            while let Ok(evento) = watcher.eventos().try_recv() {
+                eventos.push((*tab, evento));
+            }
+        }
+
+        let mut leu = false;
+        for (tab, evento) in eventos {
+            match evento {
+                sessions::Evento::Titulo(titulo) => {
+                    self.dispatch(
+                        Event::SetTabTitle {
+                            tab: TabId::from_raw(tab),
+                            title: titulo,
+                        },
+                        cx,
+                    );
+                    leu = true;
+                }
+                sessions::Evento::Notificacao(mensagem) => {
+                    crate::log_info!("aba {tab} notificou: {mensagem}");
+                    leu = true;
+                }
+                sessions::Evento::Sino => {
+                    crate::log_info!("aba {tab} apitou");
+                    leu = true;
+                }
+                sessions::Evento::Diretorio(_)
+                | sessions::Evento::Presenca(_)
+                | sessions::Evento::FimDeComando(_) => {}
+            }
+        }
+
+        leu
+    }
+
+    /// Prefixo de argv que prende a aba numa sessão persistente, quando dá.
+    ///
+    /// Sem `zmx` (ou com o caminho do socket fora do limite) a aba abre normalmente e só não
+    /// persiste — degradação avisada uma vez, não a cada aba (`05` §2.1).
+    fn sessao_para(&mut self, tab: TabId) -> Vec<std::ffi::OsString> {
+        if !sessions_disponiveis() {
+            avisar_sem_sessao(self);
+            return Vec::new();
+        }
+
+        if sessions::socket(tab.get()).is_none() {
+            crate::log_warn!(
+                "caminho de socket longo demais: a aba {} não persiste",
+                tab.get()
+            );
+            return Vec::new();
+        }
+
+        sessions::args_attach(tab.get()).unwrap_or_default()
+    }
+
+    /// Mata sessões do daemon que não pertencem a nenhuma aba do layout restaurado.
+    fn reap_orphan_sessions(&mut self) {
+        if !sessions_disponiveis() {
+            return;
+        }
+
+        // Todas as abas, inclusive as das worktrees que não estão selecionadas: o layout delas
+        // está guardado, mas as sessões continuam vivas.
+        let vivas: Vec<String> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(|layout| layout.tabs_ids())
+            .map(|tab| sessions::nome(tab.get()))
+            .collect();
+        let Ok(nomes) = sessions::nomes() else {
+            return;
+        };
+
+        for nome in nomes {
+            if !nome.starts_with("app-") || vivas.contains(&nome) {
+                continue;
+            }
+
+            match sessions::client::matar(&nome) {
+                Ok(()) => crate::log_info!("sessão órfã encerrada: {nome}"),
+                Err(erro) => crate::log_warn!("sessão órfã {nome} não pôde ser encerrada: {erro}"),
+            }
+        }
+    }
+
+    /// Derruba o shell das abas que não existem mais (senão ficam vivas para sempre).
+    fn forget_closed_terminals(&mut self) {
+        // Todas as abas de todos os layouts: as de worktree não selecionada continuam vivas (com
+        // leitor passivo), então não podem ser confundidas com aba fechada.
+        let live: Vec<u64> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(|layout| layout.tabs_ids())
+            .map(|tab| tab.get())
+            .collect();
+
+        let fechadas: Vec<u64> = self
+            .terminals
+            .keys()
+            .chain(self.watchers.keys())
+            .filter(|id| !live.contains(id))
+            .copied()
+            .collect();
+
         self.terminals.retain(|id, _| live.contains(id));
-        if self.terminals.len() != antes {
+        // Watcher de aba fechada para de ler antes de qualquer kill (`05` §2.3, item 8).
+        self.watchers.retain(|id, _| live.contains(id));
+        for id in fechadas {
             crate::log_info!("terminal de aba fechada encerrado");
+            // A sessão no daemon sobreviveria à aba: fechar a aba a encerra junto.
+            if sessions_disponiveis()
+                && let Err(erro) = sessions::matar(id)
+            {
+                crate::log_warn!("sessão da aba {id} não pôde ser encerrada: {erro}");
+            }
         }
     }
 
@@ -731,6 +1076,12 @@ impl Root {
     /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
     fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
         self.last_activity = Some(std::time::Instant::now());
+
+        if let Event::SelectWorktree(id) = event {
+            self.worktrees_recentes.retain(|recente| *recente != id);
+            self.worktrees_recentes.insert(0, id);
+            self.worktrees_recentes.truncate(WORKTREES_VIVAS);
+        }
         let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
 
@@ -746,9 +1097,174 @@ impl Root {
             crate::log_error!("{erro}");
         }
 
+        self.restore_pending_layouts(cx);
+        self.save_routes_if_changed();
         self.forget_closed_terminals();
         self.refresh_context();
         cx.notify();
+    }
+
+    /// Aplica os layouts gravados cujas worktrees já apareceram no boot e seleciona a que estava
+    /// ativa.
+    ///
+    /// O id da worktree só existe depois da resposta do git, então a restauração não pode ser
+    /// síncrona com `Root::new`.
+    fn restore_pending_layouts(&mut self, cx: &mut Context<Self>) {
+        let Some(mut restauracao) = self.restauracao.take() else {
+            return;
+        };
+
+        let mut pendentes = BTreeMap::new();
+        for (caminho, gravado) in std::mem::take(&mut restauracao.worktrees) {
+            match self.worktree_por_caminho(&caminho) {
+                Some(worktree) => self.dispatch(
+                    Event::Restore(Restauracao {
+                        worktree: Some(worktree),
+                        layout: gravado.layout,
+                        foco: gravado.focused,
+                    }),
+                    cx,
+                ),
+                None => {
+                    pendentes.insert(caminho, gravado);
+                }
+            }
+        }
+        restauracao.worktrees = pendentes;
+
+        if let Some(caminho) = restauracao.selected_worktree.take()
+            && let Some(worktree) = self.worktree_por_caminho(&caminho)
+        {
+            self.dispatch(Event::SelectWorktree(worktree), cx);
+        }
+
+        if !restauracao.worktrees.is_empty() || restauracao.selected_worktree.is_some() {
+            self.restauracao = Some(restauracao);
+        } else {
+            // Restauração concluída: agora dá para saber quais sessões não pertencem a ninguém e
+            // quais abas ocultas continuar acompanhando.
+            self.reap_orphan_sessions();
+            self.abrir_watchers_ocultos();
+        }
+    }
+
+    /// Id da worktree pelo caminho do diretório de trabalho.
+    fn worktree_por_caminho(&self, caminho: &Path) -> Option<WorktreeId> {
+        self.state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == caminho)
+            .map(|worktree| worktree.id)
+    }
+
+    /// `routes.json` acompanha a lista de repositórios abertos.
+    fn save_routes_if_changed(&mut self) {
+        let atuais = caminhos_dos_repositorios(&self.state);
+        if atuais == self.routes_saved {
+            return;
+        }
+
+        self.routes_saved = atuais.clone();
+        let rotas = Rotas { local: atuais };
+        if let Err(erro) = rotas.salvar() {
+            crate::log_warn!("repositórios não puderam ser gravados: {erro}");
+        }
+    }
+
+    /// Marca o layout como sujo e agenda a gravação (debounce com teto).
+    fn request_save(&mut self) {
+        let agora = Instant::now();
+        if !self.pending_save {
+            self.save_requested_at = Some(agora);
+        }
+
+        self.save_due = Some(proxima_gravacao(
+            agora,
+            self.save_requested_at.unwrap_or(agora),
+        ));
+        self.pending_save = true;
+    }
+
+    /// Grava o estado quando o debounce vence.
+    fn save_state_if_due(&mut self) {
+        if !self.estado_gravavel || !self.pending_save {
+            return;
+        }
+
+        let agora = Instant::now();
+        let vence = self.save_due.unwrap_or(agora);
+        let limite = self
+            .save_requested_at
+            .map(|pedido| pedido + SAVE_MAX_DELAY)
+            .unwrap_or(vence);
+
+        if agora < vence && agora < limite {
+            return;
+        }
+
+        self.pending_save = false;
+        self.save_due = None;
+        self.save_requested_at = None;
+
+        match self.snapshot_estado().salvar() {
+            Ok(()) => crate::log_debug!("estado gravado"),
+            Err(erro) => crate::log_warn!("estado não pôde ser gravado: {erro}"),
+        }
+    }
+
+    /// O que vai para o `state.json` agora: layouts por worktree, foco e a worktree ativa.
+    fn snapshot_estado(&self) -> Estado {
+        let mut estado = Estado::default();
+        // Layouts gravados de worktrees que ainda não apareceram no boot não podem ser perdidos
+        // por uma gravação intermediária: eles entram e o estado atual sobrescreve os que conhece.
+        let mut worktrees = self
+            .restauracao
+            .as_ref()
+            .map(|restauracao| restauracao.worktrees.clone())
+            .unwrap_or_default();
+
+        match self.state.selected_worktree.and_then(|id| {
+            self.state
+                .worktree_location(id)
+                .map(|(_, worktree)| worktree.path.clone())
+        }) {
+            Some(caminho) => {
+                worktrees.insert(
+                    caminho.clone(),
+                    Gravado {
+                        layout: self.state.layout.clone(),
+                        focused: self.state.focused,
+                    },
+                );
+                estado.selected_worktree = Some(caminho);
+            }
+            None => {
+                estado.root = Some(Gravado {
+                    layout: self.state.layout.clone(),
+                    focused: self.state.focused,
+                });
+            }
+        }
+
+        for (id, layout) in &self.state.layouts {
+            if Some(*id) == self.state.selected_worktree {
+                continue;
+            }
+            let Some((_, worktree)) = self.state.worktree_location(*id) else {
+                continue;
+            };
+            worktrees.insert(
+                worktree.path.clone(),
+                Gravado {
+                    layout: layout.clone(),
+                    focused: None,
+                },
+            );
+        }
+
+        estado.worktrees = worktrees;
+        estado
     }
 
     /// Executa um comando. Hoje é aqui que o I/O mora; quando os clients entrarem, cada `Command`
@@ -773,6 +1289,10 @@ impl Root {
                         message: error.to_string(),
                     }],
                 }
+            }
+            Command::SaveState => {
+                self.request_save();
+                Vec::new()
             }
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
@@ -989,6 +1509,19 @@ impl Root {
 
     fn on_previous_pane(&mut self, _: &PreviousPane, _: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Event::CycleFocus(Direction::Previous), cx);
+    }
+}
+
+impl Drop for Root {
+    /// Fechar a janela grava o que ficou pendente do debounce.
+    fn drop(&mut self) {
+        if !self.pending_save || !self.estado_gravavel {
+            return;
+        }
+
+        if let Err(erro) = self.snapshot_estado().salvar() {
+            crate::log_warn!("estado não pôde ser gravado ao sair: {erro}");
+        }
     }
 }
 
@@ -2451,6 +2984,80 @@ fn worktrees_base_directory() -> std::path::PathBuf {
     )
 }
 
+/// Quem hiberna: oculta há `limite`, com terminal (renderizador a largar), de worktree fora das
+/// recentes.
+fn candidatas(
+    agora: Instant,
+    limite: Duration,
+    desenhadas: &[u64],
+    com_terminal: &[u64],
+    vistas: &HashMap<u64, Instant>,
+    recentes: &[WorktreeId],
+    por_worktree: &[(Option<WorktreeId>, Vec<u64>)],
+) -> Vec<u64> {
+    let mut escolhidas = Vec::new();
+
+    for (worktree, abas) in por_worktree {
+        if worktree.is_some_and(|id| recentes.contains(&id)) {
+            continue;
+        }
+
+        for tab in abas {
+            if desenhadas.contains(tab) || !com_terminal.contains(tab) {
+                continue;
+            }
+
+            let oculta_desde = vistas.get(tab).copied().unwrap_or(agora);
+            if agora.duration_since(oculta_desde) >= limite {
+                escolhidas.push(*tab);
+            }
+        }
+    }
+
+    escolhidas
+}
+
+/// Tempo de hibernação, encurtável por `ARAPUA_HIBERNATE_MS` para testar.
+fn hibernate_after() -> Duration {
+    std::env::var("ARAPUA_HIBERNATE_MS")
+        .ok()
+        .and_then(|valor| valor.parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(HIBERNATE_AFTER)
+}
+
+/// O `zmx` está instalado? (respondido uma vez por processo)
+fn sessions_disponiveis() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *OK.get_or_init(sessions::disponivel)
+}
+
+/// Avisa uma única vez que as abas não vão persistir.
+fn avisar_sem_sessao(root: &mut Root) {
+    static AVISADO: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+    if AVISADO.set(()).is_ok() {
+        root.state.last_error =
+            Some("zmx não encontrado: as abas não vão persistir nesta sessão".to_owned());
+    }
+}
+
+/// Quando gravar: `SAVE_DEBOUNCE` depois do último pedido, mas nunca mais de `SAVE_MAX_DELAY`
+/// depois do primeiro — arrasto contínuo pede gravação a cada quadro.
+fn proxima_gravacao(agora: Instant, primeiro: Instant) -> Instant {
+    (agora + SAVE_DEBOUNCE).min(primeiro + SAVE_MAX_DELAY)
+}
+
+/// Caminhos dos repositórios abertos, na ordem da sidebar.
+fn caminhos_dos_repositorios(state: &State) -> Vec<PathBuf> {
+    state
+        .repositories
+        .iter()
+        .map(|repo| repo.path.clone())
+        .collect()
+}
+
 /// Classifica o caminho usando o git (I/O de leitura, rápido).
 fn classify(path: &std::path::Path) -> RepoKind {
     match git_repo::classify(path) {
@@ -2483,7 +3090,7 @@ pub fn assets() -> Assets {
 
 #[cfg(test)]
 mod tests {
-    use super::grid_size;
+    use super::{SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, proxima_gravacao};
     use crate::ui::terminal_view::CellMetrics;
 
     fn celula(width: f32, height: f32) -> CellMetrics {
@@ -2512,5 +3119,99 @@ mod tests {
     fn grid_size_acompanha_a_metrica_medida() {
         // Fonte de 0,5 em: 13 px de fonte → 6,5 px de célula. Cabe uma coluna a menos que 0,6 em.
         assert_eq!(grid_size(1000.0, 100.0, celula(6.5, 18.2)), (151, 4));
+    }
+
+    #[test]
+    fn gravacao_espera_o_debounce() {
+        let agora = std::time::Instant::now();
+
+        assert_eq!(proxima_gravacao(agora, agora), agora + SAVE_DEBOUNCE);
+    }
+
+    #[test]
+    fn gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo() {
+        let primeiro = std::time::Instant::now();
+        let agora = primeiro + SAVE_MAX_DELAY - std::time::Duration::from_millis(50);
+
+        assert_eq!(
+            proxima_gravacao(agora, primeiro),
+            primeiro + SAVE_MAX_DELAY,
+            "o teto vence o debounce para o arrasto não adiar a gravação indefinidamente"
+        );
+    }
+
+    fn agora_e_vistas() -> (
+        std::time::Instant,
+        std::collections::HashMap<u64, std::time::Instant>,
+    ) {
+        let agora = std::time::Instant::now();
+        let mut vistas = std::collections::HashMap::new();
+        vistas.insert(10, agora); // aba 10 acabou de sair da tela
+        vistas.insert(11, agora - std::time::Duration::from_secs(10));
+        (agora, vistas)
+    }
+
+    #[test]
+    fn hiberna_so_aba_oculta_e_antiga() {
+        let (agora, vistas) = agora_e_vistas();
+        let limite = std::time::Duration::from_secs(5);
+        let grupos = [(None, vec![10_u64, 11, 12])];
+
+        let escolhidas = candidatas(
+            agora,
+            limite,
+            &[12],         // a 12 está na tela
+            &[10, 11, 12], // todas têm terminal
+            &vistas,
+            &[],
+            &grupos,
+        );
+
+        assert_eq!(escolhidas, vec![11], "10 é recente, 12 está visível");
+    }
+
+    #[test]
+    fn worktree_recente_nao_hiberna() {
+        let (agora, vistas) = agora_e_vistas();
+        let limite = std::time::Duration::from_secs(5);
+        let recente = core_state::WorktreeId::from_raw(1);
+        let grupos = [(Some(recente), vec![11_u64])];
+
+        let escolhidas = candidatas(agora, limite, &[], &[11], &vistas, &[recente], &grupos);
+
+        assert!(escolhidas.is_empty(), "as 3 worktrees recentes ficam vivas");
+    }
+
+    #[test]
+    fn aba_sem_terminal_nao_entra_na_hibernacao() {
+        let (agora, vistas) = agora_e_vistas();
+        let limite = std::time::Duration::from_secs(5);
+        let grupos = [(None, vec![11_u64])];
+
+        let escolhidas = candidatas(agora, limite, &[], &[], &vistas, &[], &grupos);
+
+        assert!(
+            escolhidas.is_empty(),
+            "sem renderizador não há o que largar"
+        );
+    }
+
+    #[test]
+    fn aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick() {
+        let (agora, _) = agora_e_vistas();
+        let limite = std::time::Duration::from_secs(5);
+        let grupos = [(None, vec![99_u64])];
+
+        let escolhidas = candidatas(
+            agora,
+            limite,
+            &[],
+            &[99],
+            &std::collections::HashMap::new(),
+            &[],
+            &grupos,
+        );
+
+        assert!(escolhidas.is_empty(), "nunca vista conta como vista agora");
     }
 }
