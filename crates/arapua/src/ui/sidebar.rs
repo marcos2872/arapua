@@ -69,14 +69,22 @@ pub fn section_header(
         .justify_between()
         .px_1()
         .pt_2()
+        // O nome do repositório pode ser longo: ele encolhe e corta com reticências,
+        // para as ações da seção nunca saírem da área visível.
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .truncate()
                 .text_xs()
                 .text_color(rgb(theme::TEXT_MUTED))
                 .child(title.into()),
         )
         .child(
             div()
+                .flex_none()
                 .flex()
                 .flex_row()
                 .items_center()
