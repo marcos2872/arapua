@@ -32,10 +32,19 @@ use crate::{
         status_bar::status_bar,
         tab::tab,
         tab_strip::tab_strip,
-        terminal_view::terminal_view,
+        terminal_view::{CellMetrics, cell_metrics, terminal_view},
         title_bar::{TitleBarProps, WorktreeContext, title_bar},
     },
 };
+
+/// Intervalo do laço que lê as PTYs: entra direto na latência da digitação.
+const POLL_INTERVAL_MS: u64 = 8;
+/// Pisca do cursor, no ritmo do Ghostty.
+const BLINK_INTERVAL_MS: u64 = 530;
+/// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
+const MAX_WHEEL_STEPS: isize = 12;
+/// Chords que são atalho do app (ver `keymap.rs`): não podem vazar para o shell.
+const APP_SHORTCUTS: [&str; 4] = ["t", "w", "d", "tab"];
 
 /// View raiz da janela principal.
 #[derive(Debug)]
@@ -62,8 +71,12 @@ pub struct Root {
     sidebar_drag: Option<gpui::Pixels>,
     /// Início da contagem da pisca do cursor.
     blink_start: std::time::Instant,
+    /// Fase atual da pisca (recalculada no laço de leitura).
+    blink_on: bool,
     /// Tamanho da fonte do terminal (Ctrl+= / Ctrl+-).
     font_size: f32,
+    /// Métrica da célula, medida na fonte a cada quadro.
+    cell: CellMetrics,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
 }
@@ -98,7 +111,9 @@ impl Root {
             sidebar_width: theme::SIDEBAR_WIDTH,
             sidebar_drag: None,
             blink_start: std::time::Instant::now(),
+            blink_on: true,
             font_size: theme::TERMINAL_FONT_SIZE,
+            cell: CellMetrics::estimate(theme::TERMINAL_FONT_SIZE),
             dragging: None,
         };
 
@@ -120,15 +135,19 @@ impl Root {
             root.ask_delete(id, cx);
         }
 
-        // Lê o que os shells escreveram e redesenha quando muda algo (30 ms).
+        // Lê o que os shells escreveram e redesenha quando muda algo.
+        //
+        // 8 ms: a espera do eco do shell entra direto na latência da digitação. O laço também é
+        // quem agenda a pisca do cursor (530 ms), sem um segundo timer.
         cx.spawn(async move |this: WeakEntity<Root>, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(30))
+                    .timer(Duration::from_millis(POLL_INTERVAL_MS))
                     .await;
 
                 let alive = this
                     .update(cx, |root, cx| {
+                        root.refresh_blink(cx);
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         if root.pump_terminals() {
@@ -145,6 +164,19 @@ impl Root {
         .detach();
 
         root
+    }
+
+    /// Troca a fase da pisca do cursor e pede um quadro quando ela vira.
+    fn refresh_blink(&mut self, cx: &mut Context<Self>) {
+        let blink_on = (self.blink_start.elapsed().as_millis() / u128::from(BLINK_INTERVAL_MS))
+            .is_multiple_of(2);
+
+        if blink_on != self.blink_on {
+            self.blink_on = blink_on;
+            if !self.terminals.is_empty() {
+                cx.notify();
+            }
+        }
     }
 
     /// Consome a saída das PTYs; devolve `true` se alguma tela mudou.
@@ -196,17 +228,37 @@ impl Root {
     }
 
     /// Terminal da aba, criando na primeira vez — no diretório da worktree selecionada.
-    fn terminal_for(&mut self, tab: TabId) -> &mut terminal::Terminal {
+    ///
+    /// `None` quando a PTY não sobe: a falha vai para a barra de status em vez de derrubar o app.
+    fn terminal_for(&mut self, tab: TabId) -> Option<&mut terminal::Terminal> {
         if !self.terminals.contains_key(&tab.get()) {
             let cwd = self.worktree_directory();
-            let terminal = terminal::Terminal::spawn(80, 24, cwd.as_deref())
-                .unwrap_or_else(|error| panic!("falha ao abrir o terminal: {error}"));
-            self.terminals.insert(tab.get(), terminal);
+            // O tamanho real chega no primeiro `apply_pending_sizes`; aqui só precisa existir.
+            match terminal::Terminal::spawn(80, 24, cwd.as_deref()) {
+                Ok(terminal) => {
+                    self.terminals.insert(tab.get(), terminal);
+                }
+                Err(error) => {
+                    self.state.last_error = Some(format!("falha ao abrir o terminal: {error}"));
+                    return None;
+                }
+            }
         }
 
-        self.terminals
-            .get_mut(&tab.get())
-            .expect("terminal acabou de ser criado")
+        self.terminals.get_mut(&tab.get())
+    }
+
+    /// Derruba o shell das abas que não existem mais (senão ficam vivas para sempre).
+    fn forget_closed_terminals(&mut self) {
+        let live: Vec<u64> = self
+            .state
+            .layout
+            .panes()
+            .iter()
+            .flat_map(|pane| pane.tabs.iter().map(|tab| tab.id.get()))
+            .collect();
+
+        self.terminals.retain(|id, _| live.contains(id));
     }
 
     /// Move o divisor do split do painel focado.
@@ -319,6 +371,7 @@ impl Root {
             self.dispatch_many(follow_up, cx);
         }
 
+        self.forget_closed_terminals();
         self.refresh_context();
         cx.notify();
     }
@@ -410,7 +463,7 @@ impl Root {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.control {
             match keystroke.key.as_str() {
-                "c" if keystroke.modifiers.shift || self.selection.is_some() => {
+                "c" if keystroke.modifiers.shift || self.has_selection() => {
                     self.copy_selection(cx);
                     return;
                 }
@@ -422,19 +475,25 @@ impl Root {
             }
         }
 
-        let Some(bytes) = terminal::key_to_bytes(&chord_of(&event.keystroke)) else {
+        // Chord que é atalho do app não vaza para o shell (mesma lista de `keymap.rs`).
+        if keystroke.modifiers.control && APP_SHORTCUTS.contains(&keystroke.key.as_str()) {
             return;
-        };
+        }
 
         let Some(tab) = self.focused_tab() else {
             return;
         };
 
-        let terminal = self.terminal_for(tab);
-        terminal.write(&bytes);
-        // Terminal nativo: digitar sempre traz a viewport para o fim.
-        terminal.scroll_to_bottom();
-        cx.notify();
+        let chord = chord_of(&event.keystroke);
+        let Some(terminal) = self.terminal_for(tab) else {
+            return;
+        };
+
+        if terminal.key(&chord) {
+            // Terminal nativo: digitar sempre traz a viewport para o fim.
+            terminal.scroll_to_bottom();
+            cx.notify();
+        }
     }
 
     /// Trata uma tecla enquanto um diálogo está aberto.
@@ -521,7 +580,11 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A célula é medida na fonte real: é ela que define colunas da PTY, desenho, mouse e
+        // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
+        self.cell = cell_metrics(window, self.font_size);
+
         // Sem projeto aberto a barra mostra só o nome do app; o contexto de worktree/branch
         // só entra quando existe um worktree ativo.
         let mut props = TitleBarProps::new("arapua");
@@ -1068,6 +1131,18 @@ impl Root {
     }
 }
 
+/// Mensagem desenhada no lugar do terminal (painel vazio ou PTY que não subiu).
+fn pane_message(text: &str) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(SharedString::from(text.to_owned()))
+}
+
 /// Abre a janela principal com a view raiz.
 pub fn open(cx: &mut App) {
     crate::keymap::bind_defaults(cx);
@@ -1096,23 +1171,22 @@ pub fn open(cx: &mut App) {
     .expect("falha ao abrir a janela principal");
 }
 
-/// Converte a área do painel em células, com a métrica da fonte atual.
+/// Converte a área do painel em células, com a métrica medida na fonte do terminal.
 ///
-/// A largura da célula é aproximada (0,6 em) porque a UI não mede o avanço real da fonte
-/// monoespaçada. Desconta o padding interno do terminal; se sobrar 1 coluna de folga o app
-/// desenha além da área e o `overflow_hidden` corta a última coluna (números truncados).
-fn grid_size(width: f32, height: f32, font_size: f32) -> (u16, u16) {
+/// Desconta o padding interno do terminal. O desenho usa a mesma largura de célula (comprimindo
+/// cada glifo na coluna), então a PTY e a tela nunca discordam.
+fn grid_size(width: f32, height: f32, cell: CellMetrics) -> (u16, u16) {
     let padding = theme::TERMINAL_PADDING * 2.0;
-    let cell_width = (font_size * 0.6).max(1.0);
-    let cell_height = (font_size * theme::TERMINAL_LINE_RATIO).max(1.0);
+    let cell_width = cell.width.max(1.0);
+    let cell_height = cell.height.max(1.0);
     let cols = ((width - padding) / cell_width)
         .floor()
         .max(1.0)
-        .min(u16::MAX as f32) as u16;
+        .min(f32::from(u16::MAX)) as u16;
     let rows = ((height - padding) / cell_height)
         .floor()
         .max(1.0)
-        .min(u16::MAX as f32) as u16;
+        .min(f32::from(u16::MAX)) as u16;
     (cols, rows)
 }
 
@@ -1126,6 +1200,10 @@ impl Root {
             return;
         }
 
+        let cell = self.cell;
+        let cell_width_px = cell.width.round() as u32;
+        let cell_height_px = cell.height.round() as u32;
+
         let sizes: Vec<(u64, (u16, u16))> = self
             .pane_bounds
             .borrow()
@@ -1136,7 +1214,7 @@ impl Root {
                     grid_size(
                         f32::from(bounds.size.width),
                         f32::from(bounds.size.height),
-                        self.font_size,
+                        cell,
                     ),
                 )
             })
@@ -1153,7 +1231,8 @@ impl Root {
 
             for tab in &pane.tabs {
                 if let Some(terminal) = self.terminals.get_mut(&tab.id.get()) {
-                    terminal.resize(cols, rows);
+                    // Tamanho igual não faz nada (nem ioctl na PTY, nem SIGWINCH no shell).
+                    terminal.resize(cols, rows, cell_width_px, cell_height_px);
                 }
             }
         }
@@ -1184,21 +1263,27 @@ impl Root {
             return false;
         };
 
-        self.terminal_for(tab)
-            .mouse(action, button, coluna, linha, Self::mouse_mods(mods))
+        let cell = (self.cell.width, self.cell.height);
+        let Some(terminal) = self.terminal_for(tab) else {
+            return false;
+        };
+
+        terminal.mouse(action, button, coluna, linha, Self::mouse_mods(mods), cell)
     }
 
     /// Célula (linha, coluna) sob uma posição do mouse, no painel dado.
     fn cell_at(&self, pane: PaneId, position: gpui::Point<gpui::Pixels>) -> Option<(u16, u16)> {
         let bounds = *self.pane_bounds.borrow().get(&pane.get())?;
-        let cell_w = (self.font_size * 0.6).max(1.0);
-        let cell_h = (self.font_size * theme::TERMINAL_LINE_RATIO).max(1.0);
+        let cell = self.cell;
         let x = f32::from(position.x - bounds.origin.x) - theme::TERMINAL_PADDING;
         let y = f32::from(position.y - bounds.origin.y) - theme::TERMINAL_PADDING;
         if x < 0.0 || y < 0.0 {
             return None;
         }
-        Some(((y / cell_h).floor() as u16, (x / cell_w).floor() as u16))
+        Some((
+            (y / cell.height.max(1.0)).floor() as u16,
+            (x / cell.width.max(1.0)).floor() as u16,
+        ))
     }
 
     /// Texto da seleção atual, preservando as quebras de linha.
@@ -1213,7 +1298,7 @@ impl Root {
         } else {
             (fim, inicio)
         };
-        let grid = self.terminal_for(tab).grid();
+        let grid = self.terminal_for(tab)?.grid();
 
         let mut text = String::new();
         for (linha, cells) in grid.lines.iter().enumerate() {
@@ -1233,6 +1318,10 @@ impl Root {
                 .take(usize::from(ate) + 1)
                 .skip(usize::from(de))
             {
+                // O espaçador só existe para o glifo largo anterior ocupar 2 colunas.
+                if cell.width == terminal::CellWidth::Spacer {
+                    continue;
+                }
                 if cell.text.is_empty() {
                     trecho.push(' ');
                 } else {
@@ -1240,7 +1329,9 @@ impl Root {
                 }
             }
             text.push_str(trecho.trim_end());
-            if linha < fim.0 {
+            // Linha que quebrou por largura continua na seguinte: não inventa `\n`.
+            let quebrou = grid.wraps.get(usize::from(linha)).copied().unwrap_or(false);
+            if linha < fim.0 && !quebrou {
                 text.push('\n');
             }
         }
@@ -1249,6 +1340,10 @@ impl Root {
     }
 
     fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.has_selection() {
+            return;
+        }
+
         if let Some(text) = self.selection_text() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
@@ -1261,9 +1356,21 @@ impl Root {
         let Some(tab) = self.focused_tab() else {
             return;
         };
-        let terminal = self.terminal_for(tab);
-        terminal.write(text.as_bytes());
+        let Some(terminal) = self.terminal_for(tab) else {
+            return;
+        };
+
+        // `paste` respeita o *bracketed paste* que o app pediu (sem isso, colar um trecho com
+        // quebras de linha executa os comandos no shell).
+        terminal.paste(&text);
         terminal.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// Se o clique/arrasto deixou uma seleção de mais de uma célula.
+    fn has_selection(&self) -> bool {
+        self.selection
+            .is_some_and(|selection| selection.anchor != selection.end)
     }
 
     fn pane_content(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
@@ -1329,11 +1436,10 @@ impl Root {
 
         let content = match pane.selected {
             Some(tab) => {
-                let terminal = self.terminal_for(tab);
-                let grid = terminal.grid();
+                let cell = self.cell;
+                let font_size = self.font_size;
                 let focused = self.state.focused == Some(pane.id);
-                // Pisca de 530 ms, como o Ghostty; só quando o app pediu (DECSCUSR).
-                let blink_on = (self.blink_start.elapsed().as_millis() / 530).is_multiple_of(2);
+                let blink_on = self.blink_on;
                 let selection =
                     self.selection
                         .filter(|selection| selection.tab == tab)
@@ -1345,18 +1451,16 @@ impl Root {
                                 (r1, c1, r0, c0)
                             }
                         });
-                terminal_view(&grid, self.font_size, focused, blink_on, selection)
-                    .into_any_element()
+
+                match self.terminal_for(tab).map(terminal::Terminal::grid) {
+                    Some(grid) => {
+                        terminal_view(grid, font_size, cell, focused, blink_on, selection)
+                            .into_any_element()
+                    }
+                    None => pane_message("não foi possível abrir o terminal").into_any_element(),
+                }
             }
-            None => div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(rgb(theme::TEXT_MUTED))
-                .child("painel vazio")
-                .into_any_element(),
+            None => pane_message("painel vazio").into_any_element(),
         };
 
         let bounds_map = self.pane_bounds.clone();
@@ -1389,8 +1493,7 @@ impl Root {
                 cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
                     let delta = match event.delta {
                         gpui::ScrollDelta::Pixels(pixels) => {
-                            let line = this.font_size * theme::TERMINAL_LINE_RATIO;
-                            (f32::from(pixels.y) / line).round() as isize
+                            (f32::from(pixels.y) / this.cell.height.max(1.0)).round() as isize
                         }
                         gpui::ScrollDelta::Lines(lines) => lines.y as isize,
                     };
@@ -1400,15 +1503,49 @@ impl Root {
                     }
 
                     // Roda para cima mostra o passado: viewport desce? Não — sobe (delta negativo).
-                    if let Some(tab) = this
+                    let Some(tab) = this
                         .state
                         .layout
                         .pane(pane_id)
                         .and_then(|pane| pane.selected)
-                    {
-                        this.terminal_for(tab).scroll(-delta * 3);
-                        cx.notify();
+                    else {
+                        return;
+                    };
+
+                    let celula = this.cell;
+                    let alvo = this.cell_at(pane_id, event.position);
+                    let mods = Self::mouse_mods(event.modifiers);
+                    let Some(terminal) = this.terminal_for(tab) else {
+                        return;
+                    };
+
+                    // TUI com mouse ligado (btop, lazygit, pi) espera a roda como evento; sem
+                    // mouse ligado, a roda percorre o histórico.
+                    if terminal.mouse_tracking() {
+                        let Some((linha, coluna)) = alvo else {
+                            return;
+                        };
+                        let botao = if delta > 0 {
+                            Some(ghostty_vt::mouse::Button::Four)
+                        } else {
+                            Some(ghostty_vt::mouse::Button::Five)
+                        };
+
+                        for _ in 0..delta.abs().min(MAX_WHEEL_STEPS) {
+                            terminal.mouse(
+                                ghostty_vt::mouse::Action::Press,
+                                botao,
+                                coluna,
+                                linha,
+                                mods,
+                                (celula.width, celula.height),
+                            );
+                        }
+                    } else {
+                        terminal.scroll(-delta * 3);
                     }
+
+                    cx.notify();
                 }),
             )
             .on_children_prepainted(move |bounds, _, _| {
@@ -1481,22 +1618,33 @@ pub fn assets() -> Assets {
 #[cfg(test)]
 mod tests {
     use super::grid_size;
+    use crate::ui::terminal_view::CellMetrics;
+
+    fn celula(width: f32, height: f32) -> CellMetrics {
+        CellMetrics { width, height }
+    }
 
     #[test]
     fn grid_size_converte_pixels_em_celulas() {
-        // 10 px de fonte: célula de 6 px de largura e 14 px de altura (ratio 1.4).
-        assert_eq!(grid_size(616.0, 316.0, 10.0), (100, 21));
+        // Célula de 6 px por 14 px, 16 px de padding em cada eixo.
+        assert_eq!(grid_size(616.0, 316.0, celula(6.0, 14.0)), (100, 21));
     }
 
     #[test]
     fn grid_size_nunca_zera_nem_estoura() {
-        assert_eq!(grid_size(0.0, 0.0, 14.0), (1, 1));
-        assert_eq!(grid_size(0.5, 0.5, 14.0), (1, 1));
+        assert_eq!(grid_size(0.0, 0.0, celula(6.0, 14.0)), (1, 1));
+        assert_eq!(grid_size(0.5, 0.5, celula(6.0, 14.0)), (1, 1));
     }
 
     #[test]
     fn grid_size_arredonda_para_baixo() {
         // 59 px menos 16 de padding = 43 px: cabem 7 colunas de 6 px.
-        assert_eq!(grid_size(59.0, 14.0, 10.0), (7, 1));
+        assert_eq!(grid_size(59.0, 14.0, celula(6.0, 14.0)), (7, 1));
+    }
+
+    #[test]
+    fn grid_size_acompanha_a_metrica_medida() {
+        // Fonte de 0,5 em: 13 px de fonte → 6,5 px de célula. Cabe uma coluna a menos que 0,6 em.
+        assert_eq!(grid_size(1000.0, 100.0, celula(6.5, 18.2)), (151, 4));
     }
 }

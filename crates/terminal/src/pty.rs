@@ -80,14 +80,14 @@ impl Session {
         self.writer.flush().ok();
     }
 
-    /// Avisa a PTY e o shell do novo tamanho.
-    pub fn resize(&self, cols: u16, rows: u16) {
+    /// Avisa a PTY e o shell do novo tamanho (células e pixels da célula).
+    pub fn resize(&self, cols: u16, rows: u16, cell_width_px: u32, cell_height_px: u32) {
         self.master
             .resize(PtySize {
                 rows,
                 cols,
-                pixel_width: 0,
-                pixel_height: 0,
+                pixel_width: cell_width_px.saturating_mul(u32::from(cols)) as u16,
+                pixel_height: cell_height_px.saturating_mul(u32::from(rows)) as u16,
             })
             .ok();
     }
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn resize_nao_quebra_a_sessao() {
         let mut session = Session::spawn(80, 24, None).expect("abrir PTY");
-        session.resize(120, 40);
+        session.resize(120, 40, 8, 18);
         session.write(b"echo depois-do-resize\n");
 
         let output = read_until(&session, "depois-do-resize");

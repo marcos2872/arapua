@@ -1,8 +1,9 @@
-//! Tradução de tecla para bytes do shell.
+//! Tradução de tecla do app para evento do encoder do `ghostty-vt`.
 //!
-//! Puro de propósito: recebe um `KeyChord` (o mínimo que o teclado informa) e devolve a sequência
-//! que o shell espera. O encoder completo do `libghostty-vt` ainda não é usado; quando for, esta é
-//! a única função a trocar.
+//! O encoder da crate conhece o protocolo inteiro (xterm, kitty, DECCKM, modifyOtherKeys, Alt com
+//! prefixo ESC), então aqui só mapeamos nome de tecla + modificadores. Nada de tabela de bytes.
+
+use ghostty_vt::key::{self, Key};
 
 /// Uma tecla com os modificadores que importam.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,131 +43,174 @@ impl KeyChord {
         self.shift = true;
         self
     }
+
+    /// Marca Alt (builder).
+    pub fn with_alt(mut self) -> Self {
+        self.alt = true;
+        self
+    }
 }
 
-/// Combos que são atalhos do app e não podem vazar para o shell.
-const APP_SHORTCUTS: [&str; 4] = ["t", "w", "d", "tab"];
+/// Converte o chord no evento que o `Screen` codifica. `None` só quando a crate falha.
+pub fn key_event(chord: &KeyChord) -> Option<key::Event> {
+    let mut event = key::Event::new().ok()?;
 
-/// Converte o chord na sequência de bytes do shell, ou `None` se não há o que enviar.
-pub fn key_to_bytes(chord: &KeyChord) -> Option<Vec<u8>> {
-    if chord.control && APP_SHORTCUTS.contains(&chord.key.as_str()) {
-        return None;
+    let mut mods = key::Mods::empty();
+    mods.set(key::Mods::CTRL, chord.control);
+    mods.set(key::Mods::SHIFT, chord.shift);
+    mods.set(key::Mods::ALT, chord.alt);
+
+    event
+        .set_action(key::Action::Press)
+        .set_key(key_of(&chord.key))
+        .set_mods(mods);
+
+    // Com Ctrl o encoder deriva o byte de controle da própria tecla (Ctrl+C → 0x03); com Alt o
+    // texto vai junto e o encoder prefixa ESC (Alt+B → ESC b).
+    if !chord.control
+        && let Some(text) = typed_text(chord)
+    {
+        event.set_utf8(Some(text));
     }
 
-    let sequence: Option<Vec<u8>> = match chord.key.as_str() {
-        "enter" => Some(b"\r".to_vec()),
-        "tab" => Some(b"\t".to_vec()),
-        "backspace" => Some(b"\x7f".to_vec()),
-        "escape" => Some(b"\x1b".to_vec()),
-        "up" => Some(b"\x1b[A".to_vec()),
-        "down" => Some(b"\x1b[B".to_vec()),
-        "right" => Some(b"\x1b[C".to_vec()),
-        "left" => Some(b"\x1b[D".to_vec()),
-        "home" => Some(b"\x1b[H".to_vec()),
-        "end" => Some(b"\x1b[F".to_vec()),
-        "delete" => Some(b"\x1b[3~".to_vec()),
-        _ => None,
+    Some(event)
+}
+
+/// Caractere que a tecla produz, se produz algum.
+fn typed_text(chord: &KeyChord) -> Option<String> {
+    chord
+        .key_char
+        .clone()
+        .or_else(|| (chord.key.chars().count() == 1).then(|| chord.key.clone()))
+}
+
+/// Nome de tecla do GPUI no `Key` do encoder.
+fn key_of(name: &str) -> Key {
+    match name {
+        "enter" => Key::Enter,
+        "tab" => Key::Tab,
+        "space" => Key::Space,
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "insert" => Key::Insert,
+        "escape" => Key::Escape,
+        "left" => Key::ArrowLeft,
+        "right" => Key::ArrowRight,
+        "up" => Key::ArrowUp,
+        "down" => Key::ArrowDown,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f5" => Key::F5,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f10" => Key::F10,
+        "f11" => Key::F11,
+        "f12" => Key::F12,
+        single => key_of_char(single),
+    }
+}
+
+/// Teclas de um caractere só (letras, dígitos e pontuação).
+fn key_of_char(name: &str) -> Key {
+    let mut chars = name.chars();
+    let (Some(first), None) = (chars.next(), chars.next()) else {
+        return Key::Unidentified;
     };
 
-    if sequence.is_some() {
-        return sequence;
+    match first {
+        'a'..='z' | 'A'..='Z' => key_of_letter(first.to_ascii_lowercase()),
+        '0' => Key::Digit0,
+        '1' => Key::Digit1,
+        '2' => Key::Digit2,
+        '3' => Key::Digit3,
+        '4' => Key::Digit4,
+        '5' => Key::Digit5,
+        '6' => Key::Digit6,
+        '7' => Key::Digit7,
+        '8' => Key::Digit8,
+        '9' => Key::Digit9,
+        '`' => Key::Backquote,
+        '\\' => Key::Backslash,
+        '[' => Key::BracketLeft,
+        ']' => Key::BracketRight,
+        ',' => Key::Comma,
+        '=' => Key::Equal,
+        '-' => Key::Minus,
+        '.' => Key::Period,
+        '\'' => Key::Quote,
+        ';' => Key::Semicolon,
+        '/' => Key::Slash,
+        ' ' => Key::Space,
+        _ => Key::Unidentified,
     }
+}
 
-    let text = chord.key_char.clone().or_else(|| {
-        let key = chord.key.as_str();
-        (key.chars().count() == 1).then(|| key.to_owned())
-    })?;
-
-    if chord.control {
-        let byte = text.as_bytes().first().copied()?;
-        if byte.is_ascii_alphabetic() {
-            return Some(vec![byte.to_ascii_lowercase() & 0x1f]);
-        }
-        return None;
+/// A–Z do encoder (o enum não guarda o caractere, então a tabela é a própria enum).
+fn key_of_letter(letter: char) -> Key {
+    match letter {
+        'a' => Key::A,
+        'b' => Key::B,
+        'c' => Key::C,
+        'd' => Key::D,
+        'e' => Key::E,
+        'f' => Key::F,
+        'g' => Key::G,
+        'h' => Key::H,
+        'i' => Key::I,
+        'j' => Key::J,
+        'k' => Key::K,
+        'l' => Key::L,
+        'm' => Key::M,
+        'n' => Key::N,
+        'o' => Key::O,
+        'p' => Key::P,
+        'q' => Key::Q,
+        'r' => Key::R,
+        's' => Key::S,
+        't' => Key::T,
+        'u' => Key::U,
+        'v' => Key::V,
+        'w' => Key::W,
+        'x' => Key::X,
+        'y' => Key::Y,
+        _ => Key::Z,
     }
-
-    Some(text.into_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sem_controle(key: &str) -> Option<Vec<u8>> {
-        key_to_bytes(&KeyChord::new(key, None))
-    }
-
     #[test]
-    fn teclas_de_controle_viram_sequencia() {
-        assert_eq!(sem_controle("enter"), Some(b"\r".to_vec()));
-        assert_eq!(sem_controle("tab"), Some(b"\t".to_vec()));
-        assert_eq!(sem_controle("backspace"), Some(b"\x7f".to_vec()));
-        assert_eq!(sem_controle("escape"), Some(b"\x1b".to_vec()));
-    }
-
-    #[test]
-    fn setas_e_navegacao_viram_csi() {
-        assert_eq!(sem_controle("up"), Some(b"\x1b[A".to_vec()));
-        assert_eq!(sem_controle("down"), Some(b"\x1b[B".to_vec()));
-        assert_eq!(sem_controle("right"), Some(b"\x1b[C".to_vec()));
-        assert_eq!(sem_controle("left"), Some(b"\x1b[D".to_vec()));
-        assert_eq!(sem_controle("home"), Some(b"\x1b[H".to_vec()));
-        assert_eq!(sem_controle("end"), Some(b"\x1b[F".to_vec()));
-        assert_eq!(sem_controle("delete"), Some(b"\x1b[3~".to_vec()));
-    }
-
-    #[test]
-    fn caractere_digitado_vai_como_utf8() {
-        assert_eq!(
-            key_to_bytes(&KeyChord::new("a", Some("a"))),
-            Some(b"a".to_vec())
-        );
-        assert_eq!(
-            key_to_bytes(&KeyChord::new("a", Some("ã"))),
-            Some("ã".as_bytes().to_vec())
-        );
-    }
-
-    #[test]
-    fn ctrl_letra_vira_byte_de_controle() {
-        assert_eq!(
-            key_to_bytes(&KeyChord::new("c", Some("c")).with_control()),
-            Some(vec![0x03])
-        );
-        assert_eq!(
-            key_to_bytes(&KeyChord::new("C", Some("C")).with_control()),
-            Some(vec![0x03])
-        );
-    }
-
-    #[test]
-    fn atalhos_do_app_nao_vazam_para_o_shell() {
-        for key in APP_SHORTCUTS {
-            assert_eq!(
-                key_to_bytes(&KeyChord::new(key, Some(key)).with_control()),
-                None
-            );
+    fn letras_digitos_e_pontuacao_tem_tecla() {
+        for name in ["a", "z", "0", "9", "`", "\\", "[", "]", ",", "=", "-"] {
+            assert_ne!(key_of(name), Key::Unidentified, "tecla {name}");
         }
     }
 
     #[test]
-    fn ctrl_com_simbolo_e_ignorado() {
-        assert_eq!(
-            key_to_bytes(&KeyChord::new("=", Some("=")).with_control()),
-            None
-        );
+    fn tecla_desconhecida_fica_sem_identificacao() {
+        assert_eq!(key_of("f13"), Key::Unidentified);
+        assert_eq!(key_of("abelha"), Key::Unidentified);
     }
 
     #[test]
-    fn tecla_desconhecida_e_no_op() {
-        assert_eq!(key_to_bytes(&KeyChord::new("f13", None)), None);
+    fn chord_com_acento_leva_o_texto() {
+        let mut event = key_event(&KeyChord::new("a", Some("ã"))).expect("evento");
+        assert_eq!(event.utf8(), Some("ã"));
     }
 
     #[test]
-    fn shift_nao_muda_o_texto_digitado() {
-        assert_eq!(
-            key_to_bytes(&KeyChord::new("a", Some("A")).with_shift()),
-            Some(b"A".to_vec())
-        );
+    fn ctrl_nao_leva_texto_cru() {
+        let mut event = key_event(&KeyChord::new("c", Some("c")).with_control()).expect("evento");
+        assert_eq!(event.utf8(), None);
     }
 }

@@ -9,16 +9,19 @@ pub mod input;
 mod pty;
 mod screen;
 
-pub use input::{KeyChord, key_to_bytes};
+pub use input::{KeyChord, key_event};
 pub use pty::Session;
-pub use screen::{Attributes, Cell, Cursor, CursorShape, Grid, Rgb, Screen};
+pub use screen::{Attributes, Cell, CellWidth, Cursor, CursorShape, Grid, Rgb, Screen};
+
+/// Bytes que um `pump` consome por chamada, para uma saída enorme (`cat` de arquivo grande) não
+/// travar a thread da UI: o resto fica para o próximo quadro.
+const PUMP_BUDGET: usize = 256 * 1024;
 
 /// Terminal pronto para a UI: shell rodando numa PTY e a tela correspondente.
 #[derive(Debug)]
 pub struct Terminal {
     session: Session,
     screen: Screen,
-    dirty: bool,
 }
 
 impl Terminal {
@@ -27,13 +30,33 @@ impl Terminal {
         Ok(Self {
             session: Session::spawn(cols, rows, cwd)?,
             screen: Screen::new(cols, rows)?,
-            dirty: true,
         })
     }
 
     /// Envia bytes do teclado para o shell.
     pub fn write(&mut self, bytes: &[u8]) {
         self.session.write(bytes);
+    }
+
+    /// Codifica uma tecla do jeito que o app pediu e envia ao shell. `false` se não há o que
+    /// enviar (tecla de modificador sozinha, por exemplo).
+    pub fn key(&mut self, chord: &KeyChord) -> bool {
+        let Some(event) = key_event(chord) else {
+            return false;
+        };
+        let bytes = self.screen.encode_key(&event);
+        if bytes.is_empty() {
+            return false;
+        }
+
+        self.session.write(&bytes);
+        true
+    }
+
+    /// Cola texto no shell, com *bracketed paste* quando o app ligou o modo.
+    pub fn paste(&mut self, text: &str) {
+        let bytes = self.screen.encode_paste(text);
+        self.session.write(&bytes);
     }
 
     /// Texto que o app escreveu no clipboard (OSC 52), se houver.
@@ -48,6 +71,7 @@ impl Terminal {
 
     /// Envia um evento de mouse para o app, no protocolo que ele pediu.
     ///
+    /// `cell` é o tamanho da célula em pixels (para apps que usam coordenadas em pixel).
     /// Devolve `false` quando o app não usa mouse — aí o evento é da seleção da UI.
     pub fn mouse(
         &mut self,
@@ -56,8 +80,9 @@ impl Terminal {
         x: u16,
         y: u16,
         mods: ghostty_vt::key::Mods,
+        cell: (f32, f32),
     ) -> bool {
-        if !self.screen.send_mouse(action, button, x, y, mods) {
+        if !self.screen.send_mouse(action, button, x, y, mods, cell) {
             return false;
         }
         let bytes = self.screen.take_output();
@@ -75,36 +100,36 @@ impl Terminal {
         self.screen.scroll_to_bottom();
     }
 
-    /// Redimensiona a PTY e a tela.
-    pub fn resize(&mut self, cols: u16, rows: u16) {
-        if cols == 0 || rows == 0 {
-            return;
+    /// Redimensiona a PTY e a tela. Tamanho igual não faz nada.
+    pub fn resize(&mut self, cols: u16, rows: u16, cell_width_px: u32, cell_height_px: u32) {
+        if self
+            .screen
+            .resize(cols, rows, cell_width_px, cell_height_px)
+        {
+            self.session
+                .resize(cols, rows, cell_width_px, cell_height_px);
         }
-
-        self.session.resize(cols, rows);
-        self.screen.resize(cols, rows);
-        self.dirty = true;
     }
 
     /// Consome o que o shell escreveu e atualiza a tela. Devolve `true` se algo mudou.
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
+        let mut budget = PUMP_BUDGET;
 
-        while let Some(bytes) = self.session.try_recv() {
+        while budget > 0 {
+            let Some(bytes) = self.session.try_recv() else {
+                break;
+            };
+            budget = budget.saturating_sub(bytes.len());
             self.screen.feed(&bytes);
             changed = true;
-        }
-
-        if changed {
-            self.dirty = true;
         }
 
         changed
     }
 
-    /// Snapshot da tela para desenhar.
+    /// Snapshot da tela para desenhar (barato: as linhas são compartilhadas).
     pub fn grid(&mut self) -> Grid {
-        self.dirty = false;
         self.screen.grid()
     }
 
@@ -177,21 +202,45 @@ mod tests {
     }
 
     #[test]
+    fn tecla_sem_modificador_chega_no_shell() {
+        let mut terminal = Terminal::spawn(80, 24, None).expect("abrir terminal");
+        terminal.write(b"echo arapua-tecla\n");
+
+        // Digita "ab" pelo encoder de teclado e apaga com Backspace.
+        assert!(terminal.key(&KeyChord::new("a", Some("a"))));
+        assert!(terminal.key(&KeyChord::new("b", Some("b"))));
+        assert!(terminal.key(&KeyChord::new("backspace", None)));
+
+        let text = pump_until(&mut terminal, "arapua-tecla");
+        assert!(text.contains("arapua-tecla"), "grade: {text:?}");
+    }
+
+    #[test]
+    fn colar_envia_o_texto() {
+        let mut terminal = Terminal::spawn(80, 24, None).expect("abrir terminal");
+        terminal.paste("echo arapua-cola");
+
+        let text = pump_until(&mut terminal, "arapua-cola");
+        assert!(text.contains("arapua-cola"), "grade: {text:?}");
+    }
+
+    #[test]
     fn resize_muda_o_tamanho_da_grade() {
         let mut terminal = Terminal::spawn(40, 12, None).expect("abrir terminal");
         assert_eq!(terminal.grid().cols, 40);
 
-        terminal.resize(100, 30);
+        terminal.resize(100, 30, 8, 18);
         let grid = terminal.grid();
 
         assert_eq!(grid.cols, 100);
         assert_eq!(grid.rows, 30);
+        assert_eq!(grid.lines.len(), 30);
     }
 
     #[test]
     fn resize_invalido_e_ignorado() {
         let mut terminal = Terminal::spawn(40, 12, None).expect("abrir terminal");
-        terminal.resize(0, 0);
+        terminal.resize(0, 0, 8, 18);
 
         assert_eq!(terminal.grid().cols, 40);
     }
