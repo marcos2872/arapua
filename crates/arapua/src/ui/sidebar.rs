@@ -55,10 +55,10 @@ pub fn sidebar(
         .child(body)
 }
 
-/// Título de seção (nome do repositório) com a ação de criar worktree.
+/// Título de seção (nome do repositório) com as ações do repositório à direita.
 pub fn section_header(
     title: impl Into<SharedString>,
-    on_new_worktree: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    actions: impl IntoIterator<Item = impl IntoElement>,
 ) -> impl IntoElement {
     div()
         .flex()
@@ -73,11 +73,14 @@ pub fn section_header(
                 .text_color(rgb(theme::TEXT_MUTED))
                 .child(title.into()),
         )
-        .child(crate::ui::icon_button::icon_button(
-            "section-new-worktree",
-            crate::ui::icon::IconName::Plus,
-            on_new_worktree,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .children(actions),
+        )
 }
 
 /// Estado vazio da sidebar.

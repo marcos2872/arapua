@@ -69,6 +69,8 @@ pub enum Event {
     WorktreeDeleteFailed(String),
     /// Relê as worktrees de todos os repositórios.
     ReloadWorktrees,
+    /// Tira o repositório do app (unlink). Nada acontece no disco.
+    RemoveRepository(RepoId),
 }
 
 /// Aplica um evento e devolve os comandos de I/O a executar.
@@ -264,7 +266,10 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
             };
 
             if kind != RepoKind::Git {
-                state.last_error = Some("só repositórios git têm worktree para apagar".to_owned());
+                // Pasta comum: apagar a "worktree" é só sair do app (`03` §1.3).
+                if let Some(repo) = state.worktree_location(id).map(|(repo, _)| repo.id) {
+                    remove_repository(state, repo);
+                }
                 return Vec::new();
             }
 
@@ -272,6 +277,9 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
         }
         Event::WorktreeDeleteFailed(message) => {
             state.last_error = Some(message);
+        }
+        Event::RemoveRepository(id) => {
+            remove_repository(state, id);
         }
         Event::ReloadWorktrees => {
             state.last_error = None;
@@ -320,6 +328,24 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
     }
 
     Vec::new()
+}
+
+/// Tira o repositório do estado e conserta a seleção.
+fn remove_repository(state: &mut State, id: RepoId) {
+    state.repositories.retain(|repo| repo.id != id);
+
+    let selection_still_valid = state
+        .selected_worktree
+        .is_some_and(|selected| state.worktree_location(selected).is_some());
+
+    if !selection_still_valid {
+        state.selected_worktree = state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .map(|worktree| worktree.id)
+            .next();
+    }
 }
 
 /// Ajuda para os testes: a aba selecionada de um painel.
@@ -672,6 +698,84 @@ mod tests {
             }
             other => panic!("esperava RemoveWorktree, veio {other:?}"),
         }
+    }
+
+    #[test]
+    fn remover_repositorio_sai_do_app_e_conserta_a_selecao() {
+        let (mut state, repository, _) = com_worktrees();
+        assert!(state.selected_worktree.is_some());
+
+        update(&mut state, Event::RemoveRepository(repository));
+
+        assert!(state.repositories.is_empty());
+        assert_eq!(state.selected_worktree, None);
+    }
+
+    #[test]
+    fn apagar_worktree_de_pasta_remove_o_repositorio_sem_chamar_git() {
+        let mut state = State::new();
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/documentos"),
+                kind: RepoKind::Folder,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            other => panic!("esperava LoadWorktrees, veio {other:?}"),
+        };
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![WorktreeEntry {
+                    name: "documentos".to_owned(),
+                    path: PathBuf::from("/tmp/documentos"),
+                    branch: None,
+                    is_main: true,
+                }],
+            },
+        );
+        let id = state.repositories[0].worktrees[0].id;
+
+        let commands = update(&mut state, Event::DeleteWorktree(id));
+
+        assert!(commands.is_empty());
+        assert!(state.repositories.is_empty());
+        assert_eq!(state.last_error, None);
+    }
+
+    #[test]
+    fn pasta_nao_cria_worktree_e_explica_o_motivo() {
+        let mut state = State::new();
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/documentos"),
+                kind: RepoKind::Folder,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            other => panic!("esperava LoadWorktrees, veio {other:?}"),
+        };
+
+        let commands = update(
+            &mut state,
+            Event::CreateWorktreeFast {
+                repository,
+                seed: 1,
+                path: PathBuf::from("/tmp/x"),
+                base: "main".to_owned(),
+            },
+        );
+
+        assert!(commands.is_empty());
+        assert_eq!(
+            state.last_error.as_deref(),
+            Some("só repositórios git aceitam worktree")
+        );
     }
 
     #[test]

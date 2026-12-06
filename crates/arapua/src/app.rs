@@ -53,6 +53,12 @@ pub struct Root {
 enum Dialog {
     /// Confirmação de apagar worktree.
     DeleteWorktree { id: WorktreeId, name: String },
+    /// Confirmação de tirar o repositório do app.
+    RemoveRepository {
+        id: RepoId,
+        name: String,
+        is_git: bool,
+    },
 }
 
 impl Root {
@@ -129,16 +135,32 @@ impl Root {
                 }
             }
             Command::LoadWorktrees { repository, path } => {
-                let entries: Vec<WorktreeEntry> = git_repo::worktrees(&path)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|worktree| WorktreeEntry {
-                        name: worktree.name(),
-                        path: worktree.path,
-                        branch: worktree.branch,
-                        is_main: worktree.is_main,
-                    })
-                    .collect();
+                let kind = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.id == repository)
+                    .map(|repo| repo.kind);
+
+                let entries: Vec<WorktreeEntry> = match kind {
+                    // Pasta comum ganha uma worktree sintética (`01` §2.2).
+                    Some(RepoKind::Folder) => vec![WorktreeEntry {
+                        name: core_state::Repository::name_from_path(&path),
+                        path: path.clone(),
+                        branch: None,
+                        is_main: true,
+                    }],
+                    _ => git_repo::worktrees(&path)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|worktree| WorktreeEntry {
+                            name: worktree.name(),
+                            path: worktree.path,
+                            branch: worktree.branch,
+                            is_main: worktree.is_main,
+                        })
+                        .collect(),
+                };
 
                 vec![Event::WorktreesLoaded {
                     repository,
@@ -263,22 +285,57 @@ impl Root {
     }
 
     fn dialog_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let Dialog::DeleteWorktree { id, name } = self.dialog.as_ref()?;
-        let id = *id;
-        let name = name.clone();
+        match self.dialog.as_ref()? {
+            Dialog::DeleteWorktree { id, name } => {
+                let id = *id;
+                let message =
+                    format!("O diretório de {name} será removido do disco. Não dá para desfazer.");
 
-        Some(
-            dialog(
-                DialogProps::new(
-                    "apagar worktree",
-                    &format!("O diretório de {name} será removido do disco. Não dá para desfazer."),
-                    "Apagar",
-                ),
-                cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
-                cx.listener(|this, _, _, cx| this.close_dialog(cx)),
-            )
-            .into_any_element(),
-        )
+                Some(
+                    dialog(
+                        DialogProps::new("apagar worktree", &message, "Apagar"),
+                        cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
+                        cx.listener(|this, _, _, cx| this.close_dialog(cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
+            Dialog::RemoveRepository { id, name, is_git } => {
+                let id = *id;
+                let message = if *is_git {
+                    format!("{name} sai da lista do arapua. O repositório no disco não muda.")
+                } else {
+                    format!("{name} sai da lista do arapua. A pasta no disco não muda.")
+                };
+
+                Some(
+                    dialog(
+                        DialogProps::new("remover repositório", &message, "Remover"),
+                        cx.listener(move |this, _, _, cx| this.confirm_remove_repository(id, cx)),
+                        cx.listener(|this, _, _, cx| this.close_dialog(cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
+        }
+    }
+
+    fn ask_remove_repository(&mut self, id: RepoId, cx: &mut Context<Self>) {
+        let Some(repo) = self.state.repositories.iter().find(|repo| repo.id == id) else {
+            return;
+        };
+
+        self.dialog = Some(Dialog::RemoveRepository {
+            id,
+            name: repo.name.clone(),
+            is_git: repo.kind == RepoKind::Git,
+        });
+        cx.notify();
+    }
+
+    fn confirm_remove_repository(&mut self, id: RepoId, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.dispatch(Event::RemoveRepository(id), cx);
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
@@ -287,12 +344,21 @@ impl Root {
     }
 
     fn ask_delete(&mut self, id: WorktreeId, cx: &mut Context<Self>) {
-        let Some((_, worktree)) = self.state.worktree_location(id) else {
+        let Some((repo, worktree)) = self.state.worktree_location(id) else {
             return;
         };
-        let name = worktree.name.clone();
 
-        self.dialog = Some(Dialog::DeleteWorktree { id, name });
+        // Pasta comum não tem worktree git: apagar significa sair do app (`03` §1.3).
+        if repo.kind == RepoKind::Folder {
+            let repository = repo.id;
+            self.ask_remove_repository(repository, cx);
+            return;
+        }
+
+        self.dialog = Some(Dialog::DeleteWorktree {
+            id,
+            name: worktree.name.clone(),
+        });
         cx.notify();
     }
 
@@ -350,12 +416,32 @@ impl Root {
         for repository in &self.state.repositories {
             let repo_id = repository.id;
 
-            sections.push(
-                sidebar::section_header(
-                    repository.name.clone(),
-                    cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
+            let mut header_actions: Vec<AnyElement> = Vec::new();
+
+            if repository.kind == RepoKind::Git {
+                header_actions.push(
+                    icon_button(
+                        gpui::ElementId::Name(
+                            format!("section-new-worktree-{}", repo_id.get()).into(),
+                        ),
+                        IconName::Plus,
+                        cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
+                    )
+                    .into_any_element(),
+                );
+            }
+
+            header_actions.push(
+                icon_button(
+                    gpui::ElementId::Name(format!("section-remove-repo-{}", repo_id.get()).into()),
+                    IconName::Trash,
+                    cx.listener(move |this, _, _, cx| this.ask_remove_repository(repo_id, cx)),
                 )
                 .into_any_element(),
+            );
+
+            sections.push(
+                sidebar::section_header(repository.name.clone(), header_actions).into_any_element(),
             );
 
             for bucket in [Bucket::Pinned, Bucket::Active, Bucket::Archived] {
@@ -396,11 +482,17 @@ impl Root {
                         .into_any_element(),
                     ];
 
+                    let detail = if repository.kind == RepoKind::Folder {
+                        "pasta".to_owned()
+                    } else {
+                        worktree.detail()
+                    };
+
                     sections.push(
                         sidebar::row(
                             id.get(),
                             worktree.name.clone(),
-                            worktree.detail(),
+                            detail,
                             selected,
                             actions,
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
