@@ -36,6 +36,12 @@ make watch    # modo dev com hot reload: salva o arquivo, o app reinicia
 make release  # build otimizado
 ```
 
+Para desenhar a barra de título **com** worktree/branch antes da integração com o git:
+
+```sh
+ARAPUA_UI_DEMO=1 make dev
+```
+
 O binário fica em `target/debug/arapua` (ou `target/release/arapua`). Variáveis úteis:
 
 ```sh

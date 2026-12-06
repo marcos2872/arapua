@@ -1,8 +1,8 @@
 //! Barra de título (decoração do lado do cliente).
 //!
-//! Esquerda: menu, nome do app e o contexto do worktree/branch ativo. Direita: os controles da
-//! janela. É a barra do `specs/001-arapua/02-interface-e-aparencia.md` §1.1, ainda sem as ações
-//! do menu.
+//! Esquerda: menu, nome do app e — **só com um worktree ativo** — o contexto de worktree/branch.
+//! Direita: os controles da janela. É a barra do `specs/001-arapua/02-interface-e-aparencia.md`
+//! §1.1, ainda sem as ações do menu.
 
 use gpui::{
     App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window, div, px, rgb,
@@ -17,28 +17,50 @@ use crate::{
     },
 };
 
+/// Contexto do worktree ativo: o que aparece no meio da barra.
+#[derive(Debug, Clone)]
+pub struct WorktreeContext {
+    /// Worktree ativo.
+    pub worktree: SharedString,
+    /// Branch do worktree ativo.
+    pub branch: SharedString,
+}
+
+impl WorktreeContext {
+    /// Contexto com worktree e branch.
+    pub fn new(worktree: &str, branch: &str) -> Self {
+        Self {
+            worktree: worktree.to_owned().into(),
+            branch: branch.to_owned().into(),
+        }
+    }
+}
+
 /// Conteúdo textual da barra.
 #[derive(Debug, Clone)]
 pub struct TitleBarProps {
     /// Nome do app.
     pub app_name: SharedString,
-    /// Worktree ativo (esquerda do separador).
-    pub worktree: SharedString,
-    /// Branch do worktree ativo.
-    pub branch: SharedString,
+    /// Worktree ativo, quando existe um.
+    pub context: Option<WorktreeContext>,
     /// Janela está maximizada (troca o ícone de maximizar).
     pub maximized: bool,
 }
 
 impl TitleBarProps {
-    /// Constrói a barra com os valores do app e o contexto do worktree.
-    pub fn new(app_name: &str, worktree: &str, branch: &str, maximized: bool) -> Self {
+    /// Barra sem projeto aberto: só o nome do app.
+    pub fn new(app_name: &str) -> Self {
         Self {
             app_name: app_name.to_owned().into(),
-            worktree: worktree.to_owned().into(),
-            branch: branch.to_owned().into(),
-            maximized,
+            context: None,
+            maximized: false,
         }
+    }
+
+    /// Mostra o contexto de worktree/branch na barra.
+    pub fn with_context(mut self, context: WorktreeContext) -> Self {
+        self.context = Some(context);
+        self
     }
 }
 
@@ -53,7 +75,7 @@ pub fn title_bar(
         IconName::Maximize
     };
 
-    div()
+    let mut bar = div()
         .flex()
         .flex_row()
         .items_center()
@@ -70,37 +92,35 @@ pub fn title_bar(
                 .text_sm()
                 .text_color(rgb(theme::TEXT))
                 .child(props.app_name),
-        )
-        .child(
+        );
+
+    if let Some(context) = props.context {
+        bar = bar.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(chip(IconName::Worktree, props.worktree))
+                .child(chip(IconName::Worktree, context.worktree))
                 .child(separator())
-                .child(chip(IconName::Branch, props.branch)),
-        )
-        .child(div().flex_1())
+                .child(chip(IconName::Branch, context.branch)),
+        );
+    }
+
+    bar.child(div().flex_1())
         .child(icon_button(
             "title-bar-minimize",
             IconName::Minimize,
-            |_, window, _| {
-                window.minimize_window();
-            },
+            |_, window, _| window.minimize_window(),
         ))
         .child(icon_button(
             "title-bar-maximize",
             maximize_icon,
-            |_, window, _| {
-                window.zoom_window();
-            },
+            |_, window, _| window.zoom_window(),
         ))
         .child(icon_button(
             "title-bar-close",
             IconName::Close,
-            |_, window, _| {
-                window.remove_window();
-            },
+            |_, window, _| window.remove_window(),
         ))
 }

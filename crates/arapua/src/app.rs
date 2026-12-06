@@ -15,7 +15,7 @@ use crate::{
     ui::{
         sidebar::sidebar,
         status_bar::status_bar,
-        title_bar::{TitleBarProps, title_bar},
+        title_bar::{TitleBarProps, WorktreeContext, title_bar},
     },
 };
 
@@ -24,6 +24,8 @@ use crate::{
 pub struct Root {
     /// A sidebar está visível (alternada pelo botão de menu).
     sidebar_visible: bool,
+    /// Contexto de worktree/branch a exibir na barra de título.
+    context: Option<WorktreeContext>,
 }
 
 impl Root {
@@ -31,13 +33,19 @@ impl Root {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
             sidebar_visible: true,
+            context: demo_context(),
         }
     }
 }
 
 impl Render for Root {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let props = TitleBarProps::new("arapua", "main", "main", false);
+        // Sem projeto aberto a barra mostra só o nome do app; o contexto de worktree/branch
+        // só entra quando existe um worktree ativo.
+        let mut props = TitleBarProps::new("arapua");
+        if let Some(context) = self.context.clone() {
+            props = props.with_context(context);
+        }
 
         div()
             .flex()
@@ -115,6 +123,12 @@ pub fn open(cx: &mut App) {
         },
     )
     .expect("falha ao abrir a janela principal");
+}
+
+/// Contexto de mentira para desenhar a barra com worktree/branch antes da integração com o git:
+/// `ARAPUA_UI_DEMO=1 make dev`.
+fn demo_context() -> Option<WorktreeContext> {
+    std::env::var_os("ARAPUA_UI_DEMO").map(|_| WorktreeContext::new("main", "main"))
 }
 
 /// Assets usados pela aplicação (ícones SVG).
