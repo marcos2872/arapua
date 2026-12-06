@@ -8,8 +8,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
-    ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
+    CloseTab, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab, ShrinkWidth,
+    SplitDown, SplitRight,
 };
 
 /// Registra os atalhos padrão.
@@ -23,14 +23,9 @@ pub fn bind_defaults(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-right", NextPane, Some(CONTEXT)),
         KeyBinding::new("ctrl-alt-left", PreviousPane, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift-=", GrowWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift-+", GrowWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift--", ShrinkWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift-_", ShrinkWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-=", GrowHeight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-+", GrowHeight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt--", ShrinkHeight, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-_", ShrinkHeight, Some(CONTEXT)),
+        // O log mostrou que Shift/Alt não chegam no chord: fica só ctrl. O eixo vem do split.
+        KeyBinding::new("ctrl-=", GrowWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl--", ShrinkWidth, Some(CONTEXT)),
     ]);
 }
 
@@ -43,16 +38,7 @@ mod tests {
     /// Os atalhos precisam parsear: `KeyBinding::new` entra em pânico com string inválida.
     #[test]
     fn atalhos_de_resize_parseiam() {
-        for keys in [
-            "ctrl-shift-=",
-            "ctrl-shift-+",
-            "ctrl-shift--",
-            "ctrl-shift-_",
-            "ctrl-alt-=",
-            "ctrl-alt-+",
-            "ctrl-alt--",
-            "ctrl-alt-_",
-        ] {
+        for keys in ["ctrl-=", "ctrl--"] {
             gpui::Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error:?}"));
         }
     }
