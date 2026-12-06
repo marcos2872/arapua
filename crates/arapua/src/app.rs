@@ -192,6 +192,12 @@ impl Root {
     }
 
     fn on_grow_width(&mut self, _: &GrowWidth, _: &mut Window, cx: &mut Context<Self>) {
+        eprintln!(
+            "arapua: grow-width disparou; foco={:?} split={:?}",
+            self.focused_pane(),
+            self.focused_pane()
+                .and_then(|pane| self.state.layout.split_of_pane(pane))
+        );
         self.resize_focused(0.05, cx);
     }
 
@@ -341,6 +347,14 @@ impl Root {
 
     /// Teclas digitadas vão para o terminal da aba focada.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        eprintln!(
+            "arapua: tecla key={:?} char={:?} ctrl={} shift={} alt={}",
+            event.keystroke.key,
+            event.keystroke.key_char,
+            event.keystroke.modifiers.control,
+            event.keystroke.modifiers.shift,
+            event.keystroke.modifiers.alt,
+        );
         if self.dialog.is_some() {
             self.dialog_key(&event.keystroke, cx);
             return;
