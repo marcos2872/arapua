@@ -354,6 +354,7 @@ mostra de 1 em 1 as seções.
 ├──────────────────────────────────────────┬────────────────────┤
 │ terminal                                 │ geral              │
 │ ──────────────────────────────────────── │ terminal      ←    │
+│                                          │ dev                │
 │ tema do terminal   ▢ xterm  ■■■■■■■■■■■■■■■■  + - texto        │
 │                    ▢ tomorrow ■■■■■■■■■■■■■■■■  + - texto       │
 │                    ▢ solarized ■■■■■■■■■■■■■■■  + - texto      │
@@ -370,6 +371,8 @@ mostra de 1 em 1 as seções.
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+ `verde / `- `vermelho sintéticos), um por paleta: xterm / tomorrow / solarized (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
 | terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |
+| dev | mostrar fps | segmentado não / sim: fps e tempo de quadro na barra de status (ver 7.1) |
+| dev | registro | filtro segmentado (todos / erro / aviso / info / debug) + `limpar` + lista rolável, uma linha por evento |
 
 Regras:
 
@@ -383,7 +386,36 @@ Regras:
 Ainda pendente desta seção (ver `tasks.md`): janela separada, notificações, worktrees,
 shortcuts, scripts, developer, forges, updates, licença e as configurações por repositório.
 
+### 7.1 Seção `dev`
+
+Ferramentas de desenvolvimento, dentro do próprio app (antes só dava para medir com screenshot):
+
+- **mostrar fps** (`show_fps`, desligado por padrão) acrescenta à direita da barra de status
+  `64 fps · 15.5 ms`, verde a partir de 55 fps, âmbar a partir de 30 e vermelho abaixo disso. A
+  média é uma EMA do intervalo entre quadros; pausas de mais de 100 ms (app parado, esperando
+  evento) não entram — elas não medem velocidade de desenho. Quando o número passa da taxa da
+  tela (75 Hz, por exemplo) significa folga: os quadros gerados a mais são agrupados num único
+  `present`.
+- **registro**: fila em memória com as últimas 1000 linhas, carimbo `mm:ss.mmm`,
+  nível e mensagem, filtrada por nível. Acompanha o fim da lista (é um `tail -f`) e `limpar`
+  esvazia. Todo erro que chega ao `State` entra como `erro`; abrir terminal, salvar configuração e
+  redimensionar a PTY entram como `info`/`debug`.
+- **quadro lento**: quando um quadro passa de 16,7 ms, o registro ganha uma linha `debug` com a
+  quebra por etapa — `árvore` (montagem dos elementos, inclui o snapshot do grid), `prepaint`
+  (formatação dos trechos), `texto` (pintura dos glifos), `pump` (leitura das PTYs) e `resize`
+  (reflow do emulador). É o que aponta o gargalo sem profiler.
+
+A medição também sai no stderr com `ARAPUA_PROFILE=1`, e `ARAPUA_UI_DEMO_RESIZE=1` divide o painel
+e arrasta o divisor sozinho — juntos medem o pior caso de redimensionamento sem tocar no mouse
+(receita em `docs/dev.md`, seção 2.1).
+
 ## 8. Cores, temas e tipografia
+
+### 7.2 Barra de status
+
+Uma linha de 24 px no rodapé: mensagem à esquerda (erro em primeiro lugar, senão o resumo
+`em desenvolvimento · N painel(is) · N worktree(s)`) e, **quando `dev → mostrar fps` está ligado**,
+`64 fps · 15.5 ms` à direita, na cor do estado (verde ≥ 55 fps, âmbar ≥ 30, vermelho abaixo).
 
 ### 8.1 Regra de cor
 
