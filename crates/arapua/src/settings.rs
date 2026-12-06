@@ -77,6 +77,8 @@ pub struct Settings {
     pub app_font_size: f32,
     /// Diretório onde o shell abre quando não há worktree selecionada.
     pub default_path: Option<PathBuf>,
+    /// Mostra o fps na barra de status.
+    pub show_fps: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +89,7 @@ impl Default for Settings {
             font_size: theme::TERMINAL_FONT_SIZE,
             app_font_size: APP_FONT_SIZE_DEFAULT,
             default_path: None,
+            show_fps: false,
         }
     }
 }
@@ -154,11 +157,12 @@ impl Settings {
             .unwrap_or_else(|| "null".to_owned());
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n  \"show_fps\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
             self.app_font_size,
+            self.show_fps,
         )
     }
 
@@ -185,6 +189,10 @@ impl Settings {
 
         if let Some(value) = number_of(text, "app_font_size") {
             settings.set_app_font_size(value as f32);
+        }
+
+        if let Some(value) = boolean_of(text, "show_fps") {
+            settings.show_fps = value;
         }
 
         if let Some(value) = value_of(text, "default_path")
@@ -235,6 +243,21 @@ fn number_of(text: &str, key: &str) -> Option<f64> {
     rest[..end].trim().parse().ok()
 }
 
+/// `true` / `false` da chave, quando existe.
+fn boolean_of(text: &str, key: &str) -> Option<bool> {
+    let start = text.find(&format!("\"{key}\""))?;
+    let rest = &text[start + key.len() + 2..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Escapa `\` e `"` para caber numa string JSON.
 fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
@@ -257,6 +280,7 @@ mod tests {
         assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
         assert_eq!(settings.app_font_size, APP_FONT_SIZE_DEFAULT);
         assert_eq!(settings.default_path, None);
+        assert!(!settings.show_fps);
     }
 
     #[test]
@@ -267,6 +291,7 @@ mod tests {
             font_size: 16.0,
             app_font_size: 18.0,
             default_path: Some(PathBuf::from("/home/marcos/projetos")),
+            show_fps: true,
         };
 
         assert_eq!(Settings::parse(&settings.to_json()), settings);
@@ -290,6 +315,7 @@ mod tests {
         assert_eq!(settings.terminal_theme, TerminalTheme::Xterm);
         assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
         assert_eq!(settings.default_path, None);
+        assert!(!settings.show_fps);
     }
 
     #[test]

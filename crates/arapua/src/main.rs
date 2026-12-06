@@ -9,6 +9,7 @@ mod actions;
 mod app;
 mod assets;
 mod keymap;
+mod log;
 mod settings;
 mod theme;
 mod ui;

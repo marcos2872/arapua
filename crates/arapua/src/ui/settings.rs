@@ -5,11 +5,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use crate::{
+    log::{Entry, Filter, Level},
     settings::{
         APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_MIN, TerminalTheme,
         ThemePref,
@@ -29,11 +30,13 @@ pub enum Section {
     Geral,
     /// Paleta, fonte e caminho do terminal.
     Terminal,
+    /// Ferramentas de desenvolvimento: medição de quadro e registro de eventos.
+    Dev,
 }
 
 impl Section {
     /// Todas as seções, na ordem da navegação.
-    pub const ALL: [Self; 2] = [Self::Geral, Self::Terminal];
+    pub const ALL: [Self; 3] = [Self::Geral, Self::Terminal, Self::Dev];
 
     /// Rótulo na navegação.
     #[must_use]
@@ -41,6 +44,7 @@ impl Section {
         match self {
             Self::Geral => "geral",
             Self::Terminal => "terminal",
+            Self::Dev => "dev",
         }
     }
 }
@@ -62,6 +66,12 @@ pub enum SettingsAction {
     AppFontDelta(f32),
     /// Começa a editar o caminho padrão.
     FocusPath,
+    /// Liga/desliga o fps na barra de status.
+    ShowFps(bool),
+    /// Troca o filtro do registro.
+    LogFilter(Filter),
+    /// Apaga o registro.
+    ClearLog,
 }
 
 /// Estado da tela, pronto para desenhar.
@@ -81,6 +91,14 @@ pub struct SettingsProps<'a> {
     pub default_path: &'a str,
     /// Se o campo do caminho está em edição.
     pub editing_path: bool,
+    /// Fps mostrado na barra de status.
+    pub show_fps: bool,
+    /// Filtro do registro aberto na aba `dev`.
+    pub log_filter: Filter,
+    /// Linhas do registro já filtradas.
+    pub logs: &'a [Entry],
+    /// Handle de rolagem do registro.
+    pub log_scroll: &'a gpui::UniformListScrollHandle,
 }
 
 /// Desenha a tela inteira (sem barra de título nem de status: quem monta é o `Root`).
@@ -141,7 +159,7 @@ pub fn settings_screen(
 }
 
 /// Coluna da esquerda: a seção aberta.
-fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> impl IntoElement {
+fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> AnyElement {
     let mut column = div()
         .flex()
         .flex_col()
@@ -291,9 +309,163 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 Some("onde o shell abre quando não há worktree; Enter confirma, Esc sai"),
             ));
         }
+        Section::Dev => {
+            column = column.child(section_title(palette, Section::Dev));
+
+            let mut fps = segmented("fps");
+            for (ligado, rotulo) in [(false, "não"), (true, "sim")] {
+                let on_action = on_action.clone();
+                fps = fps.child(choice(
+                    palette,
+                    format!("fps-{rotulo}"),
+                    rotulo,
+                    props.show_fps == ligado,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::ShowFps(ligado), window, cx)
+                    },
+                ));
+            }
+
+            column = column.child(row(
+                palette,
+                "fps",
+                "mostrar fps",
+                fps.into_any_element(),
+                Some("fps e tempo de quadro na barra de status"),
+            ));
+
+            let mut filtro = segmented("log-filtro");
+            for item in Filter::ALL {
+                let selected = props.log_filter == item;
+                let on_action = on_action.clone();
+                filtro = filtro.child(choice(
+                    palette,
+                    format!("log-{}", item.label()),
+                    item.label(),
+                    selected,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::LogFilter(item), window, cx)
+                    },
+                ));
+            }
+
+            let limpar = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::ClearLog, window, cx)
+                }
+            };
+
+            column = column.child(row(
+                palette,
+                "log",
+                "registro",
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(filtro)
+                    .child(choice(palette, "log-limpar", "limpar", false, limpar))
+                    .into_any_element(),
+                Some("tudo que o app registra desde o início desta sessão"),
+            ));
+
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(120.0))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.surface))
+                    .overflow_hidden()
+                    .child(log_list(palette, props.logs, props.log_scroll)),
+            );
+        }
     }
 
-    column
+    column.into_any_element()
+}
+
+/// Altura de uma linha do registro.
+const LOG_LINE_HEIGHT: f32 = 18.0;
+
+/// Lista rolável do registro (uma linha por evento).
+fn log_list(
+    palette: &Palette,
+    logs: &[Entry],
+    scroll: &gpui::UniformListScrollHandle,
+) -> impl IntoElement {
+    let palette = *palette;
+    let linhas: Rc<Vec<(String, Level, String)>> = Rc::new(
+        logs.iter()
+            .map(|entry| (entry.stamp(), entry.level, entry.text.clone()))
+            .collect(),
+    );
+    let total = linhas.len();
+
+    if total == 0 {
+        return div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .text_color(rgb(palette.text_muted))
+            .child("nada registrado")
+            .into_any_element();
+    }
+
+    let cor = move |level: Level| match level {
+        Level::Error => palette.danger,
+        Level::Warn => palette.warning,
+        Level::Info => palette.text,
+        Level::Debug => palette.text_muted,
+    };
+
+    gpui::uniform_list("log-linhas", total, move |range, _, _| {
+        range
+            .map(|ix| {
+                let (carimbo, level, texto) = &linhas[ix];
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(LOG_LINE_HEIGHT))
+                    .px_2()
+                    .text_xs()
+                    .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(palette.text_muted))
+                            .child(carimbo.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(38.0))
+                            .text_color(rgb(cor(*level)))
+                            .child(level.label()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .whitespace_nowrap()
+                            .text_color(rgb(cor(*level)))
+                            .child(texto.clone()),
+                    )
+            })
+            .collect()
+    })
+    .track_scroll(scroll.clone())
+    .flex_1()
+    .into_any_element()
 }
 
 /// Coluna da direita: escolha da seção.
@@ -686,7 +858,10 @@ mod tests {
 
     #[test]
     fn secoes_tem_rotulo_e_ordem_estavel() {
-        assert_eq!(Section::ALL.map(Section::label), ["geral", "terminal"]);
+        assert_eq!(
+            Section::ALL.map(Section::label),
+            ["geral", "terminal", "dev"]
+        );
         assert_eq!(Section::default(), Section::Geral);
     }
 }
