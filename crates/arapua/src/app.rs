@@ -235,7 +235,10 @@ impl Root {
             let cwd = self.worktree_directory();
             // O tamanho real chega no primeiro `apply_pending_sizes`; aqui só precisa existir.
             match terminal::Terminal::spawn(80, 24, cwd.as_deref()) {
-                Ok(terminal) => {
+                Ok(mut terminal) => {
+                    // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
+                    // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
+                    terminal.set_colors(theme::TERMINAL_FG, theme::TERMINAL_BG);
                     self.terminals.insert(tab.get(), terminal);
                 }
                 Err(error) => {

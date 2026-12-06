@@ -16,6 +16,28 @@ use ghostty_vt::{
 
 use crate::anyhow_like::Result;
 
+/// As 16 cores ANSI da xterm, fixas como num terminal real: o app escolhe as cores dele sem
+/// depender do tema da UI (decisão 2 de `specs/001-arapua/terminal-fidelidade.md`). As posições
+/// 16–255 seguem a fórmula padrão e ficam como o Ghostty entrega.
+const XTERM_PALETTE: [u32; 16] = [
+    0x0000_0000, // preto
+    0x00CD_0000, // vermelho
+    0x0000_CD00, // verde
+    0x00CD_CD00, // amarelo
+    0x0000_00EE, // azul
+    0x00CD_00CD, // magenta
+    0x0000_CDCD, // ciano
+    0x00E5_E5E5, // cinza claro
+    0x007F_7F7F, // cinza
+    0x00FF_0000, // vermelho vivo
+    0x0000_FF00, // verde vivo
+    0x00FF_FF00, // amarelo vivo
+    0x005C_5CFF, // azul vivo
+    0x00FF_00FF, // magenta vivo
+    0x0000_FFFF, // ciano vivo
+    0x00FF_FFFF, // branco
+];
+
 /// Cor RGB de uma célula.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
@@ -53,6 +75,16 @@ pub struct Attributes {
     pub invisible: bool,
     /// Riscado (SGR 9).
     pub strikethrough: bool,
+}
+
+/// O que o programa pediu ao terminal e precisa sair daqui.
+#[derive(Debug, Default)]
+pub struct Requests {
+    /// Bytes para escrever de volta na PTY: resposta de query (DA, OSC 10/11, kitty, CPR) e
+    /// relato de modo. Sem isso o app não reconhece o terminal e cai em modo sem cor.
+    pub write_back: Vec<u8>,
+    /// Texto que o app pediu para colocar no clipboard do sistema (OSC 52).
+    pub clipboard: Option<String>,
 }
 
 /// Largura que o emulador reporta para a célula.
@@ -153,19 +185,44 @@ impl std::fmt::Debug for Screen {
     }
 }
 
+/// Aplica a paleta xterm fixa no emulador recém-criado.
+trait XtermPalette {
+    fn with_palette(self) -> Self;
+}
+
+impl XtermPalette for Terminal {
+    fn with_palette(mut self) -> Self {
+        let Ok(mut palette) = self.color_palette() else {
+            return self;
+        };
+
+        for (indice, hex) in XTERM_PALETTE.iter().enumerate() {
+            palette.0[indice] = RgbColor {
+                r: (hex >> 16) as u8,
+                g: (hex >> 8) as u8,
+                b: *hex as u8,
+            };
+        }
+
+        self.set_default_color_palette(Some(palette)).ok();
+        self
+    }
+}
+
 impl Screen {
     /// Cria a tela com o tamanho em células.
     pub fn new(cols: u16, rows: u16) -> Result<Self> {
         let cols = cols.max(1);
         let rows = rows.max(1);
+        let terminal = Terminal::new(TerminalOptions {
+            cols,
+            rows,
+            ..Default::default()
+        })?;
 
         Ok(Self {
             pending_output: Vec::new(),
-            terminal: Terminal::new(TerminalOptions {
-                cols,
-                rows,
-                ..Default::default()
-            })?,
+            terminal: terminal.with_palette(),
             render_state: RenderState::new()?,
             rows_it: RowIterator::new()?,
             cells_it: CellIterator::new()?,
@@ -352,23 +409,49 @@ impl Screen {
         true
     }
 
-    /// Texto que o app pediu para colocar no clipboard do sistema (OSC 52 / kitty), se houver.
-    pub fn take_clipboard(&mut self) -> Option<String> {
-        let mut texto = None;
+    /// Drena o que o app pediu: respostas para a PTY e texto para o clipboard.
+    ///
+    /// A fila de eventos é consumida de uma vez, então tudo que interessa sai numa passada só.
+    pub fn take_requests(&mut self) -> Requests {
+        let mut requests = Requests::default();
+
         for event in self.terminal.events() {
-            if let ghostty_vt::terminal::Event::ClipboardWrite(write) = event {
-                // Preferimos text/plain; alguns apps mandam só o primeiro MIME.
-                if let Some(conteudo) = write
-                    .contents
-                    .iter()
-                    .find(|conteudo| conteudo.mime.starts_with("text/"))
-                    .or_else(|| write.contents.first())
-                {
-                    texto = Some(String::from_utf8_lossy(&conteudo.data).into_owned());
+            match event {
+                ghostty_vt::terminal::Event::PtyWrite(bytes) => {
+                    requests.write_back.extend(bytes);
                 }
+                ghostty_vt::terminal::Event::ClipboardWrite(write) => {
+                    // Preferimos text/plain; alguns apps mandam só o primeiro MIME.
+                    if let Some(conteudo) = write
+                        .contents
+                        .iter()
+                        .find(|conteudo| conteudo.mime.starts_with("text/"))
+                        .or_else(|| write.contents.first())
+                    {
+                        requests.clipboard =
+                            Some(String::from_utf8_lossy(&conteudo.data).into_owned());
+                    }
+                }
+                _ => {}
             }
         }
-        texto
+
+        requests
+    }
+
+    /// Diz ao emulador quais são as cores da UI: é o que ele responde ao OSC 10/11, que os apps
+    /// consultam para escolher o próprio tema.
+    pub fn set_colors(&mut self, fg: u32, bg: u32) {
+        let rgb = |hex: u32| RgbColor {
+            r: (hex >> 16) as u8,
+            g: (hex >> 8) as u8,
+            b: hex as u8,
+        };
+
+        self.terminal.set_default_fg_color(Some(rgb(fg))).ok();
+        self.terminal.set_default_bg_color(Some(rgb(bg))).ok();
+        self.terminal
+            .set_color_scheme(Some(ghostty_vt::terminal::ColorScheme::Dark));
     }
 
     /// Título reportado por OSC 0/2.
@@ -554,13 +637,13 @@ mod tests {
         let cell = &grid.lines[0][0];
 
         assert_eq!(cell.text, "X");
-        // Negrito resolve para o vermelho brilhante da paleta do Ghostty.
+        // Negrito não troca a cor: continua o vermelho da paleta xterm (o peso cresce).
         assert_eq!(
             cell.fg,
             Some(Rgb {
-                r: 204,
-                g: 102,
-                b: 102
+                r: 0xCD,
+                g: 0,
+                b: 0
             })
         );
         assert!(cell.attrs.bold);
@@ -807,6 +890,89 @@ mod tests {
         screen.feed(b"\x1b[?2004h");
         assert!(screen.bracketed_paste());
         assert_eq!(screen.encode_paste("a\nb"), b"\x1b[200~a\nb\x1b[201~");
+    }
+
+    #[test]
+    fn paleta_ansi_e_a_da_xterm() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.feed(b"\x1b[32mG\x1b[31mR\x1b[33mY");
+
+        let grid = screen.grid();
+
+        // Verde, vermelho e amarelo da xterm — não os tons oliva do Ghostty.
+        assert_eq!(
+            grid.lines[0][0].fg,
+            Some(Rgb {
+                r: 0,
+                g: 0xCD,
+                b: 0
+            })
+        );
+        assert_eq!(
+            grid.lines[0][1].fg,
+            Some(Rgb {
+                r: 0xCD,
+                g: 0,
+                b: 0
+            })
+        );
+        assert_eq!(
+            grid.lines[0][2].fg,
+            Some(Rgb {
+                r: 0xCD,
+                g: 0xCD,
+                b: 0
+            })
+        );
+    }
+
+    #[test]
+    fn responde_ao_da1() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.feed(b"\x1b[c");
+
+        let requests = screen.take_requests();
+
+        // O app pergunta "que terminal é você"; sem resposta ele assume o mais burro.
+        assert!(!requests.write_back.is_empty());
+        assert_eq!(requests.write_back.first(), Some(&0x1b));
+    }
+
+    #[test]
+    fn responde_a_posicao_do_cursor() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.feed(b"\x1b[3;5H\x1b[6n");
+
+        let requests = screen.take_requests();
+        let resposta = String::from_utf8_lossy(&requests.write_back);
+
+        assert!(resposta.contains("3;5R"), "resposta: {resposta:?}");
+    }
+
+    #[test]
+    fn responde_as_cores_do_tema() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.set_colors(0xD8D8DC, 0x0A0A0C);
+        screen.feed(b"\x1b]11;?\x07");
+
+        let requests = screen.take_requests();
+        let resposta = String::from_utf8_lossy(&requests.write_back);
+
+        // Resposta: `ESC ] 11 ; rgb:0a0a/0a0a/0c0c BEL` — é assim que o app descobre o tema.
+        assert!(
+            resposta.contains("rgb:0a0a/0a0a/0c0c"),
+            "resposta: {resposta:?}"
+        );
+    }
+
+    #[test]
+    fn responde_ao_kitty_keyboard() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.feed(b"\x1b[?u");
+
+        let requests = screen.take_requests();
+
+        assert!(!requests.write_back.is_empty());
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod screen;
 
 pub use input::{KeyChord, key_event};
 pub use pty::Session;
-pub use screen::{Attributes, Cell, CellWidth, Cursor, CursorShape, Grid, Rgb, Screen};
+pub use screen::{Attributes, Cell, CellWidth, Cursor, CursorShape, Grid, Requests, Rgb, Screen};
 
 /// Bytes que um `pump` consome por chamada, para uma saída enorme (`cat` de arquivo grande) não
 /// travar a thread da UI: o resto fica para o próximo quadro.
@@ -22,6 +22,8 @@ const PUMP_BUDGET: usize = 256 * 1024;
 pub struct Terminal {
     session: Session,
     screen: Screen,
+    /// Clipboard pedido pelo app (OSC 52), à espera da UI.
+    clipboard: Option<String>,
 }
 
 impl Terminal {
@@ -30,6 +32,7 @@ impl Terminal {
         Ok(Self {
             session: Session::spawn(cols, rows, cwd)?,
             screen: Screen::new(cols, rows)?,
+            clipboard: None,
         })
     }
 
@@ -61,7 +64,12 @@ impl Terminal {
 
     /// Texto que o app escreveu no clipboard (OSC 52), se houver.
     pub fn take_clipboard(&mut self) -> Option<String> {
-        self.screen.take_clipboard()
+        self.clipboard.take()
+    }
+
+    /// Cores da UI para o emulador reportar em OSC 10/11 (tema claro/escuro dos apps).
+    pub fn set_colors(&mut self, fg: u32, bg: u32) {
+        self.screen.set_colors(fg, bg);
     }
 
     /// Se o app (btop, vim, …) quer receber o mouse.
@@ -122,6 +130,17 @@ impl Terminal {
             };
             budget = budget.saturating_sub(bytes.len());
             self.screen.feed(&bytes);
+
+            // Resposta de query (DA, OSC 10/11, kitty, CPR) volta na hora para a PTY: é o que
+            // faz o app reconhecer o terminal e usar cor em vez de cair em texto puro.
+            let requests = self.screen.take_requests();
+            if !requests.write_back.is_empty() {
+                self.session.write(&requests.write_back);
+            }
+            if requests.clipboard.is_some() {
+                self.clipboard = requests.clipboard;
+            }
+
             changed = true;
         }
 
