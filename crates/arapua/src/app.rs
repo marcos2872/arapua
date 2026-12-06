@@ -631,8 +631,9 @@ impl Root {
     fn terminal_for(&mut self, tab: TabId) -> Option<&mut terminal::Terminal> {
         if !self.terminals.contains_key(&tab.get()) {
             let cwd = self.worktree_directory();
+            let prefixo = self.sessao_para(tab);
             // O tamanho real chega no primeiro `apply_pending_sizes`; aqui só precisa existir.
-            match terminal::Terminal::spawn(80, 24, cwd.as_deref()) {
+            match terminal::Terminal::spawn_with(80, 24, cwd.as_deref(), &prefixo) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
@@ -640,9 +641,14 @@ impl Root {
                     terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
                     terminal.set_palette(self.settings.terminal_theme);
                     crate::log_info!(
-                        "terminal aberto em {}",
+                        "terminal aberto em {}{}",
                         cwd.as_ref()
-                            .map_or_else(|| "casa".to_owned(), |dir| dir.display().to_string())
+                            .map_or_else(|| "casa".to_owned(), |dir| dir.display().to_string()),
+                        if prefixo.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" (sessão {})", sessions::nome(tab.get()))
+                        }
                     );
                     self.terminals.insert(tab.get(), terminal);
                 }
@@ -656,6 +662,56 @@ impl Root {
         self.terminals.get_mut(&tab.get())
     }
 
+    /// Prefixo de argv que prende a aba numa sessão persistente, quando dá.
+    ///
+    /// Sem `zmx` (ou com o caminho do socket fora do limite) a aba abre normalmente e só não
+    /// persiste — degradação avisada uma vez, não a cada aba (`05` §2.1).
+    fn sessao_para(&mut self, tab: TabId) -> Vec<std::ffi::OsString> {
+        if !sessions_disponiveis() {
+            avisar_sem_sessao(self);
+            return Vec::new();
+        }
+
+        if sessions::socket(tab.get()).is_none() {
+            crate::log_warn!(
+                "caminho de socket longo demais: a aba {} não persiste",
+                tab.get()
+            );
+            return Vec::new();
+        }
+
+        sessions::args_attach(tab.get()).unwrap_or_default()
+    }
+
+    /// Mata sessões do daemon que não pertencem a nenhuma aba do layout restaurado.
+    fn reap_orphan_sessions(&mut self) {
+        if !sessions_disponiveis() {
+            return;
+        }
+
+        // Todas as abas, inclusive as das worktrees que não estão selecionadas: o layout delas
+        // está guardado, mas as sessões continuam vivas.
+        let vivas: Vec<String> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(|layout| layout.tabs_ids())
+            .map(|tab| sessions::nome(tab.get()))
+            .collect();
+        let Ok(nomes) = sessions::nomes() else {
+            return;
+        };
+
+        for nome in nomes {
+            if !nome.starts_with("app-") || vivas.contains(&nome) {
+                continue;
+            }
+
+            match sessions::client::matar(&nome) {
+                Ok(()) => crate::log_info!("sessão órfã encerrada: {nome}"),
+                Err(erro) => crate::log_warn!("sessão órfã {nome} não pôde ser encerrada: {erro}"),
+            }
+        }
+    }
+
     /// Derruba o shell das abas que não existem mais (senão ficam vivas para sempre).
     fn forget_closed_terminals(&mut self) {
         let live: Vec<u64> = self
@@ -666,10 +722,22 @@ impl Root {
             .flat_map(|pane| pane.tabs.iter().map(|tab| tab.id.get()))
             .collect();
 
-        let antes = self.terminals.len();
+        let fechadas: Vec<u64> = self
+            .terminals
+            .keys()
+            .filter(|id| !live.contains(id))
+            .copied()
+            .collect();
+
         self.terminals.retain(|id, _| live.contains(id));
-        if self.terminals.len() != antes {
+        for id in fechadas {
             crate::log_info!("terminal de aba fechada encerrado");
+            // A sessão no daemon sobreviveria à aba: fechar a aba a encerra junto.
+            if sessions_disponiveis()
+                && let Err(erro) = sessions::matar(id)
+            {
+                crate::log_warn!("sessão da aba {id} não pôde ser encerrada: {erro}");
+            }
         }
     }
 
@@ -858,6 +926,9 @@ impl Root {
 
         if !restauracao.worktrees.is_empty() || restauracao.selected_worktree.is_some() {
             self.restauracao = Some(restauracao);
+        } else {
+            // Restauração concluída: agora dá para saber quais sessões não pertencem a ninguém.
+            self.reap_orphan_sessions();
         }
     }
 
@@ -2695,6 +2766,23 @@ fn worktrees_base_directory() -> std::path::PathBuf {
         || std::path::PathBuf::from(".arapua/repos"),
         |home| std::path::PathBuf::from(home).join(".arapua").join("repos"),
     )
+}
+
+/// O `zmx` está instalado? (respondido uma vez por processo)
+fn sessions_disponiveis() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *OK.get_or_init(sessions::disponivel)
+}
+
+/// Avisa uma única vez que as abas não vão persistir.
+fn avisar_sem_sessao(root: &mut Root) {
+    static AVISADO: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+    if AVISADO.set(()).is_ok() {
+        root.state.last_error =
+            Some("zmx não encontrado: as abas não vão persistir nesta sessão".to_owned());
+    }
 }
 
 /// Quando gravar: `SAVE_DEBOUNCE` depois do último pedido, mas nunca mais de `SAVE_MAX_DELAY`

@@ -204,6 +204,13 @@ impl Layout {
         }
     }
 
+    /// Ids de todas as abas da árvore, na ordem de leitura.
+    pub fn tabs_ids(&self) -> impl Iterator<Item = TabId> + '_ {
+        self.panes()
+            .into_iter()
+            .flat_map(|pane| pane.tabs.iter().map(|tab| tab.id))
+    }
+
     /// Maior id (painel ou aba) da árvore.
     ///
     /// O contador do `State` precisa ficar acima dele, senão a próxima aba criada colide com uma

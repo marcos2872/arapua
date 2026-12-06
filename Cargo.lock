@@ -86,6 +86,7 @@ dependencies = [
  "git-repo",
  "gpui",
  "persistence",
+ "sessions",
  "terminal",
 ]
 

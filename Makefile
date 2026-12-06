@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release fmt fmt-check lint test check deps coverage coverage-check clean
+.PHONY: help dev watch build release fmt fmt-check lint test check deps zmx coverage coverage-check clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -41,7 +41,35 @@ test: ## roda os testes
 
 check: fmt-check lint test ## fmt + clippy + testes (antes de commitar)
 
-deps: ## confere as dependências de sistema do GPUI e o Zig do libghostty-vt
+# zmx: sessões persistentes (specs/001-arapua/fase-4-plano.md §2). Release publicado, com
+# sha256 conferido; compilar da fonte puxaria o ghostty por git para chegar no mesmo binário.
+ZMX_VERSION := 1.0.2
+ZMX_SHA256  := 2b749b04da1f09a60d08b296b0cb530408f45673bd1e26d6c004b7d96d36f4dd
+ZMX_BIN     := $(HOME)/.local/share/arapua/bin/zmx
+
+zmx: ## instala o zmx empacotado em ~/.local/share/arapua/bin (sessões persistentes)
+	@if [ -x "$(ZMX_BIN)" ] && "$(ZMX_BIN)" version 2>/dev/null | grep -q '$(ZMX_VERSION)'; then \
+		echo "zmx $(ZMX_VERSION): já instalado em $(ZMX_BIN)"; \
+		exit 0; \
+	fi; \
+	case "$$(uname -m)" in \
+		x86_64) alvo=linux-x86_64 ;; \
+		aarch64|arm64) alvo=linux-aarch64 ;; \
+		*) echo "zmx: arquitetura $$(uname -m) sem pacote publicado"; exit 1 ;; \
+	esac; \
+	dir=$$(mktemp -d); \
+	trap 'rm -rf "$$dir"' EXIT; \
+	echo "baixando zmx $(ZMX_VERSION) ($$alvo)..."; \
+	curl -fsSL -o "$$dir/zmx.tar.gz" \
+		"https://github.com/neurosnap/zmx/releases/download/v$(ZMX_VERSION)/zmx-$(ZMX_VERSION)-$$alvo.tar.gz" || exit 1; \
+	echo "$(ZMX_SHA256)  $$dir/zmx.tar.gz" | sha256sum -c --quiet - || { \
+		echo "zmx: sha256 não confere, nada foi instalado"; exit 1; }; \
+	tar -xzf "$$dir/zmx.tar.gz" -C "$$dir" || exit 1; \
+	mkdir -p "$(dir $(ZMX_BIN))"; \
+	install -m 755 "$$dir/zmx" "$(ZMX_BIN)"; \
+	echo "zmx $(ZMX_VERSION) instalado em $(ZMX_BIN)"
+
+deps: zmx ## confere as dependências de sistema do GPUI e o Zig do libghostty-vt
 	@missing=""; \
 	for p in wayland-client xkbcommon vulkan x11 fontconfig freetype2; do \
 		pkg-config --exists $$p || missing="$$missing $$p"; \

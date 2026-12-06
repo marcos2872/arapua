@@ -25,12 +25,25 @@ pub fn nome(tab: u64) -> String {
     format!("app-{tab:016x}")
 }
 
-/// Argumentos prepostos ao shell para atrelar a sessão: `zmx attach app-…`.
+/// Argumentos prepostos ao shell para atrelar a sessão: `<zmx> attach app-…`.
 ///
 /// O shell vem depois, resolvido pelo terminal (`05` §2.1: argv extra, sem string de shell).
+/// `None` quando não há `zmx`: a aba abre sem sessão persistente.
 #[must_use]
-pub fn args_attach(tab: u64) -> Vec<OsString> {
-    vec!["attach".into(), nome(tab).into()]
+pub fn args_attach(tab: u64) -> Option<Vec<OsString>> {
+    let binario = client::binario()?;
+
+    Some(args_attach_com(&binario, tab))
+}
+
+/// Igual a [`args_attach`], com o binário já resolvido (o que os testes usam).
+#[must_use]
+pub fn args_attach_com(binario: &std::path::Path, tab: u64) -> Vec<OsString> {
+    vec![
+        binario.as_os_str().to_owned(),
+        "attach".into(),
+        nome(tab).into(),
+    ]
 }
 
 /// O `zmx` está instalado e roda? (respondido uma vez por processo)
@@ -82,7 +95,8 @@ pub fn nomes() -> Result<Vec<String>, Erro> {
 
 #[cfg(test)]
 mod tests {
-    use super::{args_attach, nome, socket_dir};
+    use super::{args_attach_com, nome, socket_dir};
+    use std::path::Path;
 
     #[test]
     fn nome_da_sessao_e_estavel_e_legivel() {
@@ -91,12 +105,13 @@ mod tests {
     }
 
     #[test]
-    fn args_do_attach_sao_argv_sem_shell() {
-        let args = args_attach(2);
+    fn args_do_attach_sao_argv_com_o_binario_na_frente() {
+        let args = args_attach_com(Path::new("/opt/zmx"), 2);
 
-        assert_eq!(args.len(), 2);
-        assert_eq!(args[0], "attach");
-        assert_eq!(args[1], "app-0000000000000002");
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[0], "/opt/zmx");
+        assert_eq!(args[1], "attach");
+        assert_eq!(args[2], "app-0000000000000002");
     }
 
     #[test]
