@@ -82,6 +82,7 @@ name = "arapua"
 version = "0.1.0"
 dependencies = [
  "core-state",
+ "ghostty-vt",
  "git-repo",
  "gpui",
  "terminal",

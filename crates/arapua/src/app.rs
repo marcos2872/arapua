@@ -1146,6 +1146,35 @@ impl Root {
         }
     }
 
+    /// Modificadores do GPUI nos do ghostty (para reportar ao app).
+    fn mouse_mods(modifiers: gpui::Modifiers) -> ghostty_vt::key::Mods {
+        let mut mods = ghostty_vt::key::Mods::empty();
+        mods.set(ghostty_vt::key::Mods::SHIFT, modifiers.shift);
+        mods.set(ghostty_vt::key::Mods::ALT, modifiers.alt);
+        mods.set(ghostty_vt::key::Mods::CTRL, modifiers.control);
+        mods
+    }
+
+    /// Repassa um evento de mouse ao app da aba, quando ele pede mouse.
+    fn forward_mouse(
+        &mut self,
+        pane: PaneId,
+        action: ghostty_vt::mouse::Action,
+        button: Option<ghostty_vt::mouse::Button>,
+        position: gpui::Point<gpui::Pixels>,
+        mods: gpui::Modifiers,
+    ) -> bool {
+        let Some((linha, coluna)) = self.cell_at(pane, position) else {
+            return false;
+        };
+        let Some(tab) = self.state.layout.pane(pane).and_then(|pane| pane.selected) else {
+            return false;
+        };
+
+        self.terminal_for(tab)
+            .mouse(action, button, coluna, linha, Self::mouse_mods(mods))
+    }
+
     /// Célula (linha, coluna) sob uma posição do mouse, no painel dado.
     fn cell_at(&self, pane: PaneId, position: gpui::Point<gpui::Pixels>) -> Option<(u16, u16)> {
         let bounds = *self.pane_bounds.borrow().get(&pane.get())?;
@@ -1228,6 +1257,24 @@ impl Root {
         let pane_id = pane.id;
         let focus = cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
             this.dispatch(Event::FocusPane(pane_id), cx);
+
+            let botao = match event.button {
+                gpui::MouseButton::Left => Some(ghostty_vt::mouse::Button::Left),
+                gpui::MouseButton::Middle => Some(ghostty_vt::mouse::Button::Middle),
+                gpui::MouseButton::Right => Some(ghostty_vt::mouse::Button::Right),
+                _ => None,
+            };
+            if this.forward_mouse(
+                pane_id,
+                ghostty_vt::mouse::Action::Press,
+                botao,
+                event.position,
+                event.modifiers,
+            ) {
+                this.selection = None;
+                return;
+            }
+
             // Clique inicia uma nova seleção (arrastar amplia em on_mouse_move).
             if let Some(cell) = this.cell_at(pane_id, event.position)
                 && let Some(tab) = this.state.layout.pane(pane_id).and_then(|p| p.selected)
@@ -1240,6 +1287,18 @@ impl Root {
             }
         });
         let drag = cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+            if event.pressed_button.is_some()
+                && this.forward_mouse(
+                    pane_id,
+                    ghostty_vt::mouse::Action::Motion,
+                    Some(ghostty_vt::mouse::Button::Left),
+                    event.position,
+                    event.modifiers,
+                )
+            {
+                return;
+            }
+
             if event.pressed_button != Some(gpui::MouseButton::Left) {
                 return;
             }
@@ -1298,6 +1357,20 @@ impl Root {
             .cursor_text()
             .on_mouse_down(gpui::MouseButton::Left, focus)
             .on_mouse_move(drag)
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseUpEvent, _, cx| {
+                    if this.forward_mouse(
+                        pane_id,
+                        ghostty_vt::mouse::Action::Release,
+                        Some(ghostty_vt::mouse::Button::Left),
+                        event.position,
+                        event.modifiers,
+                    ) {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(content)
             .on_scroll_wheel(
                 cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {

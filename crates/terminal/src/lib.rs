@@ -36,6 +36,30 @@ impl Terminal {
         self.session.write(bytes);
     }
 
+    /// Se o app (btop, vim, …) quer receber o mouse.
+    pub fn mouse_tracking(&mut self) -> bool {
+        self.screen.mouse_tracking()
+    }
+
+    /// Envia um evento de mouse para o app, no protocolo que ele pediu.
+    ///
+    /// Devolve `false` quando o app não usa mouse — aí o evento é da seleção da UI.
+    pub fn mouse(
+        &mut self,
+        action: ghostty_vt::mouse::Action,
+        button: Option<ghostty_vt::mouse::Button>,
+        x: u16,
+        y: u16,
+        mods: ghostty_vt::key::Mods,
+    ) -> bool {
+        if !self.screen.send_mouse(action, button, x, y, mods) {
+            return false;
+        }
+        let bytes = self.screen.take_output();
+        self.session.write(&bytes);
+        true
+    }
+
     /// Desloca a viewport no histórico.
     pub fn scroll(&mut self, delta: isize) {
         self.screen.scroll(delta);

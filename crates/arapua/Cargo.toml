@@ -12,6 +12,7 @@ name = "arapua"
 path = "src/main.rs"
 
 [dependencies]
+ghostty-vt = "0.9"
 core-state = { path = "../core-state" }
 git-repo = { path = "../git-repo" }
 terminal = { path = "../terminal" }

@@ -104,6 +104,8 @@ pub struct Grid {
 
 /// Emulador de terminal com a tela atual.
 pub struct Screen {
+    /// Bytes de saída gerados pela UI (mouse) para o shell.
+    pending_output: Vec<u8>,
     terminal: Terminal,
     render_state: RenderState,
     rows: RowIterator,
@@ -131,6 +133,7 @@ impl Screen {
         })?;
 
         Ok(Self {
+            pending_output: Vec::new(),
             terminal,
             render_state: RenderState::new()?,
             rows: RowIterator::new()?,
@@ -140,9 +143,70 @@ impl Screen {
         })
     }
 
+    /// Retira os bytes que a UI precisa mandar para o shell (respostas do mouse).
+    pub fn take_output(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pending_output)
+    }
+
     /// Interpreta o que o shell escreveu.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+    }
+
+    /// Se o app está pedindo eventos de mouse (modos xterm).
+    pub fn mouse_tracking(&self) -> bool {
+        self.terminal.is_mouse_tracking().unwrap_or(false)
+    }
+
+    /// Codifica e escreve um evento de mouse no shell. `false` quando o app não usa mouse.
+    pub fn send_mouse(
+        &mut self,
+        action: ghostty_vt::mouse::Action,
+        button: Option<ghostty_vt::mouse::Button>,
+        x: u16,
+        y: u16,
+        mods: ghostty_vt::key::Mods,
+    ) -> bool {
+        if !self.mouse_tracking() {
+            return false;
+        }
+
+        let (Ok(mut event), Ok(mut encoder)) = (
+            ghostty_vt::mouse::Event::new(),
+            ghostty_vt::mouse::Encoder::new(),
+        ) else {
+            return false;
+        };
+
+        event
+            .set_action(action)
+            .set_button(button)
+            .set_position(ghostty_vt::mouse::Position {
+                x: f32::from(x) + 0.5,
+                y: f32::from(y) + 0.5,
+            })
+            .set_mods(mods);
+
+        encoder.set_options_from_terminal(&self.terminal).set_size(
+            ghostty_vt::mouse::EncoderSize {
+                screen_width: 0,
+                screen_height: 0,
+                cell_width: 1,
+                cell_height: 1,
+                padding_top: 0,
+                padding_bottom: 0,
+                padding_right: 0,
+                padding_left: 0,
+            },
+        );
+
+        let mut bytes = Vec::new();
+        if encoder.encode_to_vec(&event, &mut bytes).is_err() {
+            return false;
+        }
+
+        self.pending_output.extend(bytes);
+        true
     }
 
     /// Desloca a viewport no histórico (positivo desce, negativo sobe).
