@@ -43,8 +43,8 @@ pub const TERMINAL_BG: u32 = 0x0A0A0C;
 pub const TERMINAL_CURSOR: u32 = 0xF2A33C;
 /// Tamanho da fonte monoespaçada do terminal.
 pub const TERMINAL_FONT_SIZE: f32 = 13.0;
-/// Altura da linha do terminal.
-pub const TERMINAL_LINE_HEIGHT: f32 = 18.0;
+/// Altura da linha do terminal, como razão do tamanho da fonte.
+pub const TERMINAL_LINE_RATIO: f32 = 1.4;
 
 /// Largura da sidebar.
 pub const SIDEBAR_WIDTH: f32 = 260.0;

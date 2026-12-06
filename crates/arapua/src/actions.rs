@@ -32,5 +32,9 @@ actions!(
         GrowHeight,
         /// Encolhe o painel na vertical (Ctrl+Alt+-).
         ShrinkHeight,
+        /// Aumenta a fonte do terminal (Ctrl+=).
+        ZoomIn,
+        /// Diminui a fonte do terminal (Ctrl+-).
+        ZoomOut,
     ]
 );

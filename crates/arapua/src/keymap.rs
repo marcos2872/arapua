@@ -8,8 +8,8 @@
 use gpui::{App, KeyBinding};
 
 use crate::actions::{
-    CloseTab, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab, ShrinkWidth,
-    SplitDown, SplitRight,
+    CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
+    ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
 };
 
 /// Registra os atalhos padrão.
@@ -26,10 +26,12 @@ pub fn bind_defaults(cx: &mut App) {
         // O log mostrou que Shift/Alt não chegam no chord: fica só ctrl. O eixo vem do split.
         // O backend Wayland não reporta Shift no chord (testado com log), então não existe
         // binding com ctrl-shift aqui: Ctrl+= e Ctrl+Alt+= cobrem largura e altura.
-        KeyBinding::new("ctrl-=", GrowWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl--", ShrinkWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt-=", GrowWidth, Some(CONTEXT)),
-        KeyBinding::new("ctrl-alt--", ShrinkWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-]", GrowWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-[", ShrinkWidth, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt-=", GrowHeight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-alt--", ShrinkHeight, Some(CONTEXT)),
+        KeyBinding::new("ctrl-=", ZoomIn, Some(CONTEXT)),
+        KeyBinding::new("ctrl--", ZoomOut, Some(CONTEXT)),
     ]);
 }
 
@@ -42,7 +44,14 @@ mod tests {
     /// Os atalhos precisam parsear: `KeyBinding::new` entra em pânico com string inválida.
     #[test]
     fn atalhos_de_resize_parseiam() {
-        for keys in ["ctrl-=", "ctrl--", "ctrl-alt-=", "ctrl-alt--"] {
+        for keys in [
+            "ctrl-alt-]",
+            "ctrl-alt-[",
+            "ctrl-alt-=",
+            "ctrl-alt--",
+            "ctrl-=",
+            "ctrl--",
+        ] {
             gpui::Keystroke::parse(keys).unwrap_or_else(|error| panic!("{keys}: {error:?}"));
         }
     }

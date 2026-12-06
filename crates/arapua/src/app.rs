@@ -20,7 +20,7 @@ use gpui::{
 use crate::{
     actions::{
         CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, PreviousPane, PreviousTab,
-        ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
+        ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
     },
     assets::Assets,
     theme,
@@ -52,6 +52,8 @@ pub struct Root {
     dialog: Option<Dialog>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
+    /// Tamanho da fonte do terminal (Ctrl+= / Ctrl+-).
+    font_size: f32,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
 }
@@ -81,6 +83,7 @@ impl Root {
             focus: cx.focus_handle(),
             dialog: None,
             terminals: HashMap::new(),
+            font_size: theme::TERMINAL_FONT_SIZE,
             dragging: None,
         };
 
@@ -181,30 +184,47 @@ impl Root {
     ///
     /// O eixo vem do próprio split (foi dividido ao lado → largura; abaixo → altura), então o
     /// mesmo par de teclas serve para os dois casos — é o que a pessoa espera ao dividir.
-    fn resize_focused(&mut self, delta: f32, cx: &mut Context<Self>) {
+    fn resize_focused(&mut self, delta: f32, axis: Axis, cx: &mut Context<Self>) {
         let Some(pane) = self.focused_pane() else {
             return;
         };
 
-        if self.state.layout.split_of_pane(pane).is_some() {
-            self.dispatch(Event::AdjustSplit { pane, delta }, cx);
+        match self.state.layout.split_of_pane(pane) {
+            Some((_, split_axis)) if split_axis == axis => {
+                self.dispatch(Event::AdjustSplit { pane, delta }, cx);
+            }
+            _ => {}
         }
     }
 
+    /// Zoom da fonte do terminal (Ctrl+= / Ctrl+-).
+    fn zoom(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.font_size = (self.font_size + delta).clamp(9.0, 22.0);
+        cx.notify();
+    }
+
+    fn on_zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom(1.0, cx);
+    }
+
+    fn on_zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom(-1.0, cx);
+    }
+
     fn on_grow_width(&mut self, _: &GrowWidth, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(0.05, cx);
+        self.resize_focused(0.05, Axis::Horizontal, cx);
     }
 
     fn on_shrink_width(&mut self, _: &ShrinkWidth, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(-0.05, cx);
+        self.resize_focused(-0.05, Axis::Horizontal, cx);
     }
 
     fn on_grow_height(&mut self, _: &GrowHeight, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(0.05, cx);
+        self.resize_focused(0.05, Axis::Vertical, cx);
     }
 
     fn on_shrink_height(&mut self, _: &ShrinkHeight, _: &mut Window, cx: &mut Context<Self>) {
-        self.resize_focused(-0.05, cx);
+        self.resize_focused(-0.05, Axis::Vertical, cx);
     }
 
     /// Arrasta o divisor: converte o movimento do mouse em variação de razão.
@@ -476,6 +496,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_shrink_width))
             .on_action(cx.listener(Self::on_grow_height))
             .on_action(cx.listener(Self::on_shrink_height))
+            .on_action(cx.listener(Self::on_zoom_in))
+            .on_action(cx.listener(Self::on_zoom_out))
             .child(title_bar(
                 props,
                 cx.listener(|this, _, _, cx| {
@@ -1011,7 +1033,7 @@ impl Root {
             Some(tab) => {
                 let terminal = self.terminal_for(tab);
                 let grid = terminal.grid();
-                terminal_view(&grid).into_any_element()
+                terminal_view(&grid, self.font_size).into_any_element()
             }
             None => div()
                 .flex()

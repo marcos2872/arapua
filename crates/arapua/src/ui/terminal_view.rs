@@ -10,7 +10,7 @@ use terminal::{Cell, Grid};
 use crate::theme;
 
 /// Desenha a grade inteira.
-pub fn terminal_view(grid: &Grid) -> impl IntoElement {
+pub fn terminal_view(grid: &Grid, font_size: f32) -> impl IntoElement {
     let mut view = div()
         .flex()
         .flex_col()
@@ -20,17 +20,17 @@ pub fn terminal_view(grid: &Grid) -> impl IntoElement {
         .overflow_hidden()
         .p_2()
         .font_family("monospace")
-        .text_size(px(theme::TERMINAL_FONT_SIZE))
-        .line_height(px(theme::TERMINAL_LINE_HEIGHT));
+        .text_size(px(font_size))
+        .line_height(px(font_size * theme::TERMINAL_LINE_RATIO));
 
     for line in &grid.lines {
-        view = view.child(line_view(line));
+        view = view.child(line_view(line, font_size));
     }
 
     view
 }
 
-fn line_view(cells: &[Cell]) -> Div {
+fn line_view(cells: &[Cell], font_size: f32) -> Div {
     // Célula vazia no fim da linha não precisa desenhar espaço — mas o cursor precisa.
     let mut end = cells.len();
     while end > 0 {
@@ -46,7 +46,7 @@ fn line_view(cells: &[Cell]) -> Div {
         .flex()
         .flex_row()
         .flex_none()
-        .h(px(theme::TERMINAL_LINE_HEIGHT));
+        .h(px(font_size * theme::TERMINAL_LINE_RATIO));
     let mut run = String::new();
     let mut run_style: Option<Style> = None;
 
