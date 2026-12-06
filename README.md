@@ -75,6 +75,19 @@ tecnologia e os riscos estão em
 Sem esses três projetos, este app não existiria. Todo mérito das partes de terminal, renderização e
 sessão é de quem os escreveu; os bugs e as escolhas de produto são deste projeto.
 
+## Contribuindo
+
+O guia está em [`CONTRIBUTING.md`](CONTRIBUTING.md) — o portão é `make check` (fmt + clippy +
+testes), e o roteiro de build em [`docs/dev.md`](docs/dev.md). Participar implica aceitar o
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+
 ## Licença
 
-A definir (o projeto está em desenvolvimento).
+Licenciado sob **MIT ou Apache-2.0**, à sua escolha — é o que o `Cargo.toml` do workspace declara
+(`license = "MIT OR Apache-2.0"`):
+
+- [`LICENSE-MIT`](LICENSE-MIT)
+- [`LICENSE-APACHE`](LICENSE-APACHE)
+
+Toda contribuição enviada é licenciada nos mesmos termos. A licença cobre o código: o nome
+*arapua* e os arquivos de [`branding/`](branding/) não são licenciados para uso como marca.
