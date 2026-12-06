@@ -67,6 +67,29 @@ pub fn cell_metrics(window: &mut Window, font_size: f32) -> CellMetrics {
     }
 }
 
+/// Tempo gasto no preparo e na pintura do canvas, em nanossegundos (só para a aba `dev`).
+pub mod medida {
+    use std::sync::atomic::AtomicU64;
+
+    /// Tempo de `prepaint` acumulado no último quadro.
+    pub static PREPAINT_NS: AtomicU64 = AtomicU64::new(0);
+    /// Tempo de `paint` acumulado no último quadro.
+    pub static PAINT_NS: AtomicU64 = AtomicU64::new(0);
+
+    /// Soma o tempo de um passo e devolve se ele foi gasto.
+    pub fn somar(alvo: &AtomicU64, inicio: std::time::Instant) {
+        alvo.fetch_add(
+            inicio.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Lê e zera um contador.
+    pub fn tirar(alvo: &AtomicU64) -> f32 {
+        alvo.swap(0, std::sync::atomic::Ordering::Relaxed) as f32 / 1e6
+    }
+}
+
 /// Desenha a grade inteira.
 ///
 /// `focused` controla o cursor (terminal nativo some sem foco) e `blink_on` a pisca do app.
@@ -96,12 +119,19 @@ pub fn terminal_view(
         .child(
             canvas(
                 move |bounds, window, _| {
-                    prepaint(
+                    let inicio = std::time::Instant::now();
+                    let pintado = prepaint(
                         &palette, bounds, &grid, font_size, cell, focused, blink_on, selection,
                         window,
-                    )
+                    );
+                    medida::somar(&medida::PREPAINT_NS, inicio);
+                    pintado
                 },
-                move |_, painted, window, cx| paint(painted, px(cell.height), window, cx),
+                move |_, painted, window, cx| {
+                    let inicio = std::time::Instant::now();
+                    paint(painted, px(cell.height), window, cx);
+                    medida::somar(&medida::PAINT_NS, inicio);
+                },
             )
             .size_full(),
         )

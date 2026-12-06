@@ -78,7 +78,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 
-## arapua (binário, 23 testes)
+## arapua (binário, 26 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -92,6 +92,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Sobre: versão e links do repositório | `about::tests::versao_nao_e_vazia`, `about::tests::links_apontam_para_o_repositorio_ou_nao_existem` |
 | Seções de Configurações: rótulo e ordem | `ui::settings::tests::secoes_tem_rotulo_e_ordem_estavel` |
 | Fonte da interface limitada; config antiga sem a chave usa o padrão | `settings::tests::fonte_do_app_e_limitada_ao_intervalo`, `settings::tests::configuracao_antiga_sem_fonte_do_app_usa_o_padrao` |
+| Registro: filtro por nível, teto de 1000 linhas e carimbo `mm:ss.mmm` | `log::tests::{filtro_por_nivel, registro_guarda_o_que_recebe_e_respeita_o_teto, carimbo_em_minutos_segundos_e_milesimos}` |
 | Métrica de emergência segue o ratio do tema | `ui::terminal_view::tests::metrica_de_emergencia_segue_o_ratio_do_tema` |
 
 ## Sem teste (depende de janela/entrada — validado à mão por screenshot)

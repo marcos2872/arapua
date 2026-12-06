@@ -50,6 +50,14 @@ verde.
 - [x] **T256** Persistência em `~/.config/arapua/config.json` (parser tolerante, escrita atômica)
 - [ ] **T257** Idioma da interface (linha existe, desabilitada)
 
+## Fase 3.6 — Desempenho e ferramentas de `dev`
+
+- [x] **T261** Perfil de `dev` com dependências em `opt-level = 3` (quadro de 25 ms para 13,3 ms)
+- [x] **T262** Reflow coalescido: `RESIZE_SETTLE` de 60 ms, sem reflow enquanto o divisor anda
+- [x] **T263** Aba `dev`: liga/desliga fps na barra de status e registro com filtro por nível
+- [x] **T264** Log `quadro lento` com a quebra por etapa (árvore, prepaint, texto, pump, resize)
+- [x] **T265** `ARAPUA_PROFILE=1` e `ARAPUA_UI_DEMO_RESIZE=1` para medir o pior caso sem mouse
+
 ## Fase 4 — Sessões e persistência
 
 - [ ] **T301** `crates/sessions`: attach/cria sessão `zmx`, timeout de 5 s

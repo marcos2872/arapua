@@ -114,15 +114,25 @@ impl Terminal {
         self.screen.scroll_to_bottom();
     }
 
-    /// Redimensiona a PTY e a tela. Tamanho igual não faz nada.
-    pub fn resize(&mut self, cols: u16, rows: u16, cell_width_px: u32, cell_height_px: u32) {
-        if self
+    /// Redimensiona a PTY e a tela. Devolve `false` quando o tamanho já era esse (aí nem ioctl
+    /// nem `SIGWINCH`: é o que evita trabalho por quadro enquanto o divisor é arrastado).
+    pub fn resize(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell_width_px: u32,
+        cell_height_px: u32,
+    ) -> bool {
+        if !self
             .screen
             .resize(cols, rows, cell_width_px, cell_height_px)
         {
-            self.session
-                .resize(cols, rows, cell_width_px, cell_height_px);
+            return false;
         }
+
+        self.session
+            .resize(cols, rows, cell_width_px, cell_height_px);
+        true
     }
 
     /// Consome o que o shell escreveu e atualiza a tela. Devolve `true` se algo mudou.

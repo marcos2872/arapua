@@ -47,14 +47,53 @@ Variáveis de desenvolvimento:
 ARAPUA_UI_DEMO=1 make dev                 # mostra worktree/branch de mentira na barra
 ARAPUA_REPO=/caminho/do/repo make dev     # abre repositórios no boot (separados por ':')
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar para inspecionar
+ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
+ARAPUA_PROFILE=1 make dev                 # imprime o tempo de cada quadro no stderr
 ```
+
+## 2.1 Desempenho: os 60 fps são requisito
+
+O desenho tem que acompanhar a tela; abaixo disso a digitação e o arrasto do divisor ficam
+"grudentos". Duas coisas governam isso, e as duas já estão resolvidas no repositório:
+
+1. **Perfil de build** (`Cargo.toml`). Em `dev`, as dependências compilam com `opt-level = 3`
+   (`[profile.dev.package."*"]`) e o código do app com `opt-level = 1`. Sem isso o GPUI
+   (wgpu/blade/harfbuzz/cosmic-text) roda em modo depuração e **um quadro custa ~25 ms mesmo com
+   a tela vazia** — medido: 40 fps no perfil antigo contra 75 fps (a taxa do monitor) no atual.
+   O primeiro build com essas opções demora alguns minutos; os seguintes são incrementais.
+2. **Reflow coalescido** (`RESIZE_SETTLE`, em `app.rs`). Redimensionar a tela do emulador custa
+   ~26 ms com TUI cheia; com um reflow por coluna intermediária do arrasto o app cai para ~21 fps.
+   O tamanho tem 60 ms para assentar (ou o botão ser solto) antes do reflow.
+
+Para conferir sem mouse, com o arrasto sintético:
+
+```sh
+mktemp /tmp/pintar.sh && cat > /tmp/pintar.sh <<'EOF'
+#!/bin/sh
+exec python3 -c '
+import sys, time
+linhas = ["".join(f"\033[{31 + (x + y) % 7}m{chr(97 + (x + y) % 26)}" for x in range(200)) for y in range(50)]
+while True:
+    sys.stdout.write("\033[H" + "\r\n".join(linhas)); sys.stdout.flush(); time.sleep(0.016)
+'
+EOF
+chmod +x /tmp/pintar.sh
+SHELL=/tmp/pintar.sh ARAPUA_PROFILE=1 ARAPUA_UI_DEMO_RESIZE=1 ./target/debug/arapua 2>&1 \
+  | awk '/MEDIDA/ {print $2}' | sort -n | awk '{v[NR]=$1} END {print "p50", v[int(NR*0.5)], "p99", v[int(NR*0.99)], "max", v[NR]}'
+```
+
+O número do `p50` deve ficar na periodicidade da tela (13,3 ms a 75 Hz, 16,6 ms a 60 Hz) e o
+`p99` no valor de um quadro perdido (26,6 ms). Acima disso há gargalo: veja a aba **dev** das
+configurações, que mostra o fps na barra de status e registra `quadro lento` com a quebra por
+etapa (árvore, prepaint, texto, pump, resize).
 
 O binário fica em `target/debug/arapua` (ou `target/release/arapua`). Variáveis úteis:
 
 ```sh
 WAYLAND_DISPLAY=wayland-1 ./target/debug/arapua   # forçar Wayland
 DISPLAY=:0 ./target/debug/arapua                  # forçar X11
-RUST_LOG=debug ./target/debug/arapua              # log detalhado
+RUST_LOG=debug ./target/debug/arapua              # log do gpui
+ARAPUA_PROFILE=1 ./target/debug/arapua            # tempo de quadro no stderr
 ```
 
 ### Hot reload

@@ -46,11 +46,21 @@ Variáveis de desenvolvimento usadas pelo binário:
 ARAPUA_REPO=/caminho/repo make dev        # abre repositórios no boot (separados por ':')
 ARAPUA_UI_DEMO=1 make dev                 # worktree/branch de mentira na barra de título
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspeção
+ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
+ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
 ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal   # abre a camada de UI para screenshot
 ```
 
 Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo o patch do
 `xattr` e a exigência do Zig 0.17) estão em `docs/dev.md`.
+
+**60 fps é requisito, não meta.** `dev` compila as dependências com `opt-level = 3`
+(`[profile.dev.package."*"]` no `Cargo.toml`): sem isso o GPUI em modo depuração gasta ~25 ms por
+quadro mesmo com a tela vazia. E o reflow do terminal só acontece depois que o tamanho assenta
+(`RESIZE_SETTLE`) — um reflow por coluna do arrasto derruba para ~21 fps. A aba `dev` das
+configurações mostra o fps (de uso; `ocioso` quando parado) e registra `quadro lento` com a quebra
+por etapa; receita de medição em
+`docs/dev.md` (2.1).
 
 ## Arquitetura
 

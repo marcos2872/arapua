@@ -29,6 +29,12 @@ pub struct Palette {
     pub terminal_cursor: u32,
     /// Fundo de texto selecionado.
     pub selection_bg: u32,
+    /// Falha (log de erro, aviso de limite).
+    pub danger: u32,
+    /// Atenção (log de aviso, fps abaixo da meta).
+    pub warning: u32,
+    /// Confirmação (log de sucesso, fps na meta).
+    pub success: u32,
 }
 
 impl Palette {
@@ -45,6 +51,9 @@ impl Palette {
         terminal_bg: 0x0A0A0C,
         terminal_cursor: 0xF2A33C,
         selection_bg: 0x3A4A6B,
+        danger: 0xE5484D,
+        warning: 0xE5A50A,
+        success: 0x46A758,
     };
 
     /// Tema claro, com o âmbar escurecido para manter contraste no texto.
@@ -60,6 +69,9 @@ impl Palette {
         terminal_bg: 0xFBFBFC,
         terminal_cursor: 0xB87400,
         selection_bg: 0xC9D6F2,
+        danger: 0xC42A2F,
+        warning: 0x9A6A00,
+        success: 0x2E7D42,
     };
 }
 

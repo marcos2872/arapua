@@ -24,6 +24,7 @@ use crate::{
         PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
     },
     assets::Assets,
+    log::{self, Filter},
     settings::{Settings, ThemePref},
     theme::{self, Palette},
     ui::{
@@ -44,6 +45,18 @@ use crate::{
 
 /// Intervalo do laço que lê as PTYs: entra direto na latência da digitação.
 const POLL_INTERVAL_MS: u64 = 8;
+/// Espera o tamanho assentar antes de reflowar a tela.
+///
+/// Reflow do emulador custa mais que um quadro com TUI cheia (medido ~26 ms com tela densa): se
+/// cada coluna intermediária do arrasto reflowar, o app cai para ~20 fps. Esperar o tamanho parar
+/// mantém o desenho na taxa da tela e reflowa uma vez só, no fim do movimento.
+const RESIZE_SETTLE: Duration = Duration::from_millis(60);
+/// Janela em que um quadro conta como "de uso" (digitação, arrasto, saída de PTY).
+///
+/// O app só desenha quando algo muda: parado, ele produz poucos quadros por segundo de propósito.
+/// Sem essa janela a medição de fps misturaria "custo de desenho" com "esperando evento" e o
+/// número cairia para ~24 fps com o app ocioso.
+const ACTIVITY_WINDOW: Duration = Duration::from_millis(300);
 /// Pisca do cursor, no ritmo do Ghostty.
 const BLINK_INTERVAL_MS: u64 = 530;
 /// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
@@ -91,6 +104,34 @@ pub struct Root {
     path_draft: String,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
+    /// Último movimento do divisor (para saber se o arrasto ainda está andando).
+    drag_moved_at: Option<std::time::Instant>,
+    /// Filtro do registro na aba `dev`.
+    log_filter: Filter,
+    /// Rolagem do registro.
+    log_scroll: gpui::UniformListScrollHandle,
+    /// Versão do registro no último quadro (para rolar até o fim quando chega linha nova).
+    log_version: u64,
+    /// Instante do quadro anterior (a diferença é o tempo de quadro).
+    last_frame: Option<std::time::Instant>,
+    /// Média móvel do intervalo entre quadros, em ms (0 = ainda sem amostra).
+    frame_ms: f32,
+    /// Quando um quadro lento foi registrado pela última vez (evita encher o log).
+    last_slow_log: Option<std::time::Instant>,
+    /// Tempo do último `pump` das PTYs, em ms.
+    t_pump: f32,
+    /// Tempo do último `apply_pending_sizes`, em ms.
+    t_resize: f32,
+    /// Tempo de montagem da árvore de elementos do último quadro, em ms.
+    t_render: f32,
+    /// Último tamanho de grade pedido por painel (para saber quando ele parou de mudar).
+    last_sizes: Vec<(u64, (u16, u16))>,
+    /// Quando o tamanho pedido mudou pela última vez.
+    sizes_changed_at: Option<std::time::Instant>,
+    /// Último instante com atividade do usuário ou saída de terminal.
+    last_activity: Option<std::time::Instant>,
+    /// O app está ocioso (sem atividade recente) no quadro atual.
+    idle: bool,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -167,10 +208,30 @@ impl Root {
             cell: CellMetrics::estimate(settings.font_size),
             path_draft: String::new(),
             dragging: None,
+            drag_moved_at: None,
+            log_filter: Filter::default(),
+            log_scroll: gpui::UniformListScrollHandle::new(),
+            log_version: log::version(),
+            last_frame: None,
+            frame_ms: 0.0,
+            last_slow_log: None,
+            t_pump: 0.0,
+            t_resize: 0.0,
+            t_render: 0.0,
+            last_sizes: Vec::new(),
+            sizes_changed_at: None,
+            last_activity: None,
+            idle: false,
         };
+
+        crate::log_info!("arapua {VERSION} iniciado");
+        if let Err(error) = &root.settings.save() {
+            crate::log_warn!("configuração não pôde ser gravada: {error}");
+        }
 
         for path in repositories_from_env() {
             let kind = classify(&path);
+            crate::log_info!("abrindo repositório {}", path.display());
             root.dispatch(Event::OpenRepository { path, kind }, cx);
         }
 
@@ -187,11 +248,54 @@ impl Root {
             root.ask_delete(id, cx);
         }
 
+        // Medição: arrasta o divisor de um split sozinho (16 ms por passo), para medir o quadro
+        // de um redimensionamento sem depender de mouse.
+        if std::env::var_os("ARAPUA_UI_DEMO_RESIZE").is_some()
+            && let Some(pane) = root.state.layout.panes().first().map(|pane| pane.id)
+        {
+            root.dispatch(Event::SplitPane(pane, Axis::Horizontal), cx);
+            cx.spawn(async move |this: WeakEntity<Root>, cx| {
+                let mut passo = 0_i32;
+                loop {
+                    // 8 ms: mesmo passo do laço que lê as PTYs, para o próprio gerador não virar
+                    // o teto da taxa de quadros (a tela roda a 60–75 Hz).
+                    cx.background_executor()
+                        .timer(Duration::from_millis(8))
+                        .await;
+
+                    let delta = if (passo / 80) % 2 == 0 { 0.006 } else { -0.006 };
+                    passo += 1;
+
+                    let alive = this
+                        .update(cx, |root, cx| {
+                            // Marca como arrasto "andando": é o mesmo estado de um divisor sob
+                            // o mouse, e é ele que segura o reflow.
+                            root.drag_moved_at = Some(std::time::Instant::now());
+                            root.dispatch(Event::AdjustSplit { pane, delta }, cx);
+                            cx.notify();
+                        })
+                        .is_ok();
+
+                    if !alive {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+
         // Preview de UI: abre uma camada para inspeção por screenshot (`ARAPUA_UI_DEMO_OVERLAY`).
         match std::env::var("ARAPUA_UI_DEMO_OVERLAY").as_deref() {
             Ok("menu") => root.overlay = Some(Overlay::Menu),
             Ok("about") => root.overlay = Some(Overlay::About),
             Ok("settings") => root.open_settings(cx),
+            Ok("dev") => {
+                root.open_settings(cx);
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Dev,
+                    editing_path: false,
+                });
+            }
             Ok("terminal") => {
                 root.overlay = Some(Overlay::Settings {
                     section: Section::Terminal,
@@ -214,8 +318,10 @@ impl Root {
                 let alive = this
                     .update(cx, |root, cx| {
                         root.refresh_blink(cx);
+                        root.refresh_idle(cx);
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
+                        root.refresh_logs(cx);
                         if root.pump_terminals() {
                             cx.notify();
                         }
@@ -232,6 +338,79 @@ impl Root {
         root
     }
 
+    /// Atualiza a média do tempo de quadro (mostrada na barra de status e na aba `dev`).
+    ///
+    /// O app só desenha quando algo muda, então pausas longas (idle) não entram na média: elas
+    /// não dizem nada sobre o custo de um quadro.
+    fn measure_frame(&mut self) {
+        let agora = std::time::Instant::now();
+        // Os tempos por etapa são lidos e zerados a cada quadro, inclusive nos rápidos.
+        let prepaint =
+            crate::ui::terminal_view::medida::tirar(&crate::ui::terminal_view::medida::PREPAINT_NS);
+        let paint =
+            crate::ui::terminal_view::medida::tirar(&crate::ui::terminal_view::medida::PAINT_NS);
+
+        let Some(anterior) = self.last_frame.replace(agora) else {
+            return;
+        };
+
+        let ms = agora.duration_since(anterior).as_secs_f32() * 1000.0;
+
+        // Só quadro de uso conta: sem atividade recente o intervalo é espera, não desenho.
+        let em_uso = self
+            .last_activity
+            .is_some_and(|quando| agora.duration_since(quando) < ACTIVITY_WINDOW);
+        if !em_uso || ms > 100.0 {
+            return;
+        }
+        self.frame_ms = if self.frame_ms == 0.0 {
+            ms
+        } else {
+            self.frame_ms.mul_add(0.85, ms * 0.15)
+        };
+
+        // Acima de 16,7 ms já se perdeu o 60 Hz: fica no registro com a quebra por etapa, que é
+        // o que aponta o gargalo. Uma linha por segundo no máximo, senão vira ruído.
+        const LIMITE_MS: f32 = 16.7;
+        let pode_registrar = self
+            .last_slow_log
+            .is_none_or(|ultimo| agora.duration_since(ultimo) >= Duration::from_millis(1000));
+
+        // Medição sem screenshot: `ARAPUA_PROFILE=1` manda cada quadro no stderr, com a quebra
+        // por etapa (intervalo, árvore, prepaint, texto, pump, resize — todos em ms).
+        if std::env::var_os("ARAPUA_PROFILE").is_some() && ms > 5.0 {
+            eprintln!(
+                "MEDIDA {ms:.2} {:.2} {prepaint:.2} {paint:.2} {:.2} {:.2}",
+                self.t_render, self.t_pump, self.t_resize
+            );
+        }
+
+        if ms > LIMITE_MS && pode_registrar {
+            self.last_slow_log = Some(agora);
+            crate::log_debug!(
+                "quadro lento: {ms:.1} ms · árvore {:.1} · prepaint {prepaint:.1} · texto {paint:.1} · pump {:.1} · resize {:.1} ({} painel(is))",
+                self.t_render,
+                self.t_pump,
+                self.t_resize,
+                self.state.layout.panes().len()
+            );
+        }
+    }
+
+    /// Linhas do registro que o filtro atual deixa passar.
+    fn logs_snapshot(&self) -> Vec<log::Entry> {
+        log::entries(self.log_filter)
+    }
+
+    /// Quadros por segundo derivados do tempo de quadro médio.
+    fn fps(&self) -> f32 {
+        if self.frame_ms <= 0.0 {
+            0.0
+        } else {
+            1000.0 / self.frame_ms
+        }
+    }
+
     /// Paleta em uso: escolha do usuário, com `sistema` seguindo a aparência da janela.
     fn palette(&self) -> &'static Palette {
         match (self.settings.theme, self.appearance) {
@@ -246,8 +425,13 @@ impl Root {
 
     /// Grava as preferências; erro vira aviso na barra de status (nunca panic).
     fn save_settings(&mut self) {
-        if let Err(error) = self.settings.save() {
-            self.state.last_error = Some(format!("não deu para salvar a configuração: {error}"));
+        match self.settings.save() {
+            Ok(()) => crate::log_info!("configuração salva"),
+            Err(error) => {
+                self.state.last_error =
+                    Some(format!("não deu para salvar a configuração: {error}"));
+                crate::log_error!("falha ao salvar a configuração: {error}");
+            }
         }
     }
 
@@ -261,6 +445,43 @@ impl Root {
             if !self.terminals.is_empty() {
                 cx.notify();
             }
+        }
+    }
+
+    /// Atualiza o rótulo de ocioso da barra de status (sem redesenhar à toa).
+    fn refresh_idle(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.show_fps {
+            return;
+        }
+
+        let ocioso = !self
+            .last_activity
+            .is_some_and(|quando| quando.elapsed() < ACTIVITY_WINDOW);
+        if ocioso != self.idle {
+            self.idle = ocioso;
+            cx.notify();
+        }
+    }
+
+    /// Redesenha a aba `dev` quando o registro ganha linha (e rola até o fim).
+    fn refresh_logs(&mut self, cx: &mut Context<Self>) {
+        let versao = log::version();
+        if versao == self.log_version {
+            return;
+        }
+        self.log_version = versao;
+
+        if matches!(
+            self.overlay,
+            Some(Overlay::Settings {
+                section: Section::Dev,
+                ..
+            })
+        ) {
+            // Acompanha o fim da lista: é o `tail -f` que se espera de um registro.
+            self.log_scroll
+                .scroll_to_item(0, gpui::ScrollStrategy::Bottom);
+            cx.notify();
         }
     }
 
@@ -278,10 +499,19 @@ impl Root {
     }
 
     fn pump_terminals(&mut self) -> bool {
-        self.terminals
+        let inicio = std::time::Instant::now();
+        let mudou = self
+            .terminals
             .values_mut()
             .map(terminal::Terminal::pump)
-            .fold(false, |changed, tick| changed | tick)
+            .fold(false, |changed, tick| changed | tick);
+        self.t_pump = inicio.elapsed().as_secs_f32() * 1000.0;
+
+        // Saída de PTY é uso: é o que faz TUI (btop, pi) animar.
+        if mudou {
+            self.last_activity = Some(std::time::Instant::now());
+        }
+        mudou
     }
 
     /// Atualiza o contexto da barra de título com a worktree selecionada.
@@ -328,6 +558,11 @@ impl Root {
                     let palette = *self.palette();
                     terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
                     terminal.set_palette(self.settings.terminal_theme);
+                    crate::log_info!(
+                        "terminal aberto em {}",
+                        cwd.as_ref()
+                            .map_or_else(|| "casa".to_owned(), |dir| dir.display().to_string())
+                    );
                     self.terminals.insert(tab.get(), terminal);
                 }
                 Err(error) => {
@@ -350,7 +585,11 @@ impl Root {
             .flat_map(|pane| pane.tabs.iter().map(|tab| tab.id.get()))
             .collect();
 
+        let antes = self.terminals.len();
         self.terminals.retain(|id, _| live.contains(id));
+        if self.terminals.len() != antes {
+            crate::log_info!("terminal de aba fechada encerrado");
+        }
     }
 
     /// Move o divisor do split do painel focado.
@@ -413,6 +652,8 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.last_activity = Some(std::time::Instant::now());
+
         // Arrasto do divisor da sidebar.
         if let Some(last) = self.sidebar_drag {
             let delta = f32::from(event.position.x - last);
@@ -440,6 +681,7 @@ impl Root {
         };
 
         self.dragging = Some((pane, axis, event.position));
+        self.drag_moved_at = Some(std::time::Instant::now());
 
         if total <= 0.0 {
             return;
@@ -455,18 +697,33 @@ impl Root {
     }
 
     fn on_mouse_up(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.dragging.take().is_some() || self.sidebar_drag.take().is_some() {
+        if self.dragging.take().is_some() {
+            // Soltou o divisor: o tamanho já parou de mudar, então o reflow pode ir agora.
+            self.drag_moved_at = None;
+            self.sizes_changed_at = Some(std::time::Instant::now() - RESIZE_SETTLE);
+            cx.notify();
+        }
+        if self.sidebar_drag.take().is_some() {
             cx.notify();
         }
     }
 
     /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
     fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.last_activity = Some(std::time::Instant::now());
+        let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
 
         while let Some(command) = pending.pop() {
             let follow_up = self.run(command);
             self.dispatch_many(follow_up, cx);
+        }
+
+        // Todo erro do estado vira linha no registro, sem precisar logar em cada `Err`.
+        if let Some(erro) = &self.state.last_error
+            && Some(erro) != erro_antes.as_ref()
+        {
+            crate::log_error!("{erro}");
         }
 
         self.forget_closed_terminals();
@@ -551,6 +808,7 @@ impl Root {
 
     /// Teclas digitadas vão para o terminal da aba focada.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.last_activity = Some(std::time::Instant::now());
         if self.overlay.is_some() {
             self.overlay_key(&event.keystroke, cx);
             return;
@@ -709,6 +967,8 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let inicio_render = std::time::Instant::now();
+        self.measure_frame();
         // A célula é medida na fonte real: é ela que define colunas da PTY, desenho, mouse e
         // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
         self.cell = cell_metrics(window, self.font_size);
@@ -726,7 +986,7 @@ impl Render for Root {
 
         let overlay_element = self.overlay_element(cx);
 
-        div()
+        let elemento = div()
             .flex()
             .flex_col()
             .relative()
@@ -762,9 +1022,12 @@ impl Render for Root {
                 Some(Overlay::Settings { .. }) => self.settings_view(cx),
                 _ => self.content(cx).into_any_element(),
             })
-            .child(status_bar(&palette, self.status_line()))
+            .child(status_bar(&palette, self.status_line(), self.fps_line()))
             // `deferred` garante que a camada modal pinte por cima da sidebar e do painel.
-            .children(overlay_element.map(gpui::deferred))
+            .children(overlay_element.map(gpui::deferred));
+
+        self.t_render = inicio_render.elapsed().as_secs_f32() * 1000.0;
+        elemento
     }
 }
 
@@ -783,6 +1046,32 @@ impl Root {
             .sum::<usize>();
 
         format!("em desenvolvimento · {panes} painel(is) · {worktrees} worktree(s)").into()
+    }
+
+    /// Texto de fps da barra de status (vazio quando a opção está desligada ou sem mediana).
+    fn fps_line(&self) -> Option<(String, u32)> {
+        if !self.settings.show_fps {
+            return None;
+        }
+
+        // Sem medição ainda, ou parado: não há taxa para mostrar (e mostrar 24 fps aqui seria
+        // mentira — parado o app desenha de propósito só quando algo muda).
+        if self.frame_ms <= 0.0 || self.idle {
+            let texto = if self.idle { "ocioso" } else { "medindo…" };
+            return Some((texto.to_owned(), self.palette().text_muted));
+        }
+
+        let fps = self.fps();
+        let palette = self.palette();
+        let cor = if fps >= 55.0 {
+            palette.success
+        } else if fps >= 30.0 {
+            palette.warning
+        } else {
+            palette.danger
+        };
+
+        Some((format!("{fps:.0} fps · {:.1} ms", self.frame_ms), cor))
     }
 
     /// A camada modal aberta, pronta para ser o último filho do `render`.
@@ -1015,6 +1304,23 @@ impl Root {
                 }
                 cx.notify();
             }
+            SettingsAction::ShowFps(show) => {
+                self.settings.show_fps = show;
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::LogFilter(filter) => {
+                self.log_filter = filter;
+                // Filtro novo muda a lista: volta para o fim, onde estão as linhas recentes.
+                self.log_scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Bottom);
+                cx.notify();
+            }
+            SettingsAction::ClearLog => {
+                log::clear();
+                self.log_version = log::version();
+                cx.notify();
+            }
         }
     }
 
@@ -1040,6 +1346,10 @@ impl Root {
                 app_font_size: self.settings.app_font_size,
                 default_path: &self.path_draft,
                 editing_path: editing,
+                show_fps: self.settings.show_fps,
+                log_filter: self.log_filter,
+                logs: &self.logs_snapshot(),
+                log_scroll: &self.log_scroll,
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -1572,6 +1882,13 @@ impl Root {
     /// Os dois precisam ter o mesmo tamanho: TUIs (pi, lazydocker, btop) desenham com
     /// posicionamento absoluto e qualquer divergência quebra as molduras.
     fn apply_pending_sizes(&mut self) {
+        let inicio = std::time::Instant::now();
+        self.redimensionar_paineis();
+        self.t_resize = inicio.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    /// Corpo do `apply_pending_sizes`, separado para medir o custo inteiro.
+    fn redimensionar_paineis(&mut self) {
         if self.pane_bounds.borrow().is_empty() {
             return;
         }
@@ -1596,6 +1913,30 @@ impl Root {
             })
             .collect();
 
+        // O tamanho mudou? Marca a hora; o reflow só acontece depois que ele assenta.
+        let agora = std::time::Instant::now();
+        if sizes != self.last_sizes {
+            self.last_sizes = sizes.clone();
+            self.sizes_changed_at = Some(agora);
+        }
+
+        // Divisor ainda em movimento: reflowar a cada passo trava o arrasto (medido: ~26 ms por
+        // reflow com TUI cheia). Parou de mover — solto ou não — pode reflowar.
+        let movendo = self
+            .drag_moved_at
+            .is_some_and(|quando| agora.duration_since(quando) < RESIZE_SETTLE);
+        if movendo {
+            return;
+        }
+
+        // Janela (ou tecla de redimensionar) ainda em movimento: espera parar.
+        if self
+            .sizes_changed_at
+            .is_some_and(|quando| agora.duration_since(quando) < RESIZE_SETTLE)
+        {
+            return;
+        }
+
         for pane in self.state.layout.panes() {
             let Some((cols, rows)) = sizes
                 .iter()
@@ -1608,7 +1949,13 @@ impl Root {
             for tab in &pane.tabs {
                 if let Some(terminal) = self.terminals.get_mut(&tab.id.get()) {
                     // Tamanho igual não faz nada (nem ioctl na PTY, nem SIGWINCH no shell).
-                    terminal.resize(cols, rows, cell_width_px, cell_height_px);
+                    if terminal.resize(cols, rows, cell_width_px, cell_height_px) {
+                        crate::log_debug!(
+                            "pty {}x{} (célula {cell_width_px}x{cell_height_px} px)",
+                            cols,
+                            rows
+                        );
+                    }
                 }
             }
         }
