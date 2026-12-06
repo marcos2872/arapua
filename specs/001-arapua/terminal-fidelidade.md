@@ -37,6 +37,17 @@ desenhamos. O nosso código é adaptador, não emulador.
 7. **Mouse/OSC**: traduzir eventos de mouse para sequências xterm quando o app pedir; OSC 52 liga
    no clipboard do sistema.
 
+## Estado
+
+- [x] 1. Atributos completos + paleta + default fg/bg (`07a1280`)
+- [x] 2. Fonte com fallback de emoji/símbolos (`e984b92`)
+- [x] 3. Cursor nativo (forma, pisca, foco) (`de025de`)
+- [x] 4. Scrollback e volta ao fim ao digitar (`02860b8`)
+- [x] 5. Seleção, copiar e colar (`0ec8bc4`)
+- [x] 6a. Mouse repassado ao app quando ele pede (`954654a`)
+- [x] 6b. OSC 52: clipboard do app para o sistema (`ded7185`)
+- [ ] 6c. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
+
 ## Ordem de execução
 
 Cada passo fecha com teste (na crate `terminal`, quando possível) + `make check` + validação visual
