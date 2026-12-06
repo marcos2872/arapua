@@ -83,6 +83,16 @@ pub fn section_header(
         )
 }
 
+/// Rótulo de um grupo dentro do repositório (fixadas, arquivadas).
+pub fn bucket_label(text: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .px_2()
+        .pt_1()
+        .text_xs()
+        .text_color(rgb(theme::TEXT_MUTED))
+        .child(text.into())
+}
+
 /// Estado vazio da sidebar.
 pub fn empty_state(message: impl Into<SharedString>) -> impl IntoElement {
     div()

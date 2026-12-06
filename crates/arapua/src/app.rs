@@ -27,7 +27,7 @@ use crate::{
     ui::{
         dialog::{DialogProps, dialog},
         icon::IconName,
-        icon_button::icon_button,
+        icon_button::{icon_button, icon_button_tinted},
         sidebar,
         status_bar::status_bar,
         tab::tab,
@@ -67,6 +67,8 @@ enum Dialog {
         name: String,
         is_git: bool,
     },
+    /// Nome da branch da worktree nova (campo de texto).
+    NewWorktree { repository: RepoId, name: String },
 }
 
 impl Root {
@@ -340,6 +342,7 @@ impl Root {
     /// Teclas digitadas vão para o terminal da aba focada.
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
+            self.dialog_key(&event.keystroke, cx);
             return;
         }
 
@@ -353,6 +356,37 @@ impl Root {
 
         self.terminal_for(tab).write(&bytes);
         cx.notify();
+    }
+
+    /// Trata uma tecla enquanto um diálogo está aberto.
+    fn dialog_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        match keystroke.key.as_str() {
+            "escape" => self.close_dialog(cx),
+            "enter" => match self.dialog {
+                Some(Dialog::NewWorktree { .. }) => self.confirm_new_worktree(cx),
+                Some(Dialog::DeleteWorktree { id, .. }) => self.confirm_delete(id, cx),
+                Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
+                None => {}
+            },
+            "backspace" => {
+                if let Some(Dialog::NewWorktree { name, .. }) = &mut self.dialog {
+                    name.pop();
+                    cx.notify();
+                }
+            }
+            _ => {
+                if let Some(Dialog::NewWorktree { name, .. }) = &mut self.dialog {
+                    let typed = keystroke.key_char.clone().or_else(|| {
+                        (keystroke.key.chars().count() == 1).then(|| keystroke.key.clone())
+                    });
+
+                    if let Some(typed) = typed {
+                        name.push_str(&typed);
+                        cx.notify();
+                    }
+                }
+            }
+        }
     }
 
     fn focused_tab(&self) -> Option<TabId> {
@@ -488,6 +522,18 @@ impl Root {
                     .into_any_element(),
                 )
             }
+            Dialog::NewWorktree { name, .. } => {
+                let message = format!("branch: {name}▏");
+
+                Some(
+                    dialog(
+                        DialogProps::new("nova worktree", &message, "Criar"),
+                        cx.listener(|this, _, _, cx| this.confirm_new_worktree(cx)),
+                        cx.listener(|this, _, _, cx| this.close_dialog(cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
             Dialog::RemoveRepository { id, name, is_git } => {
                 let id = *id;
                 let message = if *is_git {
@@ -519,6 +565,23 @@ impl Root {
             is_git: repo.kind == RepoKind::Git,
         });
         cx.notify();
+    }
+
+    fn confirm_new_worktree(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::NewWorktree { repository, name }) = self.dialog.clone() else {
+            return;
+        };
+
+        let name = name.trim().to_owned();
+        self.dialog = None;
+
+        if name.is_empty() {
+            self.state.last_error = Some("a branch precisa de um nome".to_owned());
+            cx.notify();
+            return;
+        }
+
+        self.create_worktree_named(repository, name, cx);
     }
 
     fn confirm_remove_repository(&mut self, id: RepoId, cx: &mut Context<Self>) {
@@ -555,8 +618,36 @@ impl Root {
         self.dispatch(Event::DeleteWorktree(id), cx);
     }
 
-    /// Modo rápido (`03` §2.1): nome `<adjetivo>-<animal>` e base = branch padrão do repo.
+    /// Abre o diálogo de nova worktree, com nome sugerido no formato `<adjetivo>-<animal>`.
     fn create_worktree(&mut self, repository: RepoId, cx: &mut Context<Self>) {
+        if !self
+            .state
+            .repositories
+            .iter()
+            .any(|repo| repo.id == repository)
+        {
+            return;
+        }
+
+        // O nome sugerido vem do modo rápido (`03` §2.1); o usuário edita antes de criar.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+
+        self.dialog = Some(Dialog::NewWorktree {
+            repository,
+            name: core_state::worktree_name(seed),
+        });
+        cx.notify();
+    }
+
+    /// Cria a worktree com o nome já escolhido.
+    fn create_worktree_named(
+        &mut self,
+        repository: RepoId,
+        branch: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(repo) = self
             .state
             .repositories
@@ -567,16 +658,13 @@ impl Root {
         };
 
         let base = git_repo::default_branch(&repo.path).unwrap_or_else(|_| "HEAD".to_owned());
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-        let name = core_state::worktree_name(seed);
-        let path = worktrees_base_directory().join(&repo.name).join(&name);
+        let directory = branch.replace('/', "-");
+        let path = worktrees_base_directory().join(&repo.name).join(directory);
 
         self.dispatch(
-            Event::CreateWorktreeFast {
+            Event::CreateWorktree {
                 repository,
-                seed,
+                branch,
                 path,
                 base,
             },
@@ -634,13 +722,35 @@ impl Root {
             );
 
             for bucket in [Bucket::Pinned, Bucket::Active, Bucket::Archived] {
+                let count = repository.by_bucket(bucket).count();
+
+                // Rótulo só nos grupos que precisam de nome (e nada de grupo vazio).
+                let label = match bucket {
+                    Bucket::Pinned => Some("fixadas"),
+                    Bucket::Archived => Some("arquivadas"),
+                    Bucket::Active => None,
+                };
+
+                if let Some(label) = label.filter(|_| count > 0) {
+                    sections.push(sidebar::bucket_label(label).into_any_element());
+                }
+
                 for worktree in repository.by_bucket(bucket) {
                     let id = worktree.id;
                     let pinned = worktree.pinned;
                     let archived = worktree.archived;
                     let selected = self.state.selected_worktree == Some(id);
 
-                    let actions = vec![
+                    let pin_button = if pinned {
+                        icon_button_tinted(
+                            gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
+                            IconName::Pin,
+                            rgb(theme::ACCENT),
+                            cx.listener(move |this, _, _, cx| {
+                                this.dispatch(Event::TogglePin(id), cx);
+                            }),
+                        )
+                    } else {
                         icon_button(
                             gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
                             IconName::Pin,
@@ -648,10 +758,20 @@ impl Root {
                                 this.dispatch(Event::TogglePin(id), cx);
                             }),
                         )
-                        .into_any_element(),
+                    };
+
+                    // Arquivada mostra a ação contrária (desarquivar).
+                    let archive_icon = if archived {
+                        IconName::Restore
+                    } else {
+                        IconName::Archive
+                    };
+
+                    let actions = vec![
+                        pin_button.into_any_element(),
                         icon_button(
                             gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
-                            IconName::Archive,
+                            archive_icon,
                             cx.listener(move |this, _, _, cx| {
                                 this.dispatch(
                                     Event::SetArchived {
@@ -671,10 +791,15 @@ impl Root {
                         .into_any_element(),
                     ];
 
-                    let detail = if repository.kind == RepoKind::Folder {
-                        "pasta".to_owned()
+                    let detail = match repository.kind {
+                        RepoKind::Folder => "pasta".to_owned(),
+                        RepoKind::Git => worktree.detail(),
+                    };
+
+                    let detail = if archived {
+                        format!("{detail} · arquivada")
                     } else {
-                        worktree.detail()
+                        detail
                     };
 
                     sections.push(
@@ -690,8 +815,6 @@ impl Root {
                         )
                         .into_any_element(),
                     );
-
-                    let _ = pinned;
                 }
             }
         }
@@ -814,14 +937,14 @@ impl Root {
                 }),
             ),
             icon_button(
-                "pane-split-right",
+                gpui::ElementId::Name(format!("pane-split-right-{}", pane_id.get()).into()),
                 IconName::SplitRight,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
                 }),
             ),
             icon_button(
-                "pane-split-down",
+                gpui::ElementId::Name(format!("pane-split-down-{}", pane_id.get()).into()),
                 IconName::SplitDown,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);

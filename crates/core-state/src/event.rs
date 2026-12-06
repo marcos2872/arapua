@@ -52,12 +52,12 @@ pub enum Event {
         /// Novo estado.
         archived: bool,
     },
-    /// Cria uma worktree no modo rápido (`<adjetivo>-<animal>`) a partir da branch padrão.
-    CreateWorktreeFast {
+    /// Cria uma worktree com a branch pedida, a partir da ref base.
+    CreateWorktree {
         /// Repositório dono.
         repository: RepoId,
-        /// Seed do nome automático.
-        seed: u64,
+        /// Branch nova (nome escolhido pelo usuário).
+        branch: String,
         /// Diretório para a worktree nova (calculado por quem chamou).
         path: PathBuf,
         /// Ref base.
@@ -228,12 +228,11 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                 found.archived = archived;
             }
         }
-        Event::CreateWorktreeFast {
+        Event::CreateWorktree {
             repository,
-            seed,
+            branch,
             path,
             base,
-            ..
         } => {
             let Some(repo) = state.repositories.iter().find(|repo| repo.id == repository) else {
                 return Vec::new();
@@ -244,7 +243,10 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
                 return Vec::new();
             }
 
-            let branch = crate::names::worktree_name(seed);
+            if branch.trim().is_empty() {
+                state.last_error = Some("a branch precisa de um nome".to_owned());
+                return Vec::new();
+            }
 
             return vec![Command::CreateWorktree {
                 repository,
@@ -667,15 +669,14 @@ mod tests {
     }
 
     #[test]
-    fn criar_rapido_emite_comando_com_nome_gerado() {
+    fn criar_worktree_emite_comando_com_a_branch_pedida() {
         let (mut state, repository, _) = com_worktrees();
-        let seed = 7;
 
         let commands = update(
             &mut state,
-            Event::CreateWorktreeFast {
+            Event::CreateWorktree {
                 repository,
-                seed,
+                branch: "feature/nova".to_owned(),
                 path: PathBuf::from("/tmp/novo"),
                 base: "main".to_owned(),
             },
@@ -689,7 +690,7 @@ mod tests {
                 root,
                 ..
             } => {
-                assert_eq!(branch, &crate::worktree_name(seed));
+                assert_eq!(branch, "feature/nova");
                 assert_eq!(base, "main");
                 assert_eq!(path, &PathBuf::from("/tmp/novo"));
                 assert_eq!(root, &PathBuf::from("/tmp/api"));
@@ -776,9 +777,9 @@ mod tests {
 
         let commands = update(
             &mut state,
-            Event::CreateWorktreeFast {
+            Event::CreateWorktree {
                 repository,
-                seed: 1,
+                branch: "feature/nova".to_owned(),
                 path: PathBuf::from("/tmp/x"),
                 base: "main".to_owned(),
             },

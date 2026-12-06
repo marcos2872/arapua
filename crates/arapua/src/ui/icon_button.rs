@@ -16,6 +16,16 @@ pub fn icon_button(
     name: IconName,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    icon_button_tinted(id, name, rgb(theme::TEXT_MUTED), on_click)
+}
+
+/// Igual ao `icon_button`, com a cor do ícone explícita (estado ativo, por exemplo).
+pub fn icon_button_tinted(
+    id: impl Into<ElementId>,
+    name: IconName,
+    color: gpui::Rgba,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -23,14 +33,14 @@ pub fn icon_button(
         .justify_center()
         .size(px(theme::CONTROL_SIZE))
         .rounded(px(theme::RADIUS_SM))
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(color)
         .hover(|style| {
             style
                 .bg(rgb(theme::SURFACE_HOVER))
                 .text_color(rgb(theme::TEXT))
         })
         .cursor_pointer()
-        .child(icon(name, theme::ICON_SIZE, rgb(theme::TEXT_MUTED)))
+        .child(icon(name, theme::ICON_SIZE, color))
         // O botão consome o mousedown para a barra de título não arrastar a janela ao clicar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(on_click)
