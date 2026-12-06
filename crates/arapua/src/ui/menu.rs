@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::{
+    keymap::{Shortcut, Shortcuts},
     theme::{self, Palette},
     ui::icon::{IconName, icon},
 };
@@ -30,6 +31,7 @@ pub enum MenuAction {
 pub fn menu(
     palette: &Palette,
     sidebar_visible: bool,
+    shortcuts: &Shortcuts,
     on_action: impl Fn(MenuAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     use std::rc::Rc;
@@ -58,7 +60,8 @@ pub fn menu(
         "menu-settings",
         IconName::Cog,
         "Configurações",
-        Some("ctrl-,"),
+        // O atalho vem do mapa: pode ter sido trocado em Configurações.
+        Some(shortcuts.chord(Shortcut::OpenSettings)),
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::Settings, window, cx)
@@ -108,7 +111,7 @@ fn item(
     key: &'static str,
     icon_name: IconName,
     label: &'static str,
-    hint: Option<&'static str>,
+    hint: Option<&str>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let mut row = div()
@@ -133,7 +136,7 @@ fn item(
             div()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
-                .child(hint),
+                .child(hint.to_owned()),
         );
     }
 

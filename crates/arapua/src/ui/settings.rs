@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::{
+    keymap::{Shortcut, Shortcuts},
     log::{Entry, Filter, Level},
     settings::{
         APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_MIN, TerminalTheme,
@@ -28,6 +29,8 @@ pub enum Section {
     /// Idioma e tema.
     #[default]
     Geral,
+    /// Atalhos de teclado.
+    Atalhos,
     /// Paleta, fonte e caminho do terminal.
     Terminal,
     /// Ferramentas de desenvolvimento: medição de quadro e registro de eventos.
@@ -36,13 +39,14 @@ pub enum Section {
 
 impl Section {
     /// Todas as seções, na ordem da navegação.
-    pub const ALL: [Self; 3] = [Self::Geral, Self::Terminal, Self::Dev];
+    pub const ALL: [Self; 4] = [Self::Geral, Self::Atalhos, Self::Terminal, Self::Dev];
 
     /// Rótulo na navegação.
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::Geral => "geral",
+            Self::Atalhos => "atalhos",
             Self::Terminal => "terminal",
             Self::Dev => "dev",
         }
@@ -72,6 +76,12 @@ pub enum SettingsAction {
     LogFilter(Filter),
     /// Apaga o registro.
     ClearLog,
+    /// Espera a combinação de teclas do atalho.
+    CaptureShortcut(Shortcut),
+    /// Volta o atalho ao padrão.
+    ResetShortcut(Shortcut),
+    /// Volta todos os atalhos ao padrão.
+    ResetShortcuts,
 }
 
 /// Estado da tela, pronto para desenhar.
@@ -99,6 +109,10 @@ pub struct SettingsProps<'a> {
     pub logs: &'a [Entry],
     /// Handle de rolagem do registro.
     pub log_scroll: &'a gpui::UniformListScrollHandle,
+    /// Chord de cada atalho.
+    pub shortcuts: &'a Shortcuts,
+    /// Atalho esperando a combinação.
+    pub capturing: Option<Shortcut>,
 }
 
 /// Desenha a tela inteira (sem barra de título nem de status: quem monta é o `Root`).
@@ -161,6 +175,8 @@ pub fn settings_screen(
 /// Coluna da esquerda: a seção aberta.
 fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> AnyElement {
     let mut column = div()
+        .id(ElementId::Name("settings-content".into()))
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .flex_1()
@@ -236,6 +252,80 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 )
                 .into_any_element(),
                 Some("barra, sidebar e esta tela (o terminal tem a fonte dele)"),
+            ));
+        }
+        Section::Atalhos => {
+            column = column
+                .child(section_title(palette, Section::Atalhos))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child("clique no atalho para trocar; Backspace volta ao padrão"),
+                );
+
+            for shortcut in Shortcut::ALL {
+                let capturing = props.capturing == Some(shortcut);
+                let chord = if capturing {
+                    "gravando…".to_owned()
+                } else {
+                    props.shortcuts.chord(shortcut).to_owned()
+                };
+
+                let edit = {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::CaptureShortcut(shortcut), window, cx)
+                    }
+                };
+                let reset = {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::ResetShortcut(shortcut), window, cx)
+                    }
+                };
+
+                let control = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(choice(
+                        palette,
+                        format!("atalho-{}", shortcut.name()),
+                        chord,
+                        capturing,
+                        edit,
+                    ))
+                    .child(choice(
+                        palette,
+                        format!("atalho-padrao-{}", shortcut.name()),
+                        "padrão",
+                        false,
+                        reset,
+                    ));
+
+                column = column.child(row(
+                    palette,
+                    shortcut.name(),
+                    shortcut.label(),
+                    control.into_any_element(),
+                    capturing.then_some("aperte a combinação: Esc cancela"),
+                ));
+            }
+
+            let restore = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::ResetShortcuts, window, cx)
+                }
+            };
+            column = column.child(choice(
+                palette,
+                "atalho-restaurar-todos",
+                "restaurar todos",
+                false,
+                restore,
             ));
         }
         Section::Terminal => {
@@ -665,12 +755,13 @@ fn segmented(key: &'static str) -> Stateful<Div> {
 fn choice(
     palette: &Palette,
     key: impl Into<gpui::SharedString>,
-    label: &'static str,
+    label: impl Into<gpui::SharedString>,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = *palette;
     let key: gpui::SharedString = key.into();
+    let label: gpui::SharedString = label.into();
 
     div()
         .id(ElementId::Name(format!("choice-{key}").into()))
@@ -833,7 +924,7 @@ fn field(
 /// Botão de ícone da tela (voltar).
 fn icon_button(
     palette: &Palette,
-    key: &'static str,
+    key: &str,
     name: IconName,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -860,7 +951,7 @@ mod tests {
     fn secoes_tem_rotulo_e_ordem_estavel() {
         assert_eq!(
             Section::ALL.map(Section::label),
-            ["geral", "terminal", "dev"]
+            ["geral", "atalhos", "terminal", "dev"]
         );
         assert_eq!(Section::default(), Section::Geral);
     }

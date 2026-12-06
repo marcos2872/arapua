@@ -38,5 +38,9 @@ actions!(
         ZoomOut,
         /// Abre a tela de Configurações (Ctrl+,).
         OpenSettings,
+        /// Copia a seleção do terminal (Ctrl+Shift+C).
+        CopySelection,
+        /// Cola no terminal (Ctrl+Shift+V).
+        PasteClipboard,
     ]
 );

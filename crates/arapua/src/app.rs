@@ -20,10 +20,12 @@ use gpui::{
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
-        CloseTab, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings, PreviousPane,
-        PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
+        CloseTab, CopySelection, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings,
+        PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown,
+        SplitRight, ZoomIn, ZoomOut,
     },
     assets::Assets,
+    keymap::{self, Shortcut},
     log::{self, Filter},
     settings::{Settings, ThemePref},
     theme::{self, Palette},
@@ -31,7 +33,7 @@ use crate::{
         about::{AboutProps, about},
         dialog::{DialogProps, dialog},
         icon::IconName,
-        icon_button::{icon_button, icon_button_tinted},
+        icon_button::{icon_button, icon_button_tinted, icon_button_with_hint},
         menu::{MenuAction, menu},
         settings::{Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
@@ -61,8 +63,6 @@ const ACTIVITY_WINDOW: Duration = Duration::from_millis(300);
 const BLINK_INTERVAL_MS: u64 = 530;
 /// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
 const MAX_WHEEL_STEPS: isize = 12;
-/// Chords que são atalho do app (ver `keymap.rs`): não podem vazar para o shell.
-const APP_SHORTCUTS: [&str; 4] = ["t", "w", "d", "tab"];
 
 /// View raiz da janela principal.
 pub struct Root {
@@ -149,6 +149,8 @@ enum Overlay {
         section: Section,
         /// Campo do caminho padrão em edição.
         editing_path: bool,
+        /// Atalho esperando a combinação; com um aberto, nenhum binding vale.
+        capturing: Option<Shortcut>,
     },
 }
 
@@ -294,12 +296,22 @@ impl Root {
                 root.overlay = Some(Overlay::Settings {
                     section: Section::Dev,
                     editing_path: false,
+                    capturing: None,
+                });
+            }
+            Ok("shortcuts") => {
+                root.open_settings(cx);
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Atalhos,
+                    editing_path: false,
+                    capturing: None,
                 });
             }
             Ok("terminal") => {
                 root.overlay = Some(Overlay::Settings {
                     section: Section::Terminal,
                     editing_path: false,
+                    capturing: None,
                 })
             }
             _ => {}
@@ -621,6 +633,14 @@ impl Root {
         self.open_settings(cx);
     }
 
+    fn on_copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+
+    fn on_paste_clipboard(&mut self, _: &PasteClipboard, _: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(cx);
+    }
+
     fn on_zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
         self.zoom(1.0, cx);
     }
@@ -814,9 +834,14 @@ impl Root {
             return;
         }
 
+        // Chord que é atalho do app não vaza para o shell: o keymap já despachou a ação.
+        let keystroke = &event.keystroke;
+        if keymap::resolve(keystroke, &self.settings.shortcuts).is_some() {
+            return;
+        }
+
         // Copiar/colar do terminal. O backend não reporta Shift, então aceitamos também Ctrl+C
         // quando há seleção (sem seleção, Ctrl+C continua indo para o shell como SIGINT).
-        let keystroke = &event.keystroke;
         if keystroke.modifiers.control {
             match keystroke.key.as_str() {
                 "c" if keystroke.modifiers.shift || self.has_selection() => {
@@ -829,11 +854,6 @@ impl Root {
                 }
                 _ => {}
             }
-        }
-
-        // Chord que é atalho do app não vaza para o shell (mesma lista de `keymap.rs`).
-        if keystroke.modifiers.control && APP_SHORTCUTS.contains(&keystroke.key.as_str()) {
-            return;
         }
 
         let Some(tab) = self.focused_tab() else {
@@ -854,6 +874,13 @@ impl Root {
 
     /// Trata uma tecla enquanto uma camada modal está aberta.
     fn overlay_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if let Some(Overlay::Settings { capturing, .. }) = &self.overlay
+            && let Some(shortcut) = *capturing
+        {
+            self.capture_key(shortcut, keystroke, cx);
+            return;
+        }
+
         if let Some(Overlay::Settings { editing_path, .. }) = &self.overlay {
             if !*editing_path {
                 if keystroke.key == "escape" {
@@ -1013,6 +1040,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_zoom_in))
             .on_action(cx.listener(Self::on_zoom_out))
+            .on_action(cx.listener(Self::on_copy_selection))
+            .on_action(cx.listener(Self::on_paste_clipboard))
             .child(title_bar(
                 &palette,
                 props,
@@ -1083,10 +1112,15 @@ impl Root {
                 let weak = cx.weak_entity();
                 let sidebar_visible = self.sidebar_visible;
                 Some(
-                    menu(&palette, sidebar_visible, move |action, _, cx| {
-                        weak.update(cx, |root, cx| root.on_menu_action(action, cx))
-                            .ok();
-                    })
+                    menu(
+                        &palette,
+                        sidebar_visible,
+                        &self.settings.shortcuts,
+                        move |action, _, cx| {
+                            weak.update(cx, |root, cx| root.on_menu_action(action, cx))
+                                .ok();
+                        },
+                    )
                     .into_any_element(),
                 )
             }
@@ -1237,15 +1271,85 @@ impl Root {
         self.overlay = Some(Overlay::Settings {
             section: Section::default(),
             editing_path: false,
+            capturing: None,
         });
         cx.notify();
     }
 
     /// Fecha a camada modal aberta.
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
-        if self.overlay.is_some() {
-            self.overlay = None;
-            cx.notify();
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+
+        // Fechar no meio da captura não pode deixar o app sem atalho nenhum.
+        let capturing = matches!(
+            overlay,
+            Overlay::Settings {
+                capturing: Some(_),
+                ..
+            }
+        );
+        self.overlay = None;
+        if capturing {
+            keymap::apply(cx, &self.settings.shortcuts);
+        }
+        cx.notify();
+    }
+
+    /// Espera a combinação do atalho. Os bindings ficam zerados enquanto isso: senão a tecla
+    /// apertada dispararia a ação antiga (Ctrl+T criaria uma aba em vez de virar atalho).
+    fn start_capture(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
+        cx.clear_key_bindings();
+        if let Some(Overlay::Settings { capturing, .. }) = &mut self.overlay {
+            *capturing = Some(shortcut);
+        }
+        cx.notify();
+    }
+
+    /// Sai da captura e devolve os atalhos ao keymap.
+    fn end_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(Overlay::Settings { capturing, .. }) = &mut self.overlay {
+            *capturing = None;
+        }
+        keymap::apply(cx, &self.settings.shortcuts);
+        cx.notify();
+    }
+
+    /// Tecla apertada durante a captura: Esc cancela, Backspace volta ao padrão, o resto vira chord.
+    fn capture_key(
+        &mut self,
+        shortcut: Shortcut,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) {
+        match keystroke.key.as_str() {
+            "escape" => self.end_capture(cx),
+            "backspace" => {
+                self.settings.shortcuts.reset(shortcut);
+                self.save_settings();
+                self.end_capture(cx);
+            }
+            _ => {
+                let chord = keystroke.unparse();
+
+                if !keymap::usable(&chord) {
+                    self.state.last_error = Some("o atalho precisa de Ctrl ou Alt".to_owned());
+                    cx.notify();
+                    return;
+                }
+
+                if let Some(owner) = self.settings.shortcuts.owner(shortcut, &chord) {
+                    self.state.last_error =
+                        Some(format!("{chord} já é o atalho de {}", owner.label()));
+                    cx.notify();
+                    return;
+                }
+
+                self.settings.shortcuts.set(shortcut, &chord);
+                self.save_settings();
+                self.end_capture(cx);
+            }
         }
     }
 
@@ -1270,6 +1374,7 @@ impl Root {
                 self.overlay = Some(Overlay::Settings {
                     section,
                     editing_path: false,
+                    capturing: None,
                 });
                 cx.notify();
             }
@@ -1321,18 +1426,30 @@ impl Root {
                 self.log_version = log::version();
                 cx.notify();
             }
+            SettingsAction::CaptureShortcut(shortcut) => self.start_capture(shortcut, cx),
+            SettingsAction::ResetShortcut(shortcut) => {
+                self.settings.shortcuts.reset(shortcut);
+                self.save_settings();
+                self.end_capture(cx);
+            }
+            SettingsAction::ResetShortcuts => {
+                self.settings.shortcuts.reset_all();
+                self.save_settings();
+                self.end_capture(cx);
+            }
         }
     }
 
     /// A tela de Configurações com o estado atual.
     fn settings_view(&self, cx: &Context<Self>) -> AnyElement {
         let palette = *self.palette();
-        let (section, editing) = match &self.overlay {
+        let (section, editing, capturing) = match &self.overlay {
             Some(Overlay::Settings {
                 section,
                 editing_path,
-            }) => (*section, *editing_path),
-            _ => (Section::default(), false),
+                capturing,
+            }) => (*section, *editing_path, *capturing),
+            _ => (Section::default(), false, None),
         };
 
         let weak = cx.weak_entity();
@@ -1350,6 +1467,8 @@ impl Root {
                 log_filter: self.log_filter,
                 logs: &self.logs_snapshot(),
                 log_scroll: &self.log_scroll,
+                shortcuts: &self.settings.shortcuts,
+                capturing,
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -1739,6 +1858,13 @@ impl Root {
 
     fn pane_element(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
         let palette = *self.palette();
+        let shortcuts = &self.settings.shortcuts;
+        let new_tab_hint = format!("nova aba ({})", shortcuts.chord(Shortcut::NewTab));
+        let split_right_hint = format!(
+            "dividir à direita ({})",
+            shortcuts.chord(Shortcut::SplitRight)
+        );
+        let split_down_hint = format!("dividir abaixo ({})", shortcuts.chord(Shortcut::SplitDown));
 
         let focused = self.state.focused == Some(pane.id);
         let pane_id = pane.id;
@@ -1750,6 +1876,7 @@ impl Root {
                 &palette,
                 id.get(),
                 item.title.clone(),
+                format!("fechar aba ({})", shortcuts.chord(Shortcut::CloseTab)),
                 pane.selected == Some(id),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.dispatch(Event::SelectTab(id), cx);
@@ -1761,26 +1888,29 @@ impl Root {
         }
 
         let actions = vec![
-            icon_button(
+            icon_button_with_hint(
                 &palette,
                 gpui::ElementId::Name(format!("pane-new-tab-{}", pane_id.get()).into()),
                 IconName::Plus,
+                new_tab_hint,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::NewTab(pane_id), cx);
                 }),
             ),
-            icon_button(
+            icon_button_with_hint(
                 &palette,
                 gpui::ElementId::Name(format!("pane-split-right-{}", pane_id.get()).into()),
                 IconName::SplitRight,
+                split_right_hint,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
                 }),
             ),
-            icon_button(
+            icon_button_with_hint(
                 &palette,
                 gpui::ElementId::Name(format!("pane-split-down-{}", pane_id.get()).into()),
                 IconName::SplitDown,
+                split_down_hint,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);
                 }),
@@ -1821,8 +1951,6 @@ fn pane_message(palette: &Palette, text: &str) -> impl IntoElement {
 
 /// Abre a janela principal com a view raiz.
 pub fn open(cx: &mut App) {
-    crate::keymap::bind_defaults(cx);
-
     let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
 
     cx.open_window(
@@ -1840,6 +1968,10 @@ pub fn open(cx: &mut App) {
         |window, cx| {
             window.set_window_title("arapua");
             let root = cx.new(Root::new);
+            // Atalhos: os padrões já com o que a configuração trocou.
+            root.update(cx, |root, cx| {
+                keymap::apply(cx, &root.settings.shortcuts);
+            });
             window.focus(&root.read(cx).focus);
 
             // Tema `sistema`: repinta quando o SO troca claro/escuro.
