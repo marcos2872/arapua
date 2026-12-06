@@ -346,18 +346,6 @@ impl Root {
             return;
         }
 
-        // Resize do split: tratado aqui (antes do shell) para não depender do keymap.
-        let modifiers = event.keystroke.modifiers;
-        if modifiers.control && (modifiers.shift || modifiers.alt) {
-            let grow = matches!(event.keystroke.key.as_str(), "=" | "+");
-            let shrink = matches!(event.keystroke.key.as_str(), "-" | "_");
-
-            if grow || shrink {
-                self.resize_focused(if grow { 0.05 } else { -0.05 }, cx);
-                return;
-            }
-        }
-
         let Some(bytes) = key_to_bytes(&event.keystroke) else {
             return;
         };
