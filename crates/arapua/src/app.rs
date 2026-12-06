@@ -382,7 +382,7 @@ impl Root {
             return;
         }
 
-        let Some(bytes) = key_to_bytes(&event.keystroke) else {
+        let Some(bytes) = terminal::key_to_bytes(&chord_of(&event.keystroke)) else {
             return;
         };
 
@@ -1090,48 +1090,15 @@ impl Root {
     }
 }
 
-/// Traduz a tecla em bytes para o shell (`libghostty-vt` faria isso; versão mínima por agora).
-fn key_to_bytes(keystroke: &gpui::Keystroke) -> Option<Vec<u8>> {
-    let control = keystroke.modifiers.control;
-
-    // Combos com ação do app não vão para o shell.
-    if control && matches!(keystroke.key.as_str(), "t" | "w" | "d" | "tab") {
-        return None;
+/// Converte o `Keystroke` do GPUI no chord puro que a crate `terminal` entende.
+fn chord_of(keystroke: &gpui::Keystroke) -> terminal::KeyChord {
+    terminal::KeyChord {
+        key: keystroke.key.clone(),
+        key_char: keystroke.key_char.clone(),
+        control: keystroke.modifiers.control,
+        shift: keystroke.modifiers.shift,
+        alt: keystroke.modifiers.alt,
     }
-
-    let sequence = match keystroke.key.as_str() {
-        "enter" => Some(b"\r".to_vec()),
-        "tab" => Some(b"\t".to_vec()),
-        "backspace" => Some(b"\x7f".to_vec()),
-        "escape" => Some(b"\x1b".to_vec()),
-        "up" => Some(b"\x1b[A".to_vec()),
-        "down" => Some(b"\x1b[B".to_vec()),
-        "right" => Some(b"\x1b[C".to_vec()),
-        "left" => Some(b"\x1b[D".to_vec()),
-        "home" => Some(b"\x1b[H".to_vec()),
-        "end" => Some(b"\x1b[F".to_vec()),
-        "delete" => Some(b"\x1b[3~".to_vec()),
-        _ => None,
-    };
-
-    if sequence.is_some() {
-        return sequence;
-    }
-
-    let text = keystroke.key_char.clone().or_else(|| {
-        let key = keystroke.key.as_str();
-        (key.chars().count() == 1).then(|| key.to_owned())
-    })?;
-
-    if control {
-        let byte = text.as_bytes().first().copied()?;
-        if byte.is_ascii_alphabetic() {
-            return Some(vec![byte.to_ascii_lowercase() & 0x1f]);
-        }
-        return None;
-    }
-
-    Some(text.into_bytes())
 }
 
 /// Base padrão das worktrees criadas pelo app (`~/.arapua/repos`).

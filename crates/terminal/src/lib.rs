@@ -5,9 +5,11 @@
 //!
 //! Nada de GPUI nesta crate: dá para testar com `cargo test` sem abrir janela.
 
+pub mod input;
 mod pty;
 mod screen;
 
+pub use input::{KeyChord, key_to_bytes};
 pub use pty::Session;
 pub use screen::{Cell, Cursor, Grid, Rgb, Screen};
 

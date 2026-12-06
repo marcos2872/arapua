@@ -43,7 +43,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (6 testes, `crates/terminal/src/`)
+## terminal (14 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -53,6 +53,13 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Cores e negrito chegam na célula | `screen::tests::cores_e_negrito_chegam_na_celula` |
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
 | Título por OSC 0/2 | `screen::tests::titulo_reportado_por_osc_e_lido` |
+| Teclas de controle (Enter, Tab, Backspace, Esc) | `input::tests::teclas_de_controle_viram_sequencia` |
+| Setas e navegação viram CSI | `input::tests::setas_e_navegacao_viram_csi` |
+| Texto vai como UTF-8 (acentos incluídos) | `input::tests::caractere_digitado_vai_como_utf8` |
+| Ctrl+letra vira byte de controle | `input::tests::ctrl_letra_vira_byte_de_controle` |
+| Atalhos do app não vazam para o shell | `input::tests::atalhos_do_app_nao_vazam_para_o_shell` |
+| Ctrl+símbolo ignorado; tecla desconhecida é no-op | `input::tests::ctrl_com_simbolo_e_ignorado`, `input::tests::tecla_desconhecida_e_no_op` |
+| Shift não muda o texto digitado | `input::tests::shift_nao_muda_o_texto_digitado` |
 
 ## arapua (binário, 1 teste)
 
@@ -68,7 +75,7 @@ de nomes longos, abrir/fechar worktree de verdade no git.
 
 ## Lacunas conhecidas
 
-- `key_to_bytes` (teclado → shell) não tem teste: é privado do binário e depende do
-  `Keystroke` do GPUI. Candidato a extrair para função pura testável.
+- ~~`key_to_bytes` sem teste~~: extraído para `terminal::input` (função pura sobre
+  `KeyChord`, 8 testes); o binário só converte `Keystroke` → `KeyChord`.
 - Persistência (fase 4) e presença de agente (fase 6) ainda não existem — não há o que
   cobrir.
