@@ -16,10 +16,12 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 | Cores 16/256/truecolor, default fg/bg | fechado: `Cell.fg/bg` resolvidos; 16 cores xterm fixas (decisão 2) |
 | Respostas a query (DA1/DA2, OSC 4/10/11, kitty, DECRQM, CPR) | fechado: `pump` devolve o `PtyWrite` à PTY |
 | bold, dim, italic, underline, reverse, strikethrough, hidden | fechado |
-| blink de **texto** (SGR 5) | falta: `Attributes::blink` é lido e não usado no desenho |
+| Estilo do sublinhado (SGR 4:1..4:5: reto, duplo, ondulado, pontilhado, tracejado) | fechado no grid; o desenho mostra reto e ondulado (o GPUI só tem esses dois) |
+| blink de **texto** (SGR 5) | fechado: apaga o glifo na fase escura do pisca do cursor (530 ms), fundo não pisca |
 | Largura de célula (CJK, emoji, combinantes) | fechado: 2 colunas + espaçador, que não é desenhado |
 | Alinhamento da grade | fechado: métrica medida na fonte e avanço forçado por coluna |
-| Fallback de fonte (emoji, símbolos, nerd font) | fechado: mono do tema → Noto Color Emoji → Symbols 2 → DejaVu |
+| Moldura e bloco (`U+2500`–`U+259F`: `─│┌┼╔═║`, `▀▄█▌░▒▓`) | fechado: desenhados pelo app (`ui/box_draw.rs`), não pela fonte |
+| Fallback de fonte (emoji, símbolos, nerd font) | fechado: JetBrainsMono Nerd Font (instalada por `make fonte`) → JetBrains Mono → Noto Color Emoji → DejaVu |
 | Cursor: forma (bloco/barra/sublinhado/vazado), pisca, cor, foco | fechado (DECSCUSR + pisca de 530 ms) |
 | Scrollback | fechado: viewport deslocável e volta ao fim ao digitar |
 | Seleção, copiar/colar | fechado por célula + Ctrl+Shift+C/V + *bracketed paste*; **seleção primária falta** |
@@ -36,7 +38,16 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 2. **Paleta**: 16 cores xterm fixas em `terminal` (independentes do tema, como num terminal real)
    + `theme.rs` só para o default fg/bg. É o que faz o app escolher suas próprias cores.
 3. **Fontes**: pilha de famílias em `theme.rs`; mono do sistema primeiro, emoji/símbolos depois.
-   Família é configuração, não constante espalhada.
+   Família é configuração, não constante espalhada. O padrão é a **JetBrainsMono Nerd Font**: sem
+   os ícones dentro da fonte, TUI moderna (superfile, lazygit, nvim) sai sem ícone nenhum — o app
+   não desenha ícone, quem resolve o glifo é o fontconfig.
+8. **Moldura e bloco**: `U+2500`–`U+259F` não vão para a `ShapedLine`; viram retângulo na célula
+   inteira. O glifo de fonte não cobre a célula (a altura da linha é 1,4× a fonte), então a
+   vertical saía com fresta entre uma linha e a seguinte — moldura de TUI tracejada. O traço vai
+   do centro até a borda com meia espessura de sobra, o que fecha o canto; pesado é 2,5× o leve;
+   duplo são dois traços paralelos; tracejado corta em três riscos medidos na célula (meio-traço
+   da esquerda + meio da direita não viram seis riscos). Diagonal `╱╲╳` fica na fonte e canto
+   arredondado sai em ângulo reto (`shortcut:` em `box_draw.rs`).
 4. **Cursor**: desenhado pelo arapua quando a aba está focada, respeitando forma/pisca do app;
    a posição vem do snapshot, nunca do "último texto escrito".
 5. **Scrollback**: histórico no `Screen` (limite configurável), viewport deslocável sem mexer na
@@ -71,7 +82,9 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 - [x] 10. Ciclo de vida: aba fechada derruba o shell, falha de PTY vira mensagem, `pump` com teto
   por tick, resize igual não refaz trabalho (`0f0deb7`)
 - [ ] 11. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
-- [ ] 12. Pisca de texto (SGR 5) e IME
+- [ ] 12. IME (composição de texto)
+- [x] 13. Moldura e bloco desenhados pelo app, sublinhado com estilo (SGR 4:x) e pisca de texto
+  (SGR 5): `ui/box_draw.rs` + `terminal::Underline`
 
 ## Revisão de 2026-12-14: o que estava errado e por quê
 

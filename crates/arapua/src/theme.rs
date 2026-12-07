@@ -105,21 +105,26 @@ pub const SETTINGS_NAV_WIDTH: f32 = 200.0;
 pub const DIALOG_LIST_HEIGHT: f32 = 168.0;
 /// Pilha de fontes do terminal: mono do sistema primeiro, depois fallback para símbolos e emoji.
 ///
-/// Sem o fallback, emoji (logo do pi, ícones de TUI) viram quadrado vazio.
-pub const TERMINAL_FONT_FAMILY: &str = "Noto Sans Mono";
-/// Fallback de glifos (emoji, símbolos) — o GPUI recebe isso por `Font::fallbacks`.
+/// `JetBrainsMono Nerd Font` é a JetBrains Mono com os ícones de TUI colados dentro (instalada por
+/// `make fonte`) — a mesma família que o Ghostty usa aqui. Sem ela vale a JetBrains Mono pura, e
+/// sem o fallback emoji (logo do pi) e ícone viram buraco na tela.
+pub const TERMINAL_FONT_FAMILY: &str = "JetBrainsMono Nerd Font";
+/// Fallback de glifos (mono comum, símbolos, emoji) — o GPUI recebe isso por `Font::fallbacks`.
 ///
 /// O avanço de um glifo de fallback nunca é 0,6 em; o desenho força cada célula na coluna certa
 /// (`shape_line(..., Some(largura))`), então aqui o que importa é a fonte existir.
-pub const TERMINAL_FONT_FALLBACKS: [&str; 3] = [
+pub const TERMINAL_FONT_FALLBACKS: [&str; 4] = [
+    "JetBrains Mono",
     "Noto Color Emoji",
-    "Noto Sans Symbols 2",
+    "Symbols Nerd Font Mono",
     "DejaVu Sans Mono",
 ];
 /// Tamanho da fonte monoespaçada do terminal.
 pub const TERMINAL_FONT_SIZE: f32 = 13.0;
 /// Altura da linha do terminal, como razão do tamanho da fonte.
 pub const TERMINAL_LINE_RATIO: f32 = 1.4;
+/// Espessura do traço das molduras que o app desenha (`ui::box_draw`), em pixels.
+pub const TERMINAL_LINE_THICKNESS: f32 = 1.0;
 /// Largura padrão da sidebar.
 pub const SIDEBAR_WIDTH: f32 = 260.0;
 /// Padding interno do terminal, em pixels (usado no desenho e no cálculo de colunas).

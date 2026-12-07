@@ -43,8 +43,8 @@ pub struct Attributes {
     pub italic: bool,
     /// Esmaecido / dim (SGR 2).
     pub faint: bool,
-    /// Sublinhado (SGR 4).
-    pub underline: bool,
+    /// Sublinhado (SGR 4) e o estilo dele (SGR 4:1..4:5).
+    pub underline: Underline,
     /// Piscante (SGR 5).
     pub blink: bool,
     /// Invertido (SGR 7).
@@ -53,6 +53,39 @@ pub struct Attributes {
     pub invisible: bool,
     /// Riscado (SGR 9).
     pub strikethrough: bool,
+}
+
+/// Estilo do sublinhado (SGR 4:x) — o mesmo leque do Ghostty/kitty.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Underline {
+    /// Sem sublinhado.
+    #[default]
+    None,
+    /// Reto (SGR 4).
+    Single,
+    /// Duplo (SGR 4:2).
+    Double,
+    /// Ondulado (SGR 4:3) — é o que o LSP do Neovim usa para erro.
+    Curly,
+    /// Pontilhado (SGR 4:4).
+    Dotted,
+    /// Tracejado (SGR 4:5).
+    Dashed,
+}
+
+impl From<ghostty_vt::style::Underline> for Underline {
+    fn from(estilo: ghostty_vt::style::Underline) -> Self {
+        match estilo {
+            ghostty_vt::style::Underline::None => Self::None,
+            ghostty_vt::style::Underline::Single => Self::Single,
+            ghostty_vt::style::Underline::Double => Self::Double,
+            ghostty_vt::style::Underline::Curly => Self::Curly,
+            ghostty_vt::style::Underline::Dotted => Self::Dotted,
+            ghostty_vt::style::Underline::Dashed => Self::Dashed,
+            // O enum do ghostty-vt é `non_exhaustive`: estilo novo cai no reto.
+            _ => Self::Single,
+        }
+    }
 }
 
 /// O que o programa pediu ao terminal e precisa sair daqui.
@@ -606,7 +639,7 @@ fn cell_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Cell {
             bold: style.bold,
             italic: style.italic,
             faint: style.faint,
-            underline: style.underline != ghostty_vt::style::Underline::None,
+            underline: style.underline.into(),
             blink: style.blink,
             inverse: style.inverse,
             invisible: style.invisible,
@@ -699,8 +732,20 @@ mod tests {
         let attrs = grid.lines[0][0].attrs;
 
         assert!(attrs.bold && attrs.faint && attrs.italic);
-        assert!(attrs.underline && attrs.blink && attrs.inverse);
+        assert_eq!(attrs.underline, Underline::Single);
+        assert!(attrs.blink && attrs.inverse);
         assert!(attrs.invisible && attrs.strikethrough);
+    }
+
+    #[test]
+    fn sgr_4_x_traz_o_estilo_do_sublinhado() {
+        let mut screen = Screen::new(20, 2).expect("tela");
+        screen.feed(b"\x1b[4:3mA\x1b[4:2mB\x1b[4:0mC\x1b[0m");
+
+        let grid = screen.grid();
+        assert_eq!(grid.lines[0][0].attrs.underline, Underline::Curly);
+        assert_eq!(grid.lines[0][1].attrs.underline, Underline::Double);
+        assert_eq!(grid.lines[0][2].attrs.underline, Underline::None);
     }
 
     #[test]
