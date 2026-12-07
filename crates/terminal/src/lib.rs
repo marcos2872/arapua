@@ -66,6 +66,31 @@ impl Terminal {
         })
     }
 
+    /// Abre um comando de shell numa PTY (`$SHELL -c <comando>`), com as variáveis da sessão.
+    ///
+    /// É a aba de um script de repositório (`03` §4.2): sem `zmx` (script é curto e efêmero) e com
+    /// as mesmas cores/paleta do terminal normal.
+    pub fn spawn_comando(
+        cols: u16,
+        rows: u16,
+        cwd: Option<&std::path::Path>,
+        comando: &str,
+        envs: &[(&str, &str)],
+    ) -> anyhow_like::Result<Self> {
+        Ok(Self {
+            session: Session::spawn_comando(cols, rows, cwd, comando, envs)?,
+            screen: Screen::new(cols, rows)?,
+            clipboard: None,
+            scanner: sessions::osc::Scanner::new(),
+            eventos: Vec::new(),
+        })
+    }
+
+    /// Código de saída do processo, quando a sessão já terminou.
+    pub fn encerrada(&mut self) -> Option<i32> {
+        self.session.encerrada()
+    }
+
     /// Envia bytes do teclado para o shell.
     pub fn write(&mut self, bytes: &[u8]) {
         self.session.write(bytes);
@@ -355,6 +380,57 @@ mod tests {
             Some("start=claude-code;event=busy;pid=42")
         );
         assert_eq!(status.as_deref(), Some("blocked"));
+    }
+
+    #[test]
+    fn spawn_comando_roda_a_linha_e_encerra_com_codigo() {
+        let mut terminal = Terminal::spawn_comando(
+            80,
+            24,
+            None,
+            "echo arapua-script",
+            &[("ARAPUA_SCRIPT_ID", "run")],
+        )
+        .expect("abrir script");
+
+        let texto = pump_until(&mut terminal, "arapua-script");
+        assert!(texto.contains("arapua-script"), "grade: {texto:?}");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(codigo) = terminal.encerrada() {
+                assert_eq!(codigo, 0, "o echo sai com 0");
+                break;
+            }
+            assert!(Instant::now() < deadline, "o comando não terminou");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn spawn_comando_traz_o_codigo_de_saida_da_falha() {
+        let mut terminal =
+            Terminal::spawn_comando(80, 24, None, "exit 7", &[]).expect("abrir script");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(codigo) = terminal.encerrada() {
+                assert_eq!(codigo, 7);
+                break;
+            }
+            assert!(Instant::now() < deadline, "o comando não terminou");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn processo_vivo_nao_tem_codigo_de_saida() {
+        let mut terminal =
+            Terminal::spawn_comando(80, 24, None, "sleep 30", &[]).expect("abrir script");
+        std::thread::sleep(Duration::from_millis(100));
+
+        assert_eq!(terminal.encerrada(), None);
+        terminal.kill();
     }
 
     #[test]
