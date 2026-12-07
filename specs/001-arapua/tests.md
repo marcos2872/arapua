@@ -181,7 +181,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Servidor: pedido inválido responde erro sem chegar na UI; `Drop` apaga o socket; caminho longo recusa subir | `servidor::tests::{pedido_invalido_responde_erro_sem_chegar_na_ui, fechar_o_servidor_apaga_o_socket, caminho_longo_demais_recusa_subir}` |
 | CLI: primeiro argumento decide o modo (subcomando, URL, flag) | `cli::tests::primeiro_argumento_decide_o_modo` |
 | CLI: flags e posicionais; opção desconhecida é erro | `cli::tests::{flags_e_posicionais_sao_separados, opcao_desconhecida_e_erro}` |
-| CLI: cada subcomando vira o pedido certo; alvo ausente é erro claro | `cli::tests::{subcomandos_viram_o_pedido_certo, alvo_ausente_e_erro_claro}` |
+| CLI: cada subcomando vira o pedido certo (inclusive `agent report` com `--cwd`/`--pid`); alvo ausente é erro claro | `cli::tests::{subcomandos_viram_o_pedido_certo, alvo_ausente_e_erro_claro}` |
 | CLI: TSV de lista; `surface` avisa a substituição; comando desconhecido e ajuda | `cli::tests::{tsv_de_lista, surface_avisa_a_substituicao, comando_desconhecido_mostra_o_uso, ajuda_sai_zero}` |
 | CLI: socket explícito é o dono; fala com o servidor e recebe o id; erro do app volta | `cli::tests::{socket_explicito_e_o_dono, cli_fala_com_o_servidor_e_recebe_o_id, servidor_calado_devolve_erro_do_app}` |
 | CLI: quem não responde estoura o orçamento; pedido serializado volta igual | `cli::tests::{quem_nao_responde_estoura_o_orcamento, pedido_serializado_no_fio_volta_como_acao}` |

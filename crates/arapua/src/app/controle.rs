@@ -253,9 +253,90 @@ impl Root {
                 self.abrir_configuracoes(secao.as_deref(), cx);
                 None
             }
+            control::Acao::PresencaDeAgente {
+                agente,
+                evento,
+                cwd,
+                pid,
+            } => {
+                self.presenca_reportada(&agente, &evento, cwd.as_deref(), pid, cx)?;
+                None
+            }
         };
 
         Ok(resultado)
+    }
+
+    /// Presença de agente que não tem o tty da aba (agente client/server, como o OpenCode).
+    ///
+    /// A aba é a mais específica cuja worktree contém o `cwd` de quem reportou; sem `cwd` (ou sem
+    /// casar), a aba focada. Evento desconhecido é erro, não silêncio.
+    fn presenca_reportada(
+        &mut self,
+        agente: &str,
+        evento: &str,
+        cwd: Option<&Path>,
+        pid: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(evento) = core_state::agente::EventoPresenca::do_nome(evento) else {
+            return Err(format!("evento de presença desconhecido: {evento}"));
+        };
+
+        let aba = self.aba_do_caminho(cwd);
+
+        self.dispatch(
+            Event::PresencaDeAgente {
+                tab: aba,
+                agente: agente.to_owned(),
+                evento,
+                pid,
+                fim: false,
+            },
+            cx,
+        );
+
+        Ok(())
+    }
+
+    /// Aba da worktree que contém o caminho (a mais específica), ou a aba focada.
+    fn aba_do_caminho(&self, cwd: Option<&Path>) -> TabId {
+        if let Some(cwd) = cwd {
+            let melhor = self
+                .state
+                .repositories
+                .iter()
+                .flat_map(|repo| repo.worktrees.iter())
+                .filter(|worktree| cwd.starts_with(&worktree.path))
+                .max_by_key(|worktree| worktree.path.as_os_str().len());
+
+            if let Some(worktree) = melhor
+                && let Some(aba) = self.aba_focada_da(worktree.id)
+            {
+                return aba;
+            }
+        }
+
+        self.focused_tab()
+            .or_else(|| {
+                self.state
+                    .layout
+                    .panes()
+                    .into_iter()
+                    .find_map(|pane| pane.selected)
+            })
+            .unwrap_or_else(|| TabId::from_raw(0))
+    }
+
+    /// Aba selecionada da worktree (focada ou guardada).
+    fn aba_focada_da(&self, worktree: WorktreeId) -> Option<TabId> {
+        let layout = if Some(worktree) == self.state.selected_worktree {
+            &self.state.layout
+        } else {
+            self.state.layouts.get(&worktree)?
+        };
+
+        layout.panes().into_iter().find_map(|pane| pane.selected)
     }
 
     // ---- consultas -------------------------------------------------------

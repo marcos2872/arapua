@@ -137,6 +137,16 @@ pub fn parse(url: &str) -> Result<Acao, Erro> {
                 .map(decodificar_id)
                 .transpose()?,
         }),
+        ["agent", agente, evento] => Ok(Acao::PresencaDeAgente {
+            agente: desescapar(agente)?,
+            evento: desescapar(evento)?,
+            cwd: query
+                .texto("cwd")
+                .as_deref()
+                .map(decodificar_id)
+                .transpose()?,
+            pid: query.numero("pid")?.map(|pid| pid as u32),
+        }),
         ["settings"] => Ok(Acao::AbrirConfiguracoes { secao: None }),
         ["settings", secao] => Ok(Acao::AbrirConfiguracoes {
             secao: Some(desescapar(secao)?),
@@ -278,6 +288,29 @@ pub fn codificar(acao: &Acao) -> String {
             if let Some(caminho) = worktree {
                 url.push_str("?worktree=");
                 url.push_str(&codificar_id(caminho));
+            }
+        }
+        Acao::PresencaDeAgente {
+            agente,
+            evento,
+            cwd,
+            pid,
+        } => {
+            url.push_str("agent/");
+            url.push_str(&escapar(agente));
+            url.push('/');
+            url.push_str(&escapar(evento));
+
+            let mut primeira = true;
+            if let Some(cwd) = cwd {
+                url.push_str(if primeira { "?" } else { "&" });
+                primeira = false;
+                url.push_str("cwd=");
+                url.push_str(&codificar_id(cwd));
+            }
+            if let Some(pid) = pid {
+                url.push_str(if primeira { "?" } else { "&" });
+                url.push_str(&format!("pid={pid}"));
             }
         }
         Acao::AbrirConfiguracoes { secao } => {
@@ -604,6 +637,18 @@ mod tests {
             },
             Acao::AbrirConfiguracoes {
                 secao: Some("atalhos".into()),
+            },
+            Acao::PresencaDeAgente {
+                agente: "opencode".into(),
+                evento: "busy".into(),
+                cwd: Some(PathBuf::from(WORKTREE)),
+                pid: Some(42),
+            },
+            Acao::PresencaDeAgente {
+                agente: "pi".into(),
+                evento: "idle".into(),
+                cwd: None,
+                pid: None,
             },
             Acao::NovaAba {
                 worktree: Some(PathBuf::from(WORKTREE)),

@@ -224,7 +224,7 @@ também é o nosso instalador.
 |---|---|---|
 | Claude | `~/.claude/settings.json` | hooks por evento (JSON) |
 | Codex | `~/.codex/hooks.json` | hooks por evento (JSON); o Codex pede confiança em `/hooks` na primeira vez |
-| OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS na **API V2** (`Plugin.define` + `ctx.event.subscribe`); o OpenCode 1.x não carrega esse formato |
+| OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS na **API V2**, falando pelo **socket** (`arapua agent report`): o plugin roda no daemon compartilhado do OpenCode, que não tem o tty da aba nem o env da sessão |
 | Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
 
 O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com a marca de cada um,
@@ -241,6 +241,11 @@ Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arap
 é por ele que a instalação é podável e o `remove` não toca no que é de terceiro. O script emissor
 fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o
 tty= -p $PPID`), nunca em stdout — o agente engole stdout.
+
+O OpenCode é o caso especial: o plugin roda no `opencode serve --service` (daemon do systemd do
+usuário), então nem tty nem `ARAPUA_*` existem ali. Ele chama `arapua agent report --agent opencode
+--event <evento> --cwd <dir>` e o app atribui a aba pela worktree que contém o diretório. O caminho do
+binário fica gravado no plugin na instalação (`current_exe`): **reinstale se mover o binário**.
 
 Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o plugin foi carregado
 e o que ele está vendo:

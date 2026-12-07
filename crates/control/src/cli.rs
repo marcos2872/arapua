@@ -30,6 +30,8 @@ uso: arapua <comando> [opções]
   tab focus|close [<id>]
   tab rename [<id>] --title <t>
   tab send [<id>] -i <texto>                   digita e dá Enter
+  agent report --agent <id> --event <evento>    presença de agente sem tty (OpenCode)
+               [--cwd <dir>] [--pid <n>]
   pane list [-f] [--worktree <id>]             TSV: id, focado, abas
   pane focus (-p <painel> | -d next|prev|left|right|up|down)
   pane split [-p <painel>] [-d h|v] [-i <texto>]
@@ -54,7 +56,9 @@ pub enum Saida {
 #[must_use]
 pub fn e_comando(argv: &[String]) -> bool {
     match argv.first().map(String::as_str) {
-        Some("open" | "socket" | "tab" | "pane" | "surface" | "help" | "-h" | "--help") => true,
+        Some(
+            "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "help" | "-h" | "--help",
+        ) => true,
         // Qualquer flag é do CLI: sem isso, `arapua --versao` abriria uma janela por engano.
         Some(flag) if flag.starts_with('-') => true,
         Some(url) => url.starts_with(deeplink::ESQUEMA),
@@ -127,6 +131,10 @@ struct Opcoes {
     focused: bool,
     background: bool,
     worktree: Option<String>,
+    agent: Option<String>,
+    event: Option<String>,
+    cwd: Option<std::path::PathBuf>,
+    pid: Option<u32>,
     pos: Vec<String>,
 }
 
@@ -156,6 +164,16 @@ fn analisar(argv: &[String]) -> Result<Opcoes, Erro> {
             "-f" | "--focused" => opcoes.focused = true,
             "--background" => opcoes.background = true,
             "-w" | "--worktree" => opcoes.worktree = Some(valor(item)?),
+            "--agent" => opcoes.agent = Some(valor(item)?),
+            "--event" => opcoes.event = Some(valor(item)?),
+            "--cwd" => opcoes.cwd = Some(std::path::PathBuf::from(valor(item)?)),
+            "--pid" => {
+                let texto = valor(item)?;
+                opcoes.pid =
+                    Some(texto.parse().map_err(|_| {
+                        Erro::Comando(format!("`--pid` precisa ser número: {texto}"))
+                    })?);
+            }
             "--timeout" => opcoes.timeout = Some(numero(&valor(item)?, item)?),
             "--socket" => opcoes.socket = Some(PathBuf::from(valor(item)?)),
             outro if outro.starts_with('-') => {
@@ -212,6 +230,25 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
             Some(outro) => {
                 return Err(Erro::Comando(format!(
                     "subcomando de `tab` desconhecido: `{outro}`"
+                )));
+            }
+        },
+        // Presença de agente que não tem o tty da aba (agente client/server, como o OpenCode).
+        "agent" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("report") => Acao::PresencaDeAgente {
+                agente: exigir(&opcoes.agent, "--agent")?,
+                evento: exigir(&opcoes.event, "--event")?,
+                cwd: opcoes.cwd.clone(),
+                pid: opcoes.pid,
+            },
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `agent` (report)".to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `agent` desconhecido: `{outro}`"
                 )));
             }
         },
@@ -542,6 +579,30 @@ mod tests {
                     titulo: Some("testes".into()),
                     entrada: Some("ls".into()),
                     fundo: true
+                },
+                origem: Origem::Cli
+            }
+        );
+
+        assert_eq!(
+            pedido(&[
+                "agent",
+                "report",
+                "--agent",
+                "opencode",
+                "--event",
+                "busy",
+                "--cwd",
+                "/home/ana/api",
+                "--pid",
+                "42"
+            ]),
+            Pedido::Acao {
+                acao: Acao::PresencaDeAgente {
+                    agente: "opencode".into(),
+                    evento: "busy".into(),
+                    cwd: Some(std::path::PathBuf::from("/home/ana/api")),
+                    pid: Some(42)
                 },
                 origem: Origem::Cli
             }

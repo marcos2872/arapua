@@ -116,124 +116,68 @@ fi
 exit 0
 "#;
 
-/// Plugin do OpenCode (`~/.config/opencode/plugins`), na API V2 (`Plugin.define` + `ctx.event`).
+/// Plugin do OpenCode (`~/.config/opencode/plugins`), na API V2.
 ///
-/// A API V1 (`export const X = async (ctx) => ({ event })`) não carrega no OpenCode atual: o loader
-/// espera um `Plugin.define` com `id` e `setup`. Quem fala com o terminal é o `/dev/pts` descoberto
-/// subindo a árvore de processos (o servidor do OpenCode pode não ter o terminal como `/dev/tty`),
-/// com `/dev/tty` e o stdout como reserva; tudo dentro de `try`, porque plugin nosso nunca pode
-/// derrubar o agente. `ARAPUA_HOOK_DEBUG=1` grava um rastro em `/tmp/arapua-hook.log`.
+/// O OpenCode é client/server: o plugin roda no **daemon compartilhado** (`opencode serve
+/// --service`, um serviço do systemd do usuário), que não tem o tty da aba nem o `ARAPUA_*` da
+/// sessão. Por isso presença aqui não vai por `OSC`: o plugin chama `arapua agent report`, e o app
+/// atribui o evento à aba cuja worktree contém o diretório do projeto.
 const PLUGIN_OPENCODE: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
 // API V2 do OpenCode (`Plugin.define` + `ctx.event.subscribe`).
+// O plugin roda no daemon do OpenCode, sem terminal: presença vai pelo socket do app, via CLI.
 import { Plugin } from "@opencode/plugin";
-import { appendFileSync, closeSync, openSync, readFileSync, readlinkSync, writeSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 
 const AGENTE = "opencode";
+const CLI = "ARAPUA_BIN";
 const DEBUG = process.env.ARAPUA_HOOK_DEBUG ? "/tmp/arapua-hook.log" : null;
 
 function rastro(linha) {
   if (!DEBUG) return;
   try {
-    appendFileSync(DEBUG, `${new Date().toISOString()} opencode ${linha}\n`);
+    appendFileSync(DEBUG, `${new Date().toISOString()} ${AGENTE} ${linha}\n`);
   } catch {}
 }
 
-/// O tty do processo: `/dev/pts/N` de um fd nosso ou de um ancestral.
-function acharTty() {
-  let pid = process.pid;
-
-  for (let nivel = 0; nivel < 5 && pid > 1; nivel += 1) {
-    for (const fd of [0, 1, 2]) {
-      try {
-        const alvo = readlinkSync(`/proc/${pid}/fd/${fd}`);
-        if (alvo.startsWith("/dev/pts/") || alvo === "/dev/tty") return alvo;
-      } catch {}
-    }
-
-    try {
-      const status = readFileSync(`/proc/${pid}/status`, "utf8");
-      const pai = /PPid:\s+(\d+)/.exec(status);
-      pid = pai ? Number(pai[1]) : 0;
-    } catch {
-      break;
-    }
-  }
-
-  return null;
-}
-
-function escrever(texto) {
-  const destino = acharTty() || "/dev/tty";
-  rastro(`tty=${destino}`);
-
+function relatar(evento, cwd) {
   try {
-    const fd = openSync(destino, "w");
-    writeSync(fd, texto);
-    closeSync(fd);
-    return true;
+    execFileSync(
+      CLI,
+      ["agent", "report", "--agent", AGENTE, "--event", evento, "--cwd", cwd || process.cwd()],
+      { timeout: 2000, stdio: "ignore" },
+    );
+    rastro(`${evento} enviado (cwd=${cwd || process.cwd()})`);
   } catch (erro) {
-    rastro(`sem ${destino} (${erro && erro.code}); caindo no stdout`);
-    try {
-      process.stdout.write(texto);
-      return true;
-    } catch {
-      return false;
-    }
+    rastro(`${evento} FALHOU: ${erro && erro.message}`);
   }
-}
-
-function textoUtil(valor) {
-  const texto = String(valor ?? "").trim();
-  // O agente anexa caminho de arquivo temporário (clipboard, screenshot): isso não é mensagem.
-  if (!texto || texto.length < 4) return "";
-  if (/^\/[\w./-]+\.(png|jpe?g|gif|webp|pdf|txt)$/i.test(texto)) return "";
-  return texto.slice(0, 160);
-}
-
-function emitir(evento, corpo) {
-  if (!process.env.ARAPUA_SURFACE_ID) return;
-
-  const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
-  const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
-
-  const presenca = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
-  let texto = presenca;
-
-  if (evento === "idle" || evento === "error") {
-    // Título é o agente (a lista mostra a marca dele); o corpo é a última mensagem útil.
-    texto +=
-      "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
-      ";body=" + b64(textoUtil(corpo)) + "\u001b\\";
-  }
-
-  const foi = escrever(texto);
-  rastro(`${evento} enviado=${foi}`);
 }
 
 export default Plugin.define({
   id: "arapua-presence",
   setup(ctx) {
-    rastro("setup");
-    emitir("session_start");
+    const cwd = ctx.location && ctx.location.directory;
+    rastro(`setup (cwd=${cwd})`);
+
+    relatar("session_start", cwd);
 
     const controle = new AbortController();
 
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({ signal: controle.signal })) {
-          rastro(`evento ${event.type}`);
           switch (event.type) {
             case "session.execution.started":
-              emitir("busy");
+              relatar("busy", cwd);
               break;
             case "session.execution.succeeded":
-              emitir("idle", "");
+              relatar("idle", cwd);
               break;
             case "session.execution.failed":
-              emitir("error", "falhou");
+              relatar("error", cwd);
               break;
             case "session.execution.interrupted":
-              emitir("idle");
+              relatar("idle", cwd);
               break;
           }
         }
@@ -242,7 +186,11 @@ export default Plugin.define({
       }
     })();
 
-    return () => controle.abort();
+    return () => {
+      // Plugin descarregado (reload ou serviço encerrando): a sessão acabou para o arapua.
+      relatar("session_end", cwd);
+      controle.abort();
+    };
   },
 });
 "#;
@@ -465,6 +413,15 @@ fn opencode_plugins(config: &Path) -> PathBuf {
     }
 }
 
+/// Plugin do OpenCode com o caminho do binário do app no lugar do marcador `ARAPUA_BIN`.
+fn plugin_do_opencode() -> String {
+    let binario = std::env::current_exe()
+        .map(|caminho| caminho.display().to_string())
+        .unwrap_or_else(|_| "arapua".to_owned());
+
+    PLUGIN_OPENCODE.replacen("ARAPUA_BIN", &binario, 1)
+}
+
 /// Raiz de configuração XDG (ou `~/.config`).
 fn config_root(home: &Path) -> PathBuf {
     persistence::Bases::do_ambiente()
@@ -547,7 +504,13 @@ fn estado(integracao: &Integracao, script: &Path) -> EstadoDeHook {
             persistence::agentes::estado_dos_hooks(&texto, script, integracao.alvos)
         }
         Mecanismo::Modulo(conteudo) => {
-            if texto.trim() == conteudo.trim() {
+            let esperado = if integracao.nome == "opencode" {
+                plugin_do_opencode()
+            } else {
+                (*conteudo).to_owned()
+            };
+
+            if texto.trim() == esperado.trim() {
                 EstadoDeHook::Instalado
             } else if texto.contains(ASSINATURA) {
                 EstadoDeHook::Desatualizado
@@ -581,7 +544,13 @@ fn instalar(integracao: &Integracao, script: &Path) -> Result<(), String> {
 
     let novo = match integracao.mecanismo {
         Mecanismo::Hooks => persistence::agentes::instalar_hooks(&atual, script, integracao.alvos)?,
-        Mecanismo::Modulo(conteudo) => (*conteudo).to_owned(),
+        Mecanismo::Modulo(conteudo) => {
+            if integracao.nome == "opencode" {
+                plugin_do_opencode()
+            } else {
+                (*conteudo).to_owned()
+            }
+        }
     };
 
     persistence::escrever(&integracao.arquivo, &novo)
@@ -840,18 +809,26 @@ mod tests {
     }
 
     #[test]
-    fn script_e_modulos_levam_o_marcador_e_o_gate() {
+    fn script_e_modulos_levam_o_marcador_e_o_canal_certo() {
         for texto in [SCRIPT, PLUGIN_OPENCODE, EXTENSAO_PI] {
             assert!(
                 texto.contains(ASSINATURA),
                 "texto sem marcador: {texto:.40}"
             );
+        }
+
+        // Script (Claude/Codex) e extensão (Pi) falam pelo tty/stdout da sessão, com o gate do env.
+        for texto in [SCRIPT, EXTENSAO_PI] {
             assert!(texto.contains("ARAPUA_SURFACE_ID"));
+            assert!(texto.contains("3008"));
         }
 
         assert!(SCRIPT.contains("ps -o tty= -p"));
-        assert!(PLUGIN_OPENCODE.contains("3008"));
         assert!(EXTENSAO_PI.contains("agent_start"));
+
+        // O plugin do OpenCode roda no daemon do agente: fala pelo socket, via CLI.
+        assert!(PLUGIN_OPENCODE.contains("agent\", \"report"));
+        assert!(PLUGIN_OPENCODE.contains("ARAPUA_BIN"));
     }
 
     #[test]

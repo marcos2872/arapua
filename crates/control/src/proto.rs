@@ -134,6 +134,20 @@ pub enum Acao {
         /// Seção pedida (nome do `03` §10.1).
         secao: Option<String>,
     },
+    /// Presença de agente reportada de fora do terminal (agente client/server, como o OpenCode).
+    ///
+    /// O agente shared-daemon não tem o tty da aba nem o env da sessão: ele fala pelo socket, e o
+    /// app atribui o evento à aba cuja worktree contém `cwd` (ou à aba focada, sem `cwd`).
+    PresencaDeAgente {
+        /// Id do agente (`opencode`, `claude-code`, …).
+        agente: String,
+        /// Evento no vocabulário do `OSC 3008` (`session_start`, `busy`, `awaiting_input`, …).
+        evento: String,
+        /// Diretório de trabalho de quem reportou.
+        cwd: Option<PathBuf>,
+        /// Pid do agente, quando conhecido.
+        pid: Option<u32>,
+    },
 }
 
 /// Consulta de estado, sem efeito colateral.
