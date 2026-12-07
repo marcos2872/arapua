@@ -25,6 +25,8 @@ pub enum Presenca {
     Trabalhando,
     /// Esperando o usuário (permissão, pergunta, `blocked`).
     Aguardando,
+    /// Terminou o turno; o resultado ainda não foi visto.
+    Concluido,
     /// Falhou (pegajoso até novo turno, `session_start` ou foco).
     Erro,
     /// Compactando o contexto (transiente).
@@ -39,6 +41,7 @@ impl Presenca {
             Self::Ocioso => "ocioso",
             Self::Trabalhando => "trabalhando",
             Self::Aguardando => "aguardando",
+            Self::Concluido => "concluido",
             Self::Erro => "erro",
             Self::Compactando => "compactando",
         }
@@ -85,10 +88,27 @@ impl Agente {
         }
     }
 
-    /// Precisa de atenção (aguardando ou erro ainda não vistos).
+    /// Precisa de atenção (aguardando, concluído ou erro ainda não vistos).
     #[must_use]
     pub fn precisa_de_atencao(&self) -> bool {
-        !self.reconhecido && matches!(self.estado, Presenca::Aguardando | Presenca::Erro)
+        !self.reconhecido
+            && matches!(
+                self.estado,
+                Presenca::Aguardando | Presenca::Concluido | Presenca::Erro
+            )
+    }
+
+    /// O que o chip pinta: o estado que pedia você (aguardando/concluído/erro), uma vez visto,
+    /// sai de cena e a marca aparece ociosa. Trabalhando e compactando não dependem de você, então
+    /// olhar não muda nada — o registro continua guardando o estado de origem (`05` §4.2).
+    #[must_use]
+    pub fn exibicao(&self) -> Presenca {
+        match self.estado {
+            Presenca::Aguardando | Presenca::Concluido | Presenca::Erro if self.reconhecido => {
+                Presenca::Ocioso
+            }
+            estado => estado,
+        }
     }
 }
 
@@ -105,6 +125,8 @@ pub enum EventoPresenca {
     AwaitingInput,
     /// Ocioso.
     Idle,
+    /// Terminou o turno (verde até o foco).
+    Done,
     /// Erro.
     Error,
     /// Compactando.
@@ -121,6 +143,7 @@ impl EventoPresenca {
             "busy" => Self::Busy,
             "awaiting_input" => Self::AwaitingInput,
             "idle" => Self::Idle,
+            "done" => Self::Done,
             "error" => Self::Error,
             "compacting" => Self::Compacting,
             _ => return None,
@@ -132,6 +155,7 @@ impl EventoPresenca {
             Self::SessionStart | Self::SessionEnd | Self::Idle => Presenca::Ocioso,
             Self::Busy => Presenca::Trabalhando,
             Self::AwaitingInput => Presenca::Aguardando,
+            Self::Done => Presenca::Concluido,
             Self::Error => Presenca::Erro,
             Self::Compacting => Presenca::Compactando,
         }
@@ -246,7 +270,8 @@ pub fn interpretar_7501(corpo: &str) -> Option<Status> {
     Some(match corpo.trim() {
         "working" => Status::Estado(Presenca::Trabalhando),
         "blocked" => Status::Estado(Presenca::Aguardando),
-        "done" | "idle" => Status::Estado(Presenca::Ocioso),
+        "done" => Status::Estado(Presenca::Concluido),
+        "idle" => Status::Estado(Presenca::Ocioso),
         "error" => Status::Estado(Presenca::Erro),
         "clear" => Status::Limpar,
         _ => return None,
@@ -329,7 +354,7 @@ pub fn aplicar_status(agentes: &mut Vec<Agente>, status: Status) -> Option<Prese
             (notifica
                 && matches!(
                     estado,
-                    Presenca::Ocioso | Presenca::Aguardando | Presenca::Erro
+                    Presenca::Concluido | Presenca::Aguardando | Presenca::Erro
                 ))
             .then_some(estado)
         }
@@ -367,8 +392,9 @@ pub fn sanear(agentes: &mut Vec<Agente>) {
 
 /// Um registro por agente, com o estado mais urgente de todos (o badge é do agente, não da aba).
 ///
-/// A ordem de urgência é `erro` > `aguardando` > `compactando` > `trabalhando` > `ocioso`: quando o
-/// mesmo agente aparece em duas abas, o que precisa de você vence.
+/// A ordem de urgência é `erro` > `aguardando` > `concluido` > `compactando` > `trabalhando` >
+/// `ocioso`: quando o mesmo agente aparece em duas abas, o que precisa de você vence. O que já foi
+/// reconhecido conta como ocioso (é o que o chip mostra).
 #[must_use]
 pub fn resumo<'a>(agentes: impl IntoIterator<Item = &'a Agente>) -> Vec<&'a Agente> {
     let mut escolhidos: Vec<&Agente> = Vec::new();
@@ -379,7 +405,7 @@ pub fn resumo<'a>(agentes: impl IntoIterator<Item = &'a Agente>) -> Vec<&'a Agen
             .position(|atual| atual.id == agente.id && atual.origem == agente.origem)
         {
             Some(indice) => {
-                if urgencia(agente.estado) > urgencia(escolhidos[indice].estado) {
+                if urgencia(agente.exibicao()) > urgencia(escolhidos[indice].exibicao()) {
                     escolhidos[indice] = agente;
                 }
             }
@@ -393,8 +419,9 @@ pub fn resumo<'a>(agentes: impl IntoIterator<Item = &'a Agente>) -> Vec<&'a Agen
 /// Quanto maior, mais precisa de você (empate é o mesmo grau).
 fn urgencia(estado: Presenca) -> u8 {
     match estado {
-        Presenca::Erro => 4,
-        Presenca::Aguardando => 3,
+        Presenca::Erro => 5,
+        Presenca::Aguardando => 4,
+        Presenca::Concluido => 3,
         Presenca::Compactando => 2,
         Presenca::Trabalhando => 1,
         Presenca::Ocioso => 0,
@@ -625,10 +652,87 @@ mod tests {
 
         assert_eq!(
             aplicar_status(&mut agentes, Status::Estado(Presenca::Ocioso)),
-            Some(Presenca::Ocioso)
+            None,
+            "voltar a ocioso (idle) não é notícia"
         );
+        assert_eq!(agentes[0].estado, Presenca::Ocioso);
         assert_eq!(aplicar_status(&mut agentes, Status::Limpar), None);
         assert!(agentes.is_empty());
+    }
+
+    #[test]
+    fn done_marca_concluido_e_o_foco_devolve_ocioso() {
+        let mut agentes = Vec::new();
+        aplicar(&mut agentes, &presenca("done", None));
+
+        assert_eq!(agentes[0].estado, Presenca::Concluido);
+        assert_eq!(agentes[0].exibicao(), Presenca::Concluido);
+
+        reconhecer(agentes.iter_mut());
+
+        assert_eq!(
+            agentes[0].exibicao(),
+            Presenca::Ocioso,
+            "olhou, volta ao cinza"
+        );
+        assert_eq!(
+            agentes[0].estado,
+            Presenca::Concluido,
+            "a origem fica guardada"
+        );
+    }
+
+    #[test]
+    fn o_foco_nao_apaga_quem_esta_trabalhando() {
+        let mut agentes = Vec::new();
+        aplicar(&mut agentes, &presenca("busy", None));
+        reconhecer(agentes.iter_mut());
+
+        assert_eq!(
+            agentes[0].exibicao(),
+            Presenca::Trabalhando,
+            "olhar a aba não interrompe o trabalho"
+        );
+
+        aplicar(&mut agentes, &presenca("compacting", None));
+        assert_eq!(agentes[0].exibicao(), Presenca::Compactando);
+    }
+
+    #[test]
+    fn status_done_notifica_e_idle_nao() {
+        let mut agentes = Vec::new();
+
+        assert_eq!(
+            aplicar_status(&mut agentes, interpretar_7501("done").expect("status")),
+            Some(Presenca::Concluido)
+        );
+        assert_eq!(agentes[0].exibicao(), Presenca::Concluido);
+
+        assert_eq!(
+            aplicar_status(&mut agentes, interpretar_7501("idle").expect("status")),
+            None,
+            "voltar a ocioso não é notícia"
+        );
+        assert_eq!(agentes[0].exibicao(), Presenca::Ocioso);
+    }
+
+    #[test]
+    fn concluido_vence_trabalhando_e_o_ja_visto_nao() {
+        let trabalhando = Agente::novo("claude", Presenca::Trabalhando, Origem::Osc3008);
+        let concluido = Agente::novo("claude", Presenca::Concluido, Origem::Osc3008);
+
+        let escolhidos = resumo([&trabalhando, &concluido]);
+        assert_eq!(escolhidos[0].exibicao(), Presenca::Concluido);
+
+        let mut olhado = Agente::novo("claude", Presenca::Concluido, Origem::Osc3008);
+        olhado.reconhecido = true;
+
+        let escolhidos = resumo([&trabalhando, &olhado]);
+        assert_eq!(
+            escolhidos[0].exibicao(),
+            Presenca::Trabalhando,
+            "concluído já visto não ganha do que está rodando"
+        );
     }
 
     #[test]
@@ -637,6 +741,14 @@ mod tests {
         assert_eq!(
             interpretar_7501("working"),
             Some(Status::Estado(Presenca::Trabalhando))
+        );
+        assert_eq!(
+            interpretar_7501("done"),
+            Some(Status::Estado(Presenca::Concluido))
+        );
+        assert_eq!(
+            interpretar_7501("idle"),
+            Some(Status::Estado(Presenca::Ocioso))
         );
         assert_eq!(interpretar_7501("clear"), Some(Status::Limpar));
     }
@@ -706,12 +818,15 @@ mod tests {
     }
 
     #[test]
-    fn precisa_de_atencao_so_para_aguardando_e_erro() {
+    fn precisa_de_atencao_so_para_aguardando_concluido_e_erro() {
         let mut agente = Agente::novo("claude-code", Presenca::Aguardando, Origem::Osc3008);
         assert!(agente.precisa_de_atencao());
 
         agente.reconhecido = true;
         assert!(!agente.precisa_de_atencao());
+
+        let concluido = Agente::novo("claude-code", Presenca::Concluido, Origem::Osc3008);
+        assert!(concluido.precisa_de_atencao());
 
         let ocioso = Agente::novo("claude-code", Presenca::Ocioso, Origem::Osc3008);
         assert!(!ocioso.precisa_de_atencao());

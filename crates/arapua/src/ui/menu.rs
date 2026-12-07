@@ -1,11 +1,13 @@
-//! Popover do menu principal, aberto pelo botão hambúrguer da barra de título.
+//! Popovers de menu: o principal (barra de título) e os das linhas da sidebar.
 //!
-//! É um cartão ancorado no canto superior esquerdo, com uma camada transparente de tela cheia
-//! atrás: clique fora fecha, como no resto do app.
+//! Todos são um cartão sobre uma camada transparente de tela cheia: clique fora fecha, como no
+//! resto do app.
+
+use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use crate::{
@@ -14,7 +16,7 @@ use crate::{
     ui::icon::{IconName, icon},
 };
 
-/// O que o menu pede ao app.
+/// O que o menu principal pede ao app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     /// Abre o "Sobre".
@@ -27,6 +29,32 @@ pub enum MenuAction {
     Close,
 }
 
+/// O que o card de opções de uma linha pede ao app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinhaAction {
+    /// Fixa ou solta a worktree do topo.
+    Fixar,
+    /// Arquiva ou desarquiva a worktree.
+    Arquivar,
+    /// Copia o caminho da worktree.
+    CopiarCaminho,
+    /// Abre a confirmação de apagar.
+    Apagar,
+    /// Fecha o card sem escolher nada.
+    Close,
+}
+
+/// O que o card de opções de um repositório pede ao app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoAction {
+    /// Abre o diálogo de worktree nova.
+    NovaWorktree,
+    /// Abre a confirmação de tirar o repositório do app.
+    Remover,
+    /// Fecha o card sem escolher nada.
+    Close,
+}
+
 /// Desenha o menu. Deve ser o último filho de um pai `relative`.
 pub fn menu(
     palette: &Palette,
@@ -34,34 +62,22 @@ pub fn menu(
     shortcuts: &Shortcuts,
     on_action: impl Fn(MenuAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    use std::rc::Rc;
-
     let palette = *palette;
     let on_action = Rc::new(on_action);
-    let backdrop = div()
-        .id(ElementId::Name("menu-backdrop".into()))
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {})
-        .on_click({
-            let on_action = on_action.clone();
-            move |_: &ClickEvent, window, cx| on_action(MenuAction::Close, window, cx)
-        });
 
-    let item_about = item(&palette, "menu-about", IconName::Info, "Sobre", None, {
+    let item_about = item(&palette, "about", IconName::Info, "Sobre", None, None, {
         let on_action = on_action.clone();
         move |_: &ClickEvent, window, cx| on_action(MenuAction::About, window, cx)
     });
 
     let item_settings = item(
         &palette,
-        "menu-settings",
+        "settings",
         IconName::Cog,
         "Configurações",
         // O atalho vem do mapa: pode ter sido trocado em Configurações.
         Some(shortcuts.chord(Shortcut::OpenSettings)),
+        None,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::Settings, window, cx)
@@ -75,34 +91,223 @@ pub fn menu(
     };
     let item_sidebar = item(
         &palette,
-        "menu-sidebar",
+        "sidebar",
         IconName::Worktree,
         sidebar_label,
         sidebar_visible.then_some("✓"),
-        move |_: &ClickEvent, window, cx| on_action(MenuAction::ToggleSidebar, window, cx),
+        None,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::ToggleSidebar, window, cx)
+        },
     );
 
-    backdrop.child(
-        div()
-            // `occlude` impede que o clique no cartão chegue ao backdrop (que fecha o menu):
-            // sem isso o item abre o "Sobre" e o backdrop fecha em seguida.
-            .occlude()
-            .absolute()
-            .top(px(theme::TITLE_BAR_HEIGHT + 4.0))
-            .left(px(8.0))
-            .flex()
-            .flex_col()
-            .w(px(theme::MENU_WIDTH))
-            .p(px(4.0))
-            .rounded(px(theme::RADIUS_SM))
-            .bg(rgb(palette.surface))
-            .border_1()
-            .border_color(rgb(palette.border))
-            .child(item_about)
-            .child(item_settings)
-            .child(div().my(px(4.0)).h(px(1.0)).bg(rgb(palette.border)))
-            .child(item_sidebar),
-    )
+    backdrop("menu-backdrop", {
+        let on_action = on_action.clone();
+        move |_: &ClickEvent, window, cx| on_action(MenuAction::Close, window, cx)
+    })
+    .child(card(
+        &palette,
+        8.0,
+        theme::TITLE_BAR_HEIGHT + 4.0,
+        [
+            item_about.into_any_element(),
+            item_settings.into_any_element(),
+            divider(&palette).into_any_element(),
+            item_sidebar.into_any_element(),
+        ],
+    ))
+}
+
+/// Card com as opções de uma worktree, ancorado na altura do clique (`02` §2.3).
+pub fn menu_da_linha(
+    palette: &Palette,
+    left: f32,
+    top: f32,
+    pinned: bool,
+    archived: bool,
+    on_action: impl Fn(LinhaAction, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let palette = *palette;
+    let on_action = Rc::new(on_action);
+
+    let item_pin = item(
+        &palette,
+        "linha-fixar",
+        IconName::Pin,
+        if pinned { "desafixar" } else { "fixar" },
+        None,
+        pinned.then_some(palette.accent),
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(LinhaAction::Fixar, window, cx)
+        },
+    );
+
+    let item_archive = item(
+        &palette,
+        "linha-arquivar",
+        if archived {
+            IconName::Restore
+        } else {
+            IconName::Archive
+        },
+        if archived { "desarquivar" } else { "arquivar" },
+        None,
+        None,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(LinhaAction::Arquivar, window, cx)
+        },
+    );
+
+    let item_copy = item(
+        &palette,
+        "linha-copiar",
+        IconName::Copy,
+        "copiar caminho",
+        None,
+        None,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(LinhaAction::CopiarCaminho, window, cx)
+        },
+    );
+
+    let item_delete = item(
+        &palette,
+        "linha-apagar",
+        IconName::Trash,
+        "apagar",
+        None,
+        Some(palette.danger),
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(LinhaAction::Apagar, window, cx)
+        },
+    );
+
+    backdrop("linha-backdrop", {
+        let on_action = on_action.clone();
+        move |_: &ClickEvent, window, cx| on_action(LinhaAction::Close, window, cx)
+    })
+    .child(card(
+        &palette,
+        left,
+        top,
+        [
+            item_pin.into_any_element(),
+            item_archive.into_any_element(),
+            item_copy.into_any_element(),
+            divider(&palette).into_any_element(),
+            item_delete.into_any_element(),
+        ],
+    ))
+}
+
+/// Card com as opções de um repositório, ancorado na altura do clique (`02` §2.2).
+pub fn menu_do_repo(
+    palette: &Palette,
+    left: f32,
+    top: f32,
+    git: bool,
+    on_action: impl Fn(RepoAction, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let palette = *palette;
+    let on_action = Rc::new(on_action);
+
+    let mut itens: Vec<AnyElement> = Vec::new();
+
+    if git {
+        itens.push(
+            item(
+                &palette,
+                "repo-nova",
+                IconName::Plus,
+                "nova worktree",
+                None,
+                None,
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window, cx| {
+                        on_action(RepoAction::NovaWorktree, window, cx)
+                    }
+                },
+            )
+            .into_any_element(),
+        );
+        itens.push(divider(&palette).into_any_element());
+    }
+
+    itens.push(
+        item(
+            &palette,
+            "repo-remover",
+            IconName::Trash,
+            "remover repositório",
+            None,
+            Some(palette.danger),
+            {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window, cx| on_action(RepoAction::Remover, window, cx)
+            },
+        )
+        .into_any_element(),
+    );
+
+    backdrop("repo-backdrop", {
+        let on_action = on_action.clone();
+        move |_: &ClickEvent, window, cx| on_action(RepoAction::Close, window, cx)
+    })
+    .child(card(&palette, left, top, itens))
+}
+
+/// Camada transparente de tela cheia: clique fora fecha o cartão.
+fn backdrop(
+    key: &'static str,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(key.into()))
+        // `occlude` tira o mouse dos elementos de baixo: sem isso o clique no mesmo botão que
+        // abriu o card chega nele por baixo do backdrop, fecha e reabre no mesmo clique.
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .on_mouse_down(MouseButton::Left, |_, _, _| {})
+        .on_click(on_close)
+}
+
+/// Cartão do menu, posicionado em `left`/`top`.
+fn card(
+    palette: &Palette,
+    left: f32,
+    top: f32,
+    itens: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    div()
+        // `occlude` impede que o clique no cartão chegue ao backdrop (que fecharia o menu):
+        // sem isso o item abre a ação e o backdrop fecha em seguida.
+        .occlude()
+        .absolute()
+        .top(px(top))
+        .left(px(left))
+        .flex()
+        .flex_col()
+        .w(px(theme::MENU_WIDTH))
+        .p(px(4.0))
+        .rounded(px(theme::RADIUS_SM))
+        .bg(rgb(palette.surface))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .children(itens)
+}
+
+/// Linha separadora entre grupos de itens.
+fn divider(palette: &Palette) -> Div {
+    div().my(px(4.0)).h(px(1.0)).bg(rgb(palette.border))
 }
 
 /// Uma linha do menu: ícone, rótulo e, opcionalmente, um atalho ou marca à direita.
@@ -112,8 +317,13 @@ fn item(
     icon_name: IconName,
     label: &'static str,
     hint: Option<&str>,
+    color: Option<u32>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let palette = *palette;
+    // A cor do item vence para pintar a ação destrutiva; sem ela, o texto do menu.
+    let cor = color.map_or_else(|| rgb(palette.text), rgb);
+
     let mut row = div()
         .id(ElementId::Name(format!("menu-item-{key}").into()))
         .flex()
@@ -124,11 +334,11 @@ fn item(
         .px_2()
         .rounded(px(theme::RADIUS_SM))
         .text_sm()
-        .text_color(rgb(palette.text))
+        .text_color(cor)
         .cursor_pointer()
         .hover(move |style| style.bg(rgb(palette.surface_hover)))
         .on_click(on_click)
-        .child(icon(icon_name, theme::ICON_SIZE, rgb(palette.text_muted)))
+        .child(icon(icon_name, theme::ICON_SIZE, cor))
         .child(label);
 
     if let Some(hint) = hint {

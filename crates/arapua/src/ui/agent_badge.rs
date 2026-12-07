@@ -20,16 +20,15 @@ use crate::{
     },
 };
 
-/// Cor do estado. Erro vence tudo; notificação não lida vence a presença (é o que pede ação).
+/// Cor do estado. A cor é só a presença (`exibicao`, que já desconta o que foi reconhecido).
 #[must_use]
-pub fn cor(palette: &Palette, presenca: Presenca, nao_lida: bool) -> u32 {
+pub fn cor(palette: &Palette, presenca: Presenca) -> u32 {
     match presenca {
         Presenca::Erro => palette.danger,
-        _ if nao_lida => palette.info,
-        Presenca::Trabalhando => palette.accent,
         Presenca::Aguardando => palette.warning,
+        Presenca::Concluido => palette.success,
+        Presenca::Trabalhando | Presenca::Compactando => palette.info,
         Presenca::Ocioso => palette.text_muted,
-        Presenca::Compactando => palette.text_muted,
     }
 }
 
@@ -39,6 +38,7 @@ pub fn rotulo(presenca: Presenca) -> &'static str {
     match presenca {
         Presenca::Trabalhando => "trabalhando",
         Presenca::Aguardando => "aguardando você",
+        Presenca::Concluido => "terminou",
         Presenca::Erro => "erro",
         Presenca::Ocioso => "ocioso",
         Presenca::Compactando => "compactando",
@@ -46,14 +46,15 @@ pub fn rotulo(presenca: Presenca) -> &'static str {
 }
 
 /// Marca de um agente. `chave` compõe o id do elemento (precisa ser única na tela).
-/// `nao_lida` acende o chip na cor de aviso novo; quem monta a linha liga o clique.
+/// `nao_lida` só aparece na dica (a cor é o estado); quem monta a linha liga o clique.
 pub fn marca(
     palette: &Palette,
     chave: impl Into<SharedString>,
     agente: &Agente,
     nao_lida: bool,
 ) -> Stateful<Div> {
-    let cor = rgb(cor(palette, agente.estado, nao_lida));
+    let estado = agente.exibicao();
+    let cor = rgb(cor(palette, estado));
     let inicial = agente
         .id
         .chars()
@@ -68,7 +69,7 @@ pub fn marca(
         } else {
             &agente.id
         },
-        rotulo(agente.estado)
+        rotulo(estado)
     );
     if nao_lida {
         dica.push_str(" · não lida");
@@ -94,5 +95,24 @@ pub fn marca(
         // `OSC 7501` não diz qual agente falou: o registro vira ponto de estado.
         (None, None) => chip,
         (None, Some(inicial)) => chip.child(inicial),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cor;
+    use crate::theme::Palette;
+    use core_state::agente::Presenca;
+
+    #[test]
+    fn cor_e_so_o_estado() {
+        let palette = Palette::DARK;
+
+        assert_eq!(cor(&palette, Presenca::Ocioso), palette.text_muted);
+        assert_eq!(cor(&palette, Presenca::Trabalhando), palette.info);
+        assert_eq!(cor(&palette, Presenca::Compactando), palette.info);
+        assert_eq!(cor(&palette, Presenca::Aguardando), palette.warning);
+        assert_eq!(cor(&palette, Presenca::Concluido), palette.success);
+        assert_eq!(cor(&palette, Presenca::Erro), palette.danger);
     }
 }

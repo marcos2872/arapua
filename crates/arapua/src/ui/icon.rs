@@ -13,6 +13,14 @@ pub enum IconName {
     Cog,
     /// Voltar (seta à esquerda).
     ChevronLeft,
+    /// Projeto expandido na sidebar.
+    ChevronDown,
+    /// Projeto colapsado na sidebar.
+    ChevronRight,
+    /// Mais opções da linha.
+    Ellipsis,
+    /// Copiar para a área de transferência.
+    Copy,
     /// Abre link externo.
     ExternalLink,
     /// Minimizar janela.
@@ -57,6 +65,10 @@ impl IconName {
             IconName::Info => "icons/info.svg",
             IconName::Cog => "icons/cog.svg",
             IconName::ChevronLeft => "icons/chevron-left.svg",
+            IconName::ChevronDown => "icons/chevron-down.svg",
+            IconName::ChevronRight => "icons/chevron-right.svg",
+            IconName::Ellipsis => "icons/ellipsis.svg",
+            IconName::Copy => "icons/copy.svg",
             IconName::ExternalLink => "icons/external-link.svg",
             IconName::Minimize => "icons/minimize.svg",
             IconName::Maximize => "icons/maximize.svg",
@@ -109,6 +121,48 @@ pub fn icon(name: IconName, size: f32, color: Rgba) -> impl IntoElement {
 mod tests {
     use super::IconName;
     use gpui::AssetSource as _;
+
+    #[test]
+    fn todo_icone_tem_asset_embutido() {
+        let assets = crate::assets::Assets;
+
+        // `assets.rs` é uma lista à mão: ícone novo sem entrada aqui não desenha nada.
+        let todos = [
+            IconName::Menu,
+            IconName::Info,
+            IconName::Cog,
+            IconName::ChevronLeft,
+            IconName::ChevronDown,
+            IconName::ChevronRight,
+            IconName::Ellipsis,
+            IconName::Copy,
+            IconName::ExternalLink,
+            IconName::Minimize,
+            IconName::Maximize,
+            IconName::Restore,
+            IconName::Close,
+            IconName::Branch,
+            IconName::Worktree,
+            IconName::Plus,
+            IconName::SplitRight,
+            IconName::SplitDown,
+            IconName::Pin,
+            IconName::Archive,
+            IconName::Trash,
+            IconName::Claude,
+            IconName::Codex,
+            IconName::OpenCode,
+            IconName::Pi,
+        ];
+
+        for icone in todos {
+            assert!(
+                assets.load(icone.path()).expect("listar").is_some(),
+                "{} não está embutido em assets.rs",
+                icone.path()
+            );
+        }
+    }
 
     #[test]
     fn marca_de_cada_agente_tem_asset() {

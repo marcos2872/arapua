@@ -95,7 +95,7 @@ ARAPUA_REPO=/caminho/do/repo make dev     # abre repositórios no boot (separado
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar para inspecionar
 ARAPUA_UI_DEMO_DIALOG=nova ARAPUA_REPO=... make dev # idem, no diálogo de criar worktree (lista de bases)
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo
                                           # abre a camada de UI para screenshot
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badges, popover)
 ARAPUA_PROFILE=1 make dev                 # imprime o tempo de cada quadro no stderr
@@ -298,11 +298,13 @@ Conferir à mão, dentro de uma aba do app:
 
 ```sh
 printf '\033]3008;start=teste;event=awaiting_input\033\\' > /dev/$(ps -o tty= -p $$ | tr -d ' ')
+printf '\033]3008;start=teste;event=done\033\\'           > /dev/$(ps -o tty= -p $$ | tr -d ' ')
 printf '\033]7501;blocked\007'                                  # status de programa
 ```
 
-O primeiro acende a marca do agente na cor de não lida; o segundo notifica pelo canal do
-`OSC 7501`, que não tem id de agente — sem marca para colorir, a linha mostra o ponto de não lida.
+O primeiro deixa a marca amarela (aguardando você), o segundo verde (terminou o turno) — os dois
+voltam a cinza quando você entra na superfície. O `7501` notifica pelo canal próprio, que não tem
+id de agente: sem marca para colorir, a linha mostra o ponto de não lida.
 As chaves que ligam/desligam isso
 estão em `config.json` (`agentPresenceBadgesEnabled`, `inAppNotificationsEnabled`,
 `muteNotificationsForActiveSurface`, `richAgentNotificationsEnabled`,

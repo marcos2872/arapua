@@ -312,9 +312,10 @@ Regras do formato:
 - `<agente>` é o id do agente (1–64 bytes ASCII imprimível); o app **atribui o evento à
   superfície que recebeu**, não a um id vindo na mensagem — payload não consegue forjar
   outro worktree.
-- `event` ∈ `session_start`, `session_end`, `busy`, `awaiting_input`, `idle`, `error`,
-  `compacting`. Evento desconhecido é descartado; `event`/`kind` repetidos no metadata
-  invalidam a mensagem (não vale o “último ganha”).
+- `event` ∈ `session_start`, `session_end`, `busy`, `awaiting_input`, `done`, `idle`,
+  `error`, `compacting`. `done` é "terminou o turno" (verde até você olhar); `idle` é
+  ociosidade ou turno abortado (cinza). Evento desconhecido é descartado;
+  `event`/`kind` repetidos no metadata invalidam a mensagem (não vale o “último ganha”).
 - `pid` só vai no fio quando o hook rodou no **mesmo host** (gate: `ARAPUA_SOCKET_PATH`
   presente) e o pai resolveu; ele alimenta o sweep de liveness.
 - Emissão é no-op fora de uma superfície do app (gate `ARAPUA_SURFACE_ID`).
@@ -331,7 +332,16 @@ então o payload é seguro para o `printf` e para o parser.
 
 ### 5.3 Badges
 
-- Sidebar: até 3 avatares de agente sobrepostos por linha; estado por cor/pulso.
+- Uma cor por estado, sem exceção: ocioso (cinza), trabalhando e compactando (azul),
+  aguardando você (amarelo, o `ask` do agente), terminou o turno (verde), erro (vermelho).
+- O verde/amarelo/vermelho valem enquanto o estado não foi **reconhecido**; entrar na
+  superfície reconhece e a marca volta a cinza (azul de trabalhando não depende do foco). O
+  registro continua guardando o estado de origem (o `7501` segue bloqueado até reportar outra
+  coisa).
+- O chip do agente mostra **só** o estado; não existe ponto nem anel de não lida na marca
+  (a não lida fica na dica e no popover).
+- Sidebar: até 3 avatares de agente sobrepostos por linha; o estado mais urgente do
+  agente vence (`erro` > `aguardando` > `concluído` > `compactando` > `trabalhando` > `ocioso`).
 - Aba: marca do agente + estado.
 - Card inferior: prompt de instalação quando alguma integração está ausente ou
   desatualizada.
@@ -350,7 +360,7 @@ então o payload é seguro para o `printf` e para o parser.
 | **Bell** do terminal (BEL) | shell/programa |
 | **OSC 9** (notificação de desktop do agente) | agente |
 | **Notify rico** (OSC 3008 `kind=notify`) | hooks instalados |
-| **Presença** (awaiting input / erro) | hooks ou OSC 7501 |
+| **Presença** (aguardando input / concluído / erro) | hooks ou OSC 7501 |
 
 ### 6.2 Regras
 
@@ -369,8 +379,8 @@ então o payload é seguro para o `printf` e para o parser.
   antigas caem.
 - "Silenciar para a superfície ativa": se a superfície que emitiu está focada e visível,
   não notifica nem toca som.
-- Badge na linha: a marca do agente colorida pelo estado, inclusive não lida (o clique
-  abre o popover); contador no ícone da menu bar.
+- Badge na linha: a marca do agente colorida pelo estado (o clique abre o popover);
+  contador no ícone da menu bar.
 - `jumpToLatestUnread` (`⇧⌘U`): vai para a notificação não lida mais recente,
   selecionando worktree/aba/superfície; se a superfície não existe mais, avisa e mantém
   a seleção.

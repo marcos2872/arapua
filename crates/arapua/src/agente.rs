@@ -168,7 +168,7 @@ function emitir(evento) {
   const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
 
   let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
-  if (evento === "idle" || evento === "error") {
+  if (evento === "done" || evento === "error") {
     texto +=
       "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
       ";body=" + b64("") + "\u001b\\";
@@ -184,7 +184,7 @@ function emitir(evento) {
 
 const EVENTOS = {
   "session.execution.started": "busy",
-  "session.execution.succeeded": "idle",
+  "session.execution.succeeded": "done",
   "session.execution.failed": "error",
   "session.execution.interrupted": "idle",
 };
@@ -226,7 +226,8 @@ const ARQUIVOS_OPENCODE: [(&str, &str); 2] = [
 /// Extensão do Pi (`~/.pi/agent/extensions`), carregada no boot do agente.
 ///
 /// `agent_settled` é o sinal de "parou de verdade" (o `agent_end` pode ser seguido de retry,
-/// compactação ou mensagem na fila); `ui_prompt_start` é o momento em que o Pi espera o usuário.
+/// compactação ou mensagem na fila) e vira `done` — `idle` fica para o turno abortado.
+/// `ui_prompt_start` é o momento em que o Pi espera o usuário.
 /// O notify leva o nome do agente no título e a última mensagem útil no corpo — caminho de
 /// arquivo temporário (o Pi anexa clipboard/screenshot como `/tmp/…png`) não vira notificação.
 const EXTENSAO_PI: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
@@ -247,7 +248,7 @@ function emitir(evento, corpo) {
 
   let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
 
-  if (evento === "idle" || evento === "error") {
+  if (evento === "done" || evento === "error") {
     texto +=
       "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
       ";body=" + b64(textoUtil(corpo)) + "\u001b\\";
@@ -290,7 +291,7 @@ export default function arapuaPresence(pi) {
   );
   pi.on("agent_settled", (event) => {
     const abortado = event && event.aborted;
-    emitir("idle", abortado ? "" : ultima);
+    emitir(abortado ? "idle" : "done", abortado ? "" : ultima);
   });
   pi.on("session_shutdown", () => emitir("session_end"));
 }
@@ -372,7 +373,7 @@ const ALVOS_CLAUDE: [Alvo; 5] = [
     Alvo {
         evento: "Stop",
         agente: "claude",
-        nosso: "idle",
+        nosso: "done",
         notifica: true,
     },
     Alvo {
@@ -400,7 +401,7 @@ const ALVOS_CODEX: [Alvo; 4] = [
     Alvo {
         evento: "Stop",
         agente: "codex",
-        nosso: "idle",
+        nosso: "done",
         notifica: true,
     },
     Alvo {
@@ -917,12 +918,29 @@ mod tests {
         assert!(SCRIPT.contains("ps -o tty= -p"));
         assert!(EXTENSAO_PI.contains("agent_start"));
 
+        // Fim de turno é `done` (verde); `idle` fica para aborto e ociosidade (cinza).
+        assert!(EXTENSAO_PI.contains("emitir(abortado ? \"idle\" : \"done\""));
+        assert!(PLUGIN_OPENCODE_TUI.contains("session.execution.succeeded\": \"done\""));
+
         // A parte TUI do OpenCode roda na aba e fala pelo stdout, como o Pi; a servidor só existe
         // para o pacote ser carregado.
         assert!(PLUGIN_OPENCODE_TUI.contains("@opencode/plugin/tui"));
         assert!(PLUGIN_OPENCODE_TUI.contains("ARAPUA_SURFACE_ID"));
         assert!(PLUGIN_OPENCODE_TUI.contains("3008"));
         assert!(PLUGIN_OPENCODE_SERVIDOR.contains("@opencode/plugin"));
+    }
+
+    #[test]
+    fn fim_de_turno_vira_done_nos_hooks() {
+        for alvos in [&super::ALVOS_CLAUDE[..], &super::ALVOS_CODEX[..]] {
+            let parada = alvos
+                .iter()
+                .find(|alvo| alvo.evento == "Stop")
+                .expect("Stop instalado");
+
+            assert_eq!(parada.nosso, "done", "o fim de turno é verde");
+            assert!(parada.notifica, "terminou merece notificação");
+        }
     }
 
     #[test]

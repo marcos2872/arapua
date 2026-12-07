@@ -235,7 +235,16 @@ O app não implementa emulador: ele embute o núcleo Zig do Ghostty.
 
 ### 4.1 Eventos
 
-`session_start`, `session_end`, `busy`, `awaiting_input`, `idle`, `error`, `compacting`.
+`session_start`, `session_end`, `busy`, `awaiting_input`, `done`, `idle`, `error`,
+`compacting`.
+
+- `done` = o turno terminou com resultado (verde até você olhar). Quem instala pelo
+  hook usa `done` no `Stop` (Claude/Codex), no `agent_settled` sem aborto (Pi) e no
+  `session.execution.succeeded` (OpenCode).
+- `idle` = ocioso ou turno abortado/interrompido (cinza). Hook antigo instalado continua
+  mandando `idle` e fica cinza até reinstalar (os Ajustes mostram “desatualizado”,
+  porque o texto do comando muda).
+- `compacting` e `busy` pintam a mesma coisa (azul): é o agente trabalhando.
 
 ### 4.2 Transporte
 
@@ -268,8 +277,10 @@ estados: idle | done | working | blocked | error | clear
 
 - O recorde de `program_status` é substituído inteiro a cada reporte; `clear` ou o retorno
   do prompt encerra o recorde.
-- Focar a superfície "reconhece" um `blocked` (volta a `idle`), mas o programa continua
-  bloqueado até reportar outra coisa — por isso o estado de origem é guardado.
+- `done` vira concluído (verde); `idle` vira ocioso (cinza, sem notificação).
+- Focar a superfície "reconhece" o que pedia você — `blocked`, `done` e `error` voltam a
+  ocioso (cinza); `working` continua azul, porque olhar não interrompe o trabalho. O programa
+  continua bloqueado até reportar outra coisa — por isso o estado de origem é guardado.
 - Notificação derivada de `7501` só existe para o registro **raiz**, em mudança para
   `done`/`blocked`/`error`, com rate limit de 3 s por superfície e corpo que depende do
   tipo de bloqueio (`permission`, `question`, `auth`).

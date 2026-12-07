@@ -35,7 +35,7 @@ pub struct Palette {
     pub warning: u32,
     /// Confirmação (log de sucesso, fps na meta).
     pub success: u32,
-    /// Aviso novo não lido (marca do agente com notificação pendente).
+    /// Agente trabalhando (a não lida não pinta a marca: fica na dica e no popover).
     pub info: u32,
 }
 

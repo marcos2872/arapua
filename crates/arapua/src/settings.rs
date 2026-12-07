@@ -80,6 +80,8 @@ pub struct Settings {
     pub font_size: f32,
     /// Tamanho da fonte da interface (barra, sidebar, tela de configurações).
     pub app_font_size: f32,
+    /// Largura da sidebar, em pixels (arrastada pelo divisor).
+    pub sidebar_width: f32,
     /// Diretório onde o shell abre quando não há worktree selecionada.
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
@@ -107,6 +109,7 @@ impl Default for Settings {
             terminal_theme: TerminalTheme::default(),
             font_size: theme::TERMINAL_FONT_SIZE,
             app_font_size: APP_FONT_SIZE_DEFAULT,
+            sidebar_width: theme::SIDEBAR_WIDTH,
             default_path: None,
             show_fps: false,
             automated_action_policy: control::Politica::default(),
@@ -169,6 +172,13 @@ impl Settings {
         self.app_font_size = size.clamp(APP_FONT_SIZE_MIN, APP_FONT_SIZE_MAX).round();
     }
 
+    /// Ajusta a largura da sidebar dentro do limite (o arquivo editado à mão também passa aqui).
+    pub fn set_sidebar_width(&mut self, width: f32) {
+        self.sidebar_width = width
+            .clamp(theme::SIDEBAR_MIN_WIDTH, theme::SIDEBAR_MAX_WIDTH)
+            .round();
+    }
+
     /// JSON plano, duas chaves por linha — e uma linha por atalho.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -189,11 +199,12 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
             self.app_font_size,
+            self.sidebar_width,
             self.show_fps,
             self.automated_action_policy.nome(),
             self.agent_presence_badges,
@@ -227,6 +238,10 @@ impl Settings {
 
         if let Some(value) = number_of(text, "app_font_size") {
             settings.set_app_font_size(value as f32);
+        }
+
+        if let Some(value) = number_of(text, "sidebar_width") {
+            settings.set_sidebar_width(value as f32);
         }
 
         if let Some(value) = boolean_of(text, "show_fps") {
@@ -362,6 +377,25 @@ mod tests {
         assert_eq!(settings.app_font_size, APP_FONT_SIZE_DEFAULT);
         assert_eq!(settings.default_path, None);
         assert!(!settings.show_fps);
+    }
+
+    #[test]
+    fn largura_da_sidebar_ida_e_volta_e_respeita_os_limites() {
+        let settings = Settings {
+            sidebar_width: 340.0,
+            ..Settings::default()
+        };
+
+        assert_eq!(Settings::parse(&settings.to_json()).sidebar_width, 340.0);
+
+        // Valor fora da faixa (arquivo editado à mão) cai no limite, não na largura absurda.
+        let fora = Settings::parse(r#"{ "sidebar_width": 5000 }"#);
+        assert_eq!(fora.sidebar_width, theme::SIDEBAR_MAX_WIDTH);
+
+        let negativo = Settings::parse(r#"{ "sidebar_width": -10 }"#);
+        assert_eq!(negativo.sidebar_width, theme::SIDEBAR_MIN_WIDTH);
+
+        assert_eq!(Settings::default().sidebar_width, theme::SIDEBAR_WIDTH);
     }
 
     #[test]
