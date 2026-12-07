@@ -24,9 +24,9 @@ actions!(
         NextPane,
         /// Painel anterior.
         PreviousPane,
-        /// Engorda o painel na horizontal (Ctrl+Shift+=).
+        /// Engorda o painel na horizontal (Ctrl+Alt+]).
         GrowWidth,
-        /// Encolhe o painel na horizontal (Ctrl+Shift+-).
+        /// Encolhe o painel na horizontal (Ctrl+Alt+[).
         ShrinkWidth,
         /// Engorda o painel na vertical (Ctrl+Alt+=).
         GrowHeight,
@@ -38,9 +38,9 @@ actions!(
         ZoomOut,
         /// Abre a tela de Configurações (Ctrl+,).
         OpenSettings,
-        /// Copia a seleção do terminal (Ctrl+Shift+C).
+        /// Copia a seleção do terminal (Ctrl+Alt+C).
         CopySelection,
-        /// Cola no terminal (Ctrl+Shift+V).
+        /// Cola no terminal (Ctrl+Alt+V).
         PasteClipboard,
         /// Vai para a notificação não lida mais recente (Ctrl+Alt+U).
         JumpToLatestUnread,

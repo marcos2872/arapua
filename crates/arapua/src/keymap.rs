@@ -139,9 +139,12 @@ impl Shortcut {
             Self::NewTab => "ctrl-t",
             Self::CloseTab => "ctrl-w",
             Self::SplitRight => "ctrl-d",
-            Self::SplitDown => "ctrl-shift-d",
+            // Atalho do app não usa `Shift`: o backend Wayland não o reporta no chord com segurança
+            // (`AGENTS.md`), então o que dependia dele usa `Ctrl+Alt+…` — três teclas, sem ambiguidade
+            // de layout.
+            Self::SplitDown => "ctrl-alt-b",
             Self::NextTab => "ctrl-tab",
-            Self::PreviousTab => "ctrl-shift-tab",
+            Self::PreviousTab => "ctrl-alt-pageup",
             Self::NextPane => "ctrl-alt-right",
             Self::PreviousPane => "ctrl-alt-left",
             Self::GrowWidth => "ctrl-alt-]",
@@ -150,8 +153,8 @@ impl Shortcut {
             Self::ShrinkHeight => "ctrl-alt--",
             Self::ZoomIn => "ctrl-=",
             Self::ZoomOut => "ctrl--",
-            Self::CopySelection => "ctrl-shift-c",
-            Self::PasteClipboard => "ctrl-shift-v",
+            Self::CopySelection => "ctrl-alt-c",
+            Self::PasteClipboard => "ctrl-alt-v",
             Self::OpenSettings => "ctrl-,",
             // `02` §9 pede `⇧⌘U`; o backend Wayland não reporta `Shift` no chord, então o padrão é
             // `Ctrl+Alt+U` (`AGENTS.md`).
@@ -275,7 +278,7 @@ fn parse(chord: &str) -> Option<Keystroke> {
     Keystroke::parse(chord).ok()
 }
 
-/// Compara tecla e modificadores, não a string: `ctrl-shift-d` vale escrito em qualquer ordem e
+/// Compara tecla e modificadores, não a string: `ctrl-alt-b` vale escrito em qualquer ordem e
 /// o `key_char` do evento (que vem do layout) não conta.
 fn same(chord: &str, keystroke: &Keystroke) -> bool {
     parse(chord)
@@ -291,6 +294,20 @@ mod tests {
         for shortcut in Shortcut::ALL {
             let chord = shortcut.default_chord();
             assert!(usable(chord), "{}: {chord}", shortcut.name());
+        }
+    }
+
+    #[test]
+    fn nenhum_padrao_usa_shift() {
+        // `Shift` fica fora dos padrões: o backend Wayland não o reporta no chord com segurança.
+        for shortcut in Shortcut::ALL {
+            let keystroke = parse(shortcut.default_chord()).expect("chord válido");
+            assert!(
+                !keystroke.modifiers.shift,
+                "{}: {}",
+                shortcut.name(),
+                shortcut.default_chord()
+            );
         }
     }
 
@@ -352,7 +369,7 @@ mod tests {
         assert_eq!(shortcuts.owner(Shortcut::NewTab, "ctrl-t"), None);
         // Escrito em outra ordem ainda é o mesmo chord.
         assert_eq!(
-            shortcuts.owner(Shortcut::SplitRight, "shift-ctrl-d"),
+            shortcuts.owner(Shortcut::SplitRight, "alt-ctrl-b"),
             Some(Shortcut::SplitDown)
         );
     }

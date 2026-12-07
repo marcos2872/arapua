@@ -114,7 +114,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Tecla morta em composição não manda nada ao shell (o `~` do ABNT2 não vira `'`) | `input::tests::{tecla_morta_nao_leva_texto, pontuacao_digitavel_ainda_leva_texto}`, `screen::tests::tecla_morta_nao_escreve_no_shell` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 56 testes)
+## arapua (binário, 59 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -126,7 +126,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Tela de agentes: presença na máquina (só `PATH`) e estado da integração; pasta criada por nós não conta | `agente::tests::situacao_ve_presenca_na_maquina_e_o_que_e_nosso` |
 | Marca de cada agente existe no `AssetSource`; apelido (`claude-code`) cai na mesma marca; agente desconhecido não inventa ícone | `ui::icon::tests::marca_de_cada_agente_tem_asset` |
 | Todo `IconName` tem asset embutido em `assets.rs` (ícone novo sem entrada não desenha nada) | `ui::icon::tests::todo_icone_tem_asset_embutido` |
-| Todo atalho padrão é um chord válido, sem repetição, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
+| Todo atalho padrão é um chord válido, sem repetição, sem `Shift`, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::nenhum_padrao_usa_shift`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
 | Atalho trocado sobrevive ao arquivo; atalho ilegível ou repetido fica no padrão | `settings::tests::atalho_trocado_sobrevive_ao_arquivo`, `settings::tests::atalho_que_nao_se_le_fica_no_padrao`, `settings::tests::atalho_repetido_no_arquivo_mantem_o_primeiro`, `settings::tests::configuracao_sem_atalhos_usa_os_padroes` |
