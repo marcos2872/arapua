@@ -257,6 +257,12 @@ Cada card é dispensável e o "dispensado em" é persistido.
 Sobreposta no topo do painel de terminal; campo de busca + navegação anterior/próximo +
 contagem + botão fechar; `⌘F`, `⌘G`, `⇧⌘G`, `⌘E` (usar seleção).
 
+## 1.1 Barra de título
+
+> **Neste clone (fase 7)**: à direita, antes dos controles da janela, fica o botão de rodar comando
+> (`▶ <nome do primário>`, ou `+ criar comando` quando não há nenhum). Esquerdo roda, direito abre a
+> lista (`03` §4.3).
+
 ## 4. Inspetor
 
 Três painéis mutuamente exclusivos.
@@ -348,7 +354,8 @@ Overlay centrado sobre a janela (não é janela separada), com painel translúci
 - Teclado: ↑/↓ navega, ↵ executa, Esc fecha; abre com `⇧⌘P` ("Command Palette") ou
   `⌘P` ("Go to Worktree", que abre já filtrado por worktrees).
 
-> **Neste clone (fase 7)**: `Ctrl+Alt+P` abre a palette (Wayland não reporta `Shift` no chord) e
+> **Neste clone (fase 7)**: entre os itens está `abrir pasta no gerenciador` (usa o comando de
+> Configurações → geral). `Ctrl+Alt+P` abre a palette (Wayland não reporta `Shift` no chord) e
 > `Ctrl+Alt+K` abre já filtrada por worktree. O catálogo é gerado do estado da tela: só o que existe
 > hoje, item sem contexto **desabilitado com o motivo** no subtítulo. A recência fica em
 > `palette.json` e a lista mostra 9 itens por vez (filtra enquanto digita, sem rolagem). Fuzzy é
@@ -409,6 +416,7 @@ mostra de 1 em 1 as seções.
 | geral | idioma | `em breve` (desabilitado) |
 | geral | tema | segmentado: escuro / claro / sistema (segue o SO) |
 | geral | fonte da interface | stepper 12–20 px: escala barra, sidebar e esta tela (o terminal tem fonte própria) |
+| geral | abrir pasta com | `padrão do sistema` (`xdg-open`) ou `comando` (ex.: `superfile`), que roda numa aba do app com o caminho como argumento |
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+ `verde / `- `vermelho sintéticos), um por paleta: xterm / tomorrow / solarized (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
 | terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |

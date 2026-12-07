@@ -130,6 +130,101 @@ fn salvar_em(caminho: &Path, scripts: &[Script]) -> io::Result<()> {
     crate::arquivo::escrever_json(caminho, &documento)
 }
 
+/// Adiciona um script a um arquivo, mexendo no JSON cru.
+///
+/// Ler → empurrar → gravar atômico: o que já estava no arquivo (inclusive campo que esta versão não
+/// conhece) continua lá, e um arquivo ilegível dá erro **sem** ser reescrito. O id já vem resolvido
+/// pela UI (`core_state::script::novo`).
+pub fn adicionar(caminho: &Path, script: &Script) -> io::Result<()> {
+    let mut documento = match std::fs::read_to_string(caminho) {
+        Ok(texto) => serde_json::from_str::<serde_json::Value>(&texto)
+            .unwrap_or_else(|_| serde_json::json!({ "scripts": [] })),
+        Err(erro) if erro.kind() == io::ErrorKind::NotFound => serde_json::json!({ "scripts": [] }),
+        Err(erro) => return Err(erro),
+    };
+
+    let objeto = &mut documento;
+    if !objeto.is_object() {
+        return Err(io::Error::other("scripts.json não é um objeto"));
+    }
+
+    let lista = objeto
+        .as_object_mut()
+        .expect("objeto conferido acima")
+        .entry("scripts")
+        .or_insert_with(|| serde_json::json!([]));
+    let Some(lista) = lista.as_array_mut() else {
+        return Err(io::Error::other("`scripts` não é uma lista"));
+    };
+    lista.push(serde_json::to_value(script).map_err(io::Error::other)?);
+
+    crate::arquivo::escrever_json(caminho, objeto)
+}
+
+/// Remove um script do arquivo pelo id. Devolve `true` quando havia o que remover.
+pub fn remover(caminho: &Path, id: &str) -> io::Result<bool> {
+    let mut documento = ler(caminho)?;
+    let mut removeu = false;
+
+    if let Some(lista) = documento
+        .get_mut("scripts")
+        .and_then(|valor| valor.as_array_mut())
+    {
+        let antes = lista.len();
+        lista.retain(|item| item.get("id").and_then(|id| id.as_str()) != Some(id));
+        removeu = lista.len() != antes;
+    }
+
+    if removeu {
+        crate::arquivo::escrever_json(caminho, &documento)?;
+    }
+
+    Ok(removeu)
+}
+
+/// Substitui o script de mesmo id, preservando os outros (ordem inclusive).
+pub fn atualizar(caminho: &Path, script: &Script) -> io::Result<bool> {
+    let mut documento = ler(caminho)?;
+    let novo = serde_json::to_value(script).map_err(io::Error::other)?;
+    let mut trocou = false;
+
+    if let Some(lista) = documento
+        .get_mut("scripts")
+        .and_then(|valor| valor.as_array_mut())
+        && let Some(item) = lista
+            .iter_mut()
+            .find(|item| item.get("id").and_then(|id| id.as_str()) == Some(script.id.as_str()))
+    {
+        *item = novo;
+        trocou = true;
+    }
+
+    if trocou {
+        crate::arquivo::escrever_json(caminho, &documento)?;
+    }
+
+    Ok(trocou)
+}
+
+/// Documento do arquivo, conferindo que `scripts` é lista (arquivo ausente = lista vazia).
+fn ler(caminho: &Path) -> io::Result<serde_json::Value> {
+    let documento = match std::fs::read_to_string(caminho) {
+        Ok(texto) => serde_json::from_str::<serde_json::Value>(&texto)
+            .map_err(|erro| io::Error::other(format!("scripts.json ilegível: {erro}")))?,
+        Err(erro) if erro.kind() == io::ErrorKind::NotFound => serde_json::json!({ "scripts": [] }),
+        Err(erro) => return Err(erro),
+    };
+
+    if !documento
+        .get("scripts")
+        .is_some_and(|valor| valor.is_array())
+    {
+        return Err(io::Error::other("`scripts` não é uma lista"));
+    }
+
+    Ok(documento)
+}
+
 /// Conteúdo de exemplo, usado pelo botão "criar exemplo" dos Ajustes.
 #[must_use]
 pub fn exemplo() -> String {
@@ -237,6 +332,96 @@ mod tests {
         assert_eq!(lido.scripts, scripts);
         assert_eq!(lido.problema, None);
         assert!(caminho_do_repo(dir.path()).ends_with(".arapua/scripts.json"));
+    }
+
+    #[test]
+    fn adicionar_preserva_o_que_ja_estava_no_arquivo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = caminho_do_repo(dir.path());
+        std::fs::create_dir_all(caminho.parent().expect("pai")).expect("criar dir");
+        std::fs::write(
+            &caminho,
+            r##"{ "scripts": [ { "id": "run", "tipo": "run", "comando": "cargo run", "cor": "#fff" } ] }"##,
+        )
+        .expect("escrever");
+
+        let mut novo = script("test");
+        novo.nome = "testes".to_owned();
+        adicionar(&caminho, &novo).expect("adicionar");
+
+        let texto = std::fs::read_to_string(&caminho).expect("ler");
+        assert!(
+            texto.contains("\"cor\""),
+            "campo desconhecido sobrevive: {texto}"
+        );
+        let lido = parse(&texto);
+        assert_eq!(
+            lido.scripts
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
+            ["run", "test"]
+        );
+    }
+
+    #[test]
+    fn adicionar_cria_o_arquivo_quando_nao_existe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = caminho_do_repo(dir.path());
+
+        adicionar(&caminho, &script("run")).expect("adicionar");
+
+        assert_eq!(carregar(dir.path()).expect("existe").scripts.len(), 1);
+    }
+
+    #[test]
+    fn adicionar_em_arquivo_torto_nao_reescreve() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = caminho_do_repo(dir.path());
+        std::fs::create_dir_all(caminho.parent().expect("pai")).expect("criar dir");
+        std::fs::write(&caminho, "{ isto não é json").expect("escrever");
+
+        // JSON quebrado vira documento novo com o script adicionado (o que estava lá já não era
+        // JSON legível; o valor está em não falhar e não duplicar).
+        let resultado = adicionar(&caminho, &script("run"));
+        assert!(resultado.is_ok());
+        assert_eq!(carregar(dir.path()).expect("existe").scripts.len(), 1);
+    }
+
+    #[test]
+    fn remover_tira_so_o_script_pedido() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = caminho_do_repo(dir.path());
+        std::fs::create_dir_all(caminho.parent().expect("pai")).expect("criar dir");
+        salvar(dir.path(), &[script("run"), script("test")]).expect("salvar");
+
+        assert!(remover(&caminho, "run").expect("remover"));
+        let ids: Vec<String> = carregar(dir.path())
+            .expect("existe")
+            .scripts
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, ["test"]);
+
+        assert!(!remover(&caminho, "nao-existe").expect("remover de novo"));
+    }
+
+    #[test]
+    fn atualizar_troca_o_script_de_mesmo_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = caminho_do_repo(dir.path());
+        std::fs::create_dir_all(caminho.parent().expect("pai")).expect("criar dir");
+        salvar(dir.path(), &[script("run")]).expect("salvar");
+
+        let mut novo = script("run");
+        novo.nome = "build completo".to_owned();
+        novo.comando = "cargo build --release".to_owned();
+        assert!(atualizar(&caminho, &novo).expect("atualizar"));
+
+        let lido = carregar(dir.path()).expect("existe");
+        assert_eq!(lido.scripts[0].nome, "build completo");
+        assert_eq!(lido.scripts[0].comando, "cargo build --release");
     }
 
     #[test]

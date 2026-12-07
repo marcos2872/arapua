@@ -29,17 +29,26 @@ pub enum MenuAction {
     Palette,
     /// Abre o inspetor de notificações.
     Notificacoes,
-    /// Mostra o diálogo de gerenciar scripts (seção `scripts` dos Ajustes).
-    GerenciarScripts,
-    /// Roda o script (id).
-    RodarScript(String),
-    /// Para o script que roda na aba (id da aba).
-    PararScript(u64),
     /// Fecha o menu sem escolher nada.
     Close,
 }
 
-/// Um script na seção de scripts do menu.
+/// O que o card de comandos do botão `Run` pede ao app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptMenuAction {
+    /// Roda o script (id).
+    Rodar(String),
+    /// Para o script que roda na aba (id da aba).
+    Parar(u64),
+    /// Abre o modal de adicionar comando.
+    Adicionar,
+    /// Abre o modal de gerenciar os scripts do repositório.
+    Gerenciar,
+    /// Fecha o card sem escolher nada.
+    Close,
+}
+
+/// Um script no card do botão `Run`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptNoMenu {
     /// Id do script.
@@ -50,6 +59,8 @@ pub struct ScriptNoMenu {
     pub cor: u32,
     /// Aba em que ele roda, quando está rodando.
     pub aba: Option<u64>,
+    /// `true` quando veio do `scripts.json` global.
+    pub global: bool,
 }
 
 /// O que o card de opções de uma linha pede ao app.
@@ -83,7 +94,6 @@ pub fn menu(
     palette: &Palette,
     sidebar_visible: bool,
     shortcuts: &Shortcuts,
-    scripts: &[ScriptNoMenu],
     on_action: impl Fn(MenuAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -152,7 +162,7 @@ pub fn menu(
         },
     );
 
-    let mut itens: Vec<AnyElement> = vec![
+    let itens: Vec<AnyElement> = vec![
         item_about.into_any_element(),
         item_settings.into_any_element(),
         divider(&palette).into_any_element(),
@@ -161,60 +171,6 @@ pub fn menu(
         divider(&palette).into_any_element(),
         item_sidebar.into_any_element(),
     ];
-
-    // Scripts do repositório: a lista é reconstruída a cada abertura, então não fica obsoleta
-    // (`03` §4.3).
-    if !scripts.is_empty() {
-        itens.push(divider(&palette).into_any_element());
-        for script in scripts {
-            let rodando = script.aba.is_some();
-            let rotulo = if rodando {
-                format!("parar {}", script.nome)
-            } else {
-                format!("rodar {}", script.nome)
-            };
-            let acao = match script.aba {
-                Some(aba) => MenuAction::PararScript(aba),
-                None => MenuAction::RodarScript(script.id.clone()),
-            };
-
-            itens.push(
-                item(
-                    &palette,
-                    format!("menu-script-{}", script.id),
-                    IconName::Plus,
-                    rotulo,
-                    None,
-                    Some(script.cor),
-                    {
-                        let on_action = on_action.clone();
-                        let acao = acao.clone();
-                        move |_: &ClickEvent, window, cx| {
-                            on_action(acao.clone(), window, cx);
-                        }
-                    },
-                )
-                .into_any_element(),
-            );
-        }
-        itens.push(
-            item(
-                &palette,
-                "menu-gerenciar-scripts",
-                IconName::Cog,
-                "gerenciar scripts…",
-                None,
-                None,
-                {
-                    let on_action = on_action.clone();
-                    move |_: &ClickEvent, window, cx| {
-                        on_action(MenuAction::GerenciarScripts, window, cx)
-                    }
-                },
-            )
-            .into_any_element(),
-        );
-    }
 
     backdrop("menu-backdrop", {
         let on_action = on_action.clone();
@@ -362,6 +318,119 @@ pub fn menu_do_repo(
     backdrop("repo-backdrop", {
         let on_action = on_action.clone();
         move |_: &ClickEvent, window, cx| on_action(RepoAction::Close, window, cx)
+    })
+    .child(card(&palette, left, top, itens))
+}
+
+/// Card do botão `Run`, ancorado abaixo dele (canto direito da barra de título).
+///
+/// Sem os scripts do repositório ele não aparece — nesse caso o botão abre o modal de adicionar.
+pub fn menu_de_scripts(
+    palette: &Palette,
+    left: f32,
+    top: f32,
+    scripts: &[ScriptNoMenu],
+    on_action: impl Fn(ScriptMenuAction, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let palette = *palette;
+    let on_action = Rc::new(on_action);
+
+    let mut itens: Vec<AnyElement> = Vec::new();
+
+    // Local e global em seções separadas (`03` §4.3): o mesmo id pode existir nos dois arquivos e
+    // o local vence — mostrando os dois, dá para ver de onde vem cada um.
+    for global in [false, true] {
+        let da_secao: Vec<&ScriptNoMenu> = scripts
+            .iter()
+            .filter(|script| script.global == global)
+            .collect();
+        if da_secao.is_empty() {
+            continue;
+        }
+
+        if !itens.is_empty() {
+            itens.push(divider(&palette).into_any_element());
+        }
+        itens.push(
+            div()
+                .px(px(8.0))
+                .py(px(2.0))
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child(if global {
+                    "globais"
+                } else {
+                    "deste repositório"
+                })
+                .into_any_element(),
+        );
+
+        for script in da_secao {
+            let rodando = script.aba.is_some();
+            let (rotulo, acao) = match script.aba {
+                Some(aba) => (
+                    format!("parar {}", script.nome),
+                    ScriptMenuAction::Parar(aba),
+                ),
+                None => (
+                    format!("rodar {}", script.nome),
+                    ScriptMenuAction::Rodar(script.id.clone()),
+                ),
+            };
+
+            itens.push(
+                item(
+                    &palette,
+                    format!("script-menu-{}", script.id),
+                    IconName::Play,
+                    rotulo,
+                    rodando.then(|| "rodando".into()),
+                    Some(script.cor),
+                    {
+                        let on_action = on_action.clone();
+                        move |_: &ClickEvent, window, cx| on_action(acao.clone(), window, cx)
+                    },
+                )
+                .into_any_element(),
+            );
+        }
+    }
+
+    itens.push(divider(&palette).into_any_element());
+    itens.push(
+        item(
+            &palette,
+            "script-menu-adicionar",
+            IconName::Plus,
+            "adicionar comando…",
+            None,
+            None,
+            {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window, cx| on_action(ScriptMenuAction::Adicionar, window, cx)
+            },
+        )
+        .into_any_element(),
+    );
+    itens.push(
+        item(
+            &palette,
+            "script-menu-gerenciar",
+            IconName::Cog,
+            "gerenciar scripts…",
+            None,
+            None,
+            {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window, cx| on_action(ScriptMenuAction::Gerenciar, window, cx)
+            },
+        )
+        .into_any_element(),
+    );
+
+    backdrop("scripts-backdrop", {
+        let on_action = on_action.clone();
+        move |_: &ClickEvent, window, cx| on_action(ScriptMenuAction::Close, window, cx)
     })
     .child(card(&palette, left, top, itens))
 }

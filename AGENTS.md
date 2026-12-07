@@ -165,6 +165,13 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   `git status --porcelain=v2` + dois `diff --numstat`) é lido **numa thread** a cada 3 s com o painel
   aberto — `git` na thread de UI derrubaria um quadro. Painel de arquivos não existe (lazygit e
   superfile cobrem); PR/checks é a fase 8.
+- **Botão de rodar comando** (`ui/run_button.rs`, na barra de título): esquerdo roda o primário
+  (primeiro `run`), direito abre `ui/menu.rs::menu_de_scripts` com as seções `deste repositório` e
+  `globais` + adicionar/gerenciar. O **menu principal não lista scripts**. Sem nenhum comando, o
+  botão vira `+ criar comando` e abre o modal. O gerenciar (`ui/script_manager.rs`) lista os locais
+  para editar/remover/adicionar, reaproveitando o formulário de `ui/script_dialog.rs`
+  (`persistence::scripts::{adicionar, atualizar, remover}`). Ajustes → `scripts` mostra **só os
+  globais**.
 - **Scripts** (`core-state::script` + `persistence::scripts`): `.arapua/scripts.json` na **raiz do
   repositório** (não por worktree) + global em `$XDG_CONFIG_HOME/arapua/scripts.json`; repo
   sobrepõe o global de mesmo `id`. Cada script roda em `$SHELL -c` numa PTY própria
@@ -174,8 +181,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   primeira aba da worktree criada pelo app (`setup_pendente` no laço de 8 ms, prazo de 5 s).
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
-  `font_size`, `app_font_size`, `sidebar_width`, `inspector`, `inspector_width`, `default_path`,
-  `show_fps` e uma chave
+  `font_size`, `app_font_size`, `sidebar_width`, `inspector`, `inspector_width`, `file_manager`,
+  `default_path`, `show_fps` e uma chave
   `shortcut.<nome>` por atalho. Sem serde de propósito: são poucas chaves e o
   parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai no default sem
   derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.

@@ -5,8 +5,8 @@
 //! §1.1, ainda sem as ações do menu.
 
 use gpui::{
-    App, ClickEvent, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
-    Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, Styled, Window, div, px, rgb,
 };
 
 use crate::{
@@ -38,7 +38,6 @@ impl WorktreeContext {
 }
 
 /// Conteúdo textual da barra.
-#[derive(Debug, Clone)]
 pub struct TitleBarProps {
     /// Nome do app.
     pub app_name: SharedString,
@@ -46,6 +45,19 @@ pub struct TitleBarProps {
     pub context: Option<WorktreeContext>,
     /// Janela está maximizada (troca o ícone de maximizar).
     pub maximized: bool,
+    /// Ações à direita, antes dos controles da janela (o botão de rodar comando).
+    pub actions: Option<AnyElement>,
+}
+
+impl std::fmt::Debug for TitleBarProps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TitleBarProps")
+            .field("app_name", &self.app_name)
+            .field("context", &self.context)
+            .field("maximized", &self.maximized)
+            .field("actions", &self.actions.is_some())
+            .finish()
+    }
 }
 
 impl TitleBarProps {
@@ -55,6 +67,7 @@ impl TitleBarProps {
             app_name: app_name.to_owned().into(),
             context: None,
             maximized: false,
+            actions: None,
         }
     }
 
@@ -122,23 +135,28 @@ pub fn title_bar(
         );
     }
 
-    bar.child(div().flex_1())
-        .child(icon_button(
-            palette,
-            "title-bar-minimize",
-            IconName::Minimize,
-            |_, window, _| window.minimize_window(),
-        ))
-        .child(icon_button(
-            palette,
-            "title-bar-maximize",
-            maximize_icon,
-            |_, window, _| window.zoom_window(),
-        ))
-        .child(icon_button(
-            palette,
-            "title-bar-close",
-            IconName::Close,
-            |_, window, _| window.remove_window(),
-        ))
+    bar = bar.child(div().flex_1());
+
+    if let Some(actions) = props.actions {
+        bar = bar.child(actions);
+    }
+
+    bar.child(icon_button(
+        palette,
+        "title-bar-minimize",
+        IconName::Minimize,
+        |_, window, _| window.minimize_window(),
+    ))
+    .child(icon_button(
+        palette,
+        "title-bar-maximize",
+        maximize_icon,
+        |_, window, _| window.zoom_window(),
+    ))
+    .child(icon_button(
+        palette,
+        "title-bar-close",
+        IconName::Close,
+        |_, window, _| window.remove_window(),
+    ))
 }

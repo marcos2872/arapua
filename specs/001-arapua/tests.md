@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (108 testes, `crates/core-state/src/`)
+## core-state (111 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -62,6 +62,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Palette: fuzzy por subsequência, sem acento, início de palavra pontua mais, atalho entra na busca, desabilitado visível e no fim, recência desempata e tem teto | `paleta::tests::{fuzzy_acha_por_subsequencia_e_recusa_fora_de_ordem, acento_nao_atrapalha_a_busca, inicio_de_palavra_pontua_mais_que_meio_de_palavra, atalho_entra_na_busca, desabilitado_continua_visivel_e_vai_para_o_fim, recencia_sobe_no_desempate_e_nao_duplica, recencia_tem_teto}` |
 | Roda script: cria aba com o nome, devolve `RunScript`; id desconhecido e `setup` ausente não criam aba; scripts de outro repo não roubam o menu | `event::tests::{run_script_cria_aba_com_o_nome_e_devolve_o_comando, run_script_desconhecido_nao_cria_aba, run_setup_sem_script_de_preparacao_nao_cria_aba, run_setup_roda_o_script_de_preparacao, scripts_de_outro_repositorio_nao_roubam_o_menu, trocar_de_worktree_limpa_os_scripts_ate_recarregar}` |
 | Marcar uma notificação como lida (linha do inspetor) | `event::tests::marcar_notificacao_lida_marca_uma_so` |
+| Id do script vem do nome (sem acento, sem espaço, teto de 32) e colisão ganha sufixo | `script::tests::{id_vem_do_nome_sem_acento_e_sem_espaco, id_repetido_ganha_sufixo}` |
+| Script novo do modal: id derivado, comando vazio recusado, nome vazio vira o id | `script::tests::novo_confere_nome_e_comando` |
 
 ## git-repo (14 testes, `crates/git-repo/src/lib.rs`)
 
@@ -155,6 +157,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Moldura/bloco desenhados pelo app: `─` e `│` atravessam a célula inteira (é o que emenda a linha entre uma linha e a seguinte), canto fecha nas duas bordas do lado que abre, pesado é mais grosso, duplo são duas linhas, tracejado deixa fresta, bloco preenche a célula, sombreado é alfa, diagonal fica para a fonte | `ui::box_draw::tests::{horizontal_atravessa_a_celula_inteira, vertical_atravessa_a_altura_inteira, canto_toca_as_duas_bordas_do_lado_que_abre, cruz_abre_nos_quatro_lados, pesado_e_mais_grosso_que_leve, duplo_sao_dois_tracos_paralelos, tracejado_deixa_fresta, bloco_preenche_a_celula, sombreado_e_alfa_e_nao_traco, o_que_nao_e_moldura_fica_para_a_fonte}` |
 | Blink de texto (SGR 5) apaga o glifo na fase escura e não pinta o fundo | `ui::terminal_view::tests::blink_apaga_o_texto_e_nao_o_fundo` |
 | Chave `inspector` no `config.json`: default fechado, ida e volta, valor desconhecido cai no padrão | `settings::tests::inspetor_ida_e_volta_e_valor_desconhecido_cai_no_padrao` |
+| Gerenciador de arquivos: `null` = padrão do sistema, ida e volta, vazio cai no padrão | `settings::tests::gerenciador_de_arquivos_ida_e_volta_e_vazio_e_o_padrao` |
 | Largura do inspetor ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_do_inspetor_ida_e_volta_e_respeita_os_limites` |
 | Atalho formatado para a UI (`ctrl-alt-p` → `Ctrl+Alt+P`, setas e PageDown) | `app::tests::label_do_atalho_fica_legivel` |
 | Item de palette desabilitado carrega o motivo e não executa | `app::tests::item_desabilitado_carrega_o_motivo` |
@@ -163,7 +166,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 
-## persistence (47 testes, `crates/persistence/src/`)
+## persistence (52 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -181,6 +184,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Scripts: ausente ≠ vazio, JSON torto, script inválido descartado, id repetido fica com o primeiro, ida e volta, exemplo carrega | `scripts::tests::{arquivo_ausente_nao_e_lista_vazia, json_quebrado_nao_derruba_e_nao_inventa_script, script_invalido_e_descartado_sem_derrubar_os_outros, id_repetido_fica_com_o_primeiro, ida_e_volta_no_repositorio, exemplo_do_botao_carrega_sem_problema}` |
 | Recência: ausente = vazia, ida e volta, arquivo torto, teto e repetidos | `recencia::tests::{arquivo_ausente_e_recencia_vazia, ida_e_volta, arquivo_torto_vira_recencia_vazia, repetido_e_excedente_ficam_de_fora}` |
+| Gerenciador de comandos no arquivo: adicionar preserva o que já estava (inclusive campo desconhecido), remove só o pedido, atualiza o de mesmo id | `scripts::tests::{adicionar_preserva_o_que_ja_estava_no_arquivo, adicionar_cria_o_arquivo_quando_nao_existe, remover_tira_so_o_script_pedido, atualizar_troca_o_script_de_mesmo_id}` |
 
 ## sessions (36 testes, `crates/sessions/src/`)
 

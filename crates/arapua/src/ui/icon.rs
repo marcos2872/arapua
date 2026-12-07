@@ -37,6 +37,8 @@ pub enum IconName {
     Worktree,
     /// Nova aba.
     Plus,
+    /// Rodar comando (triângulo).
+    Play,
     /// Dividir à direita.
     SplitRight,
     /// Dividir abaixo.
@@ -77,6 +79,7 @@ impl IconName {
             IconName::Branch => "icons/branch.svg",
             IconName::Worktree => "icons/worktree.svg",
             IconName::Plus => "icons/plus.svg",
+            IconName::Play => "icons/play.svg",
             IconName::SplitRight => "icons/split-right.svg",
             IconName::SplitDown => "icons/split-down.svg",
             IconName::Pin => "icons/pin.svg",

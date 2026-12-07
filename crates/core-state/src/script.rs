@@ -177,6 +177,74 @@ pub fn id_valido(id: &str) -> bool {
         .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
 }
 
+/// Id a partir do nome: minúsculo, sem acento, só `[a-z0-9-]`, até [`ID_MAX`] bytes.
+///
+/// É o que o modal de adicionar comando faz com o nome digitado ("Rodar testes" → `rodar-testes`).
+#[must_use]
+pub fn id_a_partir_do_nome(nome: &str, usados: &[String]) -> String {
+    let mut id = String::new();
+    let mut ultimo_traco = true;
+
+    for caractere in crate::paleta::dobrar(nome).chars() {
+        if caractere.is_ascii_alphanumeric() {
+            id.push(caractere);
+            ultimo_traco = false;
+        } else if !ultimo_traco {
+            id.push('-');
+            ultimo_traco = true;
+        }
+
+        if id.len() == ID_MAX {
+            break;
+        }
+    }
+
+    let mut id = id.trim_matches('-').to_owned();
+    if id.is_empty() {
+        id = "comando".to_owned();
+    }
+    id.truncate(ID_MAX);
+
+    // Colisão ganha sufixo numérico: `run`, `run-2`, `run-3`…
+    if usados.contains(&id) {
+        for sufixo in 2..100 {
+            let candidato = format!("{}-{sufixo}", id.trim_end_matches('-'));
+            let candidato = if candidato.len() > ID_MAX {
+                format!(
+                    "{}-{sufixo}",
+                    &id[..ID_MAX.saturating_sub(sufixo.to_string().len() + 1)]
+                )
+            } else {
+                candidato
+            };
+
+            if !usados.contains(&candidato) {
+                return candidato;
+            }
+        }
+    }
+
+    id
+}
+
+/// Script novo digitado na UI, com o id derivado do nome e os limites conferidos.
+pub fn novo(
+    nome: &str,
+    comando: &str,
+    tipo: TipoScript,
+    usados: &[String],
+) -> Result<Script, Motivo> {
+    let mut script = Script {
+        id: id_a_partir_do_nome(nome, usados),
+        nome: nome.trim().to_owned(),
+        tipo,
+        comando: comando.trim().to_owned(),
+    };
+    script.validar()?;
+
+    Ok(script)
+}
+
 /// Lista final: repo primeiro, depois os globais; id colidente fica com o do repo (`03` §4.1).
 #[must_use]
 pub fn efetivos(repo: &[Script], globais: &[Script]) -> Vec<Efetivo> {
@@ -317,6 +385,41 @@ mod tests {
         assert_eq!(principal(&lista).map(|e| e.script.id.as_str()), Some("b"));
         assert_eq!(setup(&lista).map(|e| e.script.id.as_str()), Some("d"));
         assert!(principal(&efetivos(&[], &[])).is_none());
+    }
+
+    #[test]
+    fn id_vem_do_nome_sem_acento_e_sem_espaco() {
+        let sem = |nome: &str| id_a_partir_do_nome(nome, &[]);
+
+        assert_eq!(sem("Rodar testes"), "rodar-testes");
+        assert_eq!(sem("  deploy  produção!!  "), "deploy-producao");
+        assert_eq!(sem("--já era--"), "ja-era");
+        assert_eq!(sem("🔥"), "comando", "só símbolo vira o id padrão");
+        assert_eq!(id_a_partir_do_nome(&"a".repeat(80), &[]).len(), ID_MAX);
+    }
+
+    #[test]
+    fn id_repetido_ganha_sufixo() {
+        let usados = vec!["run".to_owned(), "run-2".to_owned()];
+        assert_eq!(id_a_partir_do_nome("run", &usados), "run-3");
+    }
+
+    #[test]
+    fn novo_confere_nome_e_comando() {
+        let script = novo("Build", "cargo build", TipoScript::Run, &[]).expect("válido");
+        assert_eq!(script.id, "build");
+        assert_eq!(script.nome, "Build");
+        assert_eq!(script.tipo, TipoScript::Run);
+
+        // Comando vazio é recusado; nome vazio vira o id (que sem letras vira `comando`).
+        assert_eq!(
+            novo("Build", "   ", TipoScript::Run, &[]),
+            Err(Motivo::Comando)
+        );
+        assert_eq!(
+            novo("", "echo oi", TipoScript::Run, &[]).map(|novo| novo.nome),
+            Ok("comando".to_owned())
+        );
     }
 
     #[test]

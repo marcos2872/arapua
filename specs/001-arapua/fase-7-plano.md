@@ -375,6 +375,10 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 | Hint do menu com o chord cru (`ctrl-alt-,`) | `keymap::label` (`Ctrl+Alt+,`) | mesma forma da palette |
 | Nada previa rodar script sem teclado | `ARAPUA_UI_DEMO_SCRIPT_ABERTA=1` roda o `run` no boot | é o que prova a aba e as variáveis por screenshot |
 | Inspetor com largura fixa de 320 px | arrastável pelo divisor da esquerda (240–720), gravado em `inspector_width` | pedido do usuário: a notificação longa não cabia. Mesmo gesto, debounce e flush da sidebar |
+| Seção de scripts no menu principal | **fora** do menu: o botão `▶ Run` da barra de título concentra tudo (esquerdo roda, direito lista local/global + adicionar/gerenciar) | pedido do usuário: o menu listava os comandos e não devia |
+| Só o modal de adicionar | modal de **gerenciar** os comandos locais (editar/remover/adicionar), reaproveitando o formulário | pedido do usuário: editar e remover sem abrir o JSON |
+| Ajustes → `scripts` com repo + globais | **só globais** | pedido do usuário: os locais se gerenciam no botão |
+| Abrir pasta sem botão dedicado | item `abrir pasta no gerenciador` na palette; comando configurável em Configurações → geral (`file_manager`), padrão `xdg-open` | pedido do usuário: nada de botão de pasta |
 
 ## 9. Desvios em relação à spec (registrados)
 

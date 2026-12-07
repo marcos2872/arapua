@@ -88,6 +88,10 @@ pub enum SettingsAction {
     AppFontDelta(f32),
     /// Começa a editar o caminho padrão.
     FocusPath,
+    /// Começa a editar o comando do gerenciador de arquivos.
+    FocusManager,
+    /// Volta o gerenciador ao padrão do sistema (`xdg-open`).
+    ManagerPadrao,
     /// Liga/desliga o fps na barra de status.
     ShowFps(bool),
     /// Troca o filtro do registro.
@@ -176,6 +180,10 @@ pub struct SettingsProps<'a> {
     pub default_path: &'a str,
     /// Se o campo do caminho está em edição.
     pub editing_path: bool,
+    /// Comando do gerenciador de arquivos (vazio = padrão do sistema).
+    pub file_manager: &'a str,
+    /// O campo do gerenciador está em edição.
+    pub editing_manager: bool,
     /// Fps mostrado na barra de status.
     pub show_fps: bool,
     /// Filtro do registro aberto na aba `dev`.
@@ -202,12 +210,8 @@ pub struct SettingsProps<'a> {
     pub notification_retention: usize,
     /// Scripts efetivos da worktree ativa.
     pub scripts: &'a [ScriptRow],
-    /// Caminho do `.arapua/scripts.json` do repositório.
-    pub scripts_path: String,
     /// Caminho do `scripts.json` global.
     pub scripts_globais_path: String,
-    /// O arquivo do repositório existe.
-    pub scripts_do_repo: bool,
 }
 
 /// Desenha a tela inteira (sem barra de título nem de status: quem monta é o `Root`).
@@ -495,6 +499,64 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 field(palette, props.default_path, props.editing_path, focus).into_any_element(),
                 Some("onde o shell abre quando não há worktree; Enter confirma, Esc sai".into()),
             ));
+
+            // Onde o "abrir pasta no gerenciador" da paleta abre: padrão do sistema ou comando.
+            let padrao = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::ManagerPadrao, window, cx)
+                }
+            };
+            let comando = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FocusManager, window, cx)
+                }
+            };
+
+            let mut escolha = segmented("gerenciador");
+            escolha = escolha
+                .child(choice(
+                    palette,
+                    "gerenciador-padrao",
+                    "padrão do sistema",
+                    props.file_manager.is_empty(),
+                    padrao,
+                ))
+                .child(choice(
+                    palette,
+                    "gerenciador-comando",
+                    "comando",
+                    !props.file_manager.is_empty() || props.editing_manager,
+                    comando,
+                ));
+
+            column = column.child(row(
+                palette,
+                "gerenciador",
+                "abrir pasta com",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(escolha)
+                    .child(field(
+                        palette,
+                        props.file_manager,
+                        props.editing_manager,
+                        {
+                            let on_action = on_action.clone();
+                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                on_action(SettingsAction::FocusManager, window, cx)
+                            }
+                        },
+                    ))
+                    .into_any_element(),
+                Some(
+                    "usado pelo item \"abrir pasta no gerenciador\" da paleta; ex.: superfile, yazi"
+                        .into(),
+                ),
+            ));
         }
         Section::Notificacoes => {
             column = column.child(section_title(palette, Section::Notificacoes));
@@ -579,32 +641,21 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
         Section::Scripts => {
             column = column.child(section_title(palette, Section::Scripts));
 
+            // Só os globais: os do repositório vivem no botão `Run` (lista do `⋯`) e no gerenciador
+            // dele — repetir aqui daria duas telas para o mesmo arquivo.
             column = column.child(row(
                 palette,
-                "scripts-repo",
-                "scripts do repositório",
+                "scripts-globais",
+                "arquivo global",
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.text))
-                            .child("{{repo}}".replace("{{repo}}", &props.scripts_path)),
-                    )
-                    .children((!props.scripts_do_repo).then(|| {
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.text_muted))
-                            .child("arquivo ausente: os scripts globais valem sozinhos")
-                    }))
+                    .text_xs()
+                    .text_color(rgb(palette.text))
+                    .child(props.scripts_globais_path.clone())
                     .into_any_element(),
-                None,
+                Some("valem em qualquer projeto; o repositório sobrepõe em colisão de id".into()),
             ));
 
-            if !props.scripts_do_repo {
-                let on_action = on_action.clone();
+            if props.scripts.is_empty() {
                 column = column.child(
                     div()
                         .flex()
@@ -616,15 +667,18 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                             "scripts-exemplo",
                             "criar exemplo",
                             false,
-                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                on_action(SettingsAction::CriarScriptsExemplo, window, cx)
+                            {
+                                let on_action = on_action.clone();
+                                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                    on_action(SettingsAction::CriarScriptsExemplo, window, cx)
+                                }
                             },
                         ))
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(palette.text_muted))
-                                .child("escreve .arapua/scripts.json com setup, run e test"),
+                                .child("escreve o scripts.json global com setup, run e test"),
                         ),
                 );
             }
@@ -634,42 +688,25 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     div()
                         .id(ElementId::Name(format!("script-{}", script.id).into()))
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
+                        .flex_col()
+                        .gap_1()
                         .py_2()
                         .border_b_1()
                         .border_color(rgb(palette.border))
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(script.cor))
-                                        .child(script.nome.clone()),
-                                )
-                                .child(div().text_xs().text_color(rgb(palette.text_muted)).child(
-                                    format!("{} · {} · {}", script.tipo, script.escopo, script.id),
-                                )),
+                                .text_sm()
+                                .text_color(rgb(script.cor))
+                                .child(script.nome.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!("{} · {}", script.tipo, script.id)),
                         ),
                 );
             }
-
-            column = column.child(row(
-                palette,
-                "scripts-globais",
-                "scripts globais",
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.text))
-                    .child(props.scripts_globais_path.clone())
-                    .into_any_element(),
-                Some("valem em qualquer projeto; o repositório sobrepõe em colisão de id".into()),
-            ));
         }
         Section::Agentes => {
             column = column.child(section_title(palette, Section::Agentes));

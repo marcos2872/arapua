@@ -50,9 +50,17 @@ use crate::{
         icon::IconName,
         icon_button::{icon_button, icon_button_with_hint},
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
-        menu::{LinhaAction, MenuAction, RepoAction, menu, menu_da_linha, menu_do_repo},
+        menu::{
+            LinhaAction, MenuAction, RepoAction, ScriptMenuAction, ScriptNoMenu, menu,
+            menu_da_linha, menu_de_scripts, menu_do_repo,
+        },
         notifications as notificacoes_ui,
         palette::{Linha as LinhaDaPaleta, PaletteAction, palette as palette_ui},
+        run_button::{RunButtonState, run_button},
+        script_dialog::{
+            Campo as CampoDoScript, EscopoDoModal, ScriptDialogAction, ScriptDialogProps,
+            script_dialog,
+        },
         settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::status_bar,
@@ -143,6 +151,12 @@ pub struct Root {
     cell: CellMetrics,
     /// Rascunho do caminho padrão (a tela de Configurações edita este buffer).
     path_draft: String,
+    /// Largura da janela no último quadro (ancora o card de comandos).
+    ui_width: f32,
+    /// Rascunho do comando do gerenciador de arquivos.
+    manager_draft: String,
+    /// O campo do gerenciador está em edição na tela de Configurações.
+    editing_manager: bool,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
     /// Último movimento do divisor (para saber se o arrasto ainda está andando).
@@ -237,12 +251,31 @@ pub struct Root {
     resumo_due: Option<Instant>,
     /// O item "abrir repositório" da palette pediu o seletor de pasta (que precisa da janela).
     pedido_abrir_repositorio: bool,
+    /// O botão `Run` pediu a lista de comandos (o cartão ancora no canto direito da janela).
+    pedido_menu_de_scripts: bool,
     /// Worktree recém-criada cujo `setup` ainda não rodou, e o prazo para esperar a lista de
     /// scripts chegar.
     setup_pendente: Option<(PathBuf, Instant)>,
     /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
     /// 3 s: rodá-lo aqui derrubaria um quadro).
     resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
+}
+
+/// Formulário de comando aberto dentro do gerenciador.
+#[derive(Debug, Clone)]
+struct FormDoScript {
+    /// Script sendo editado (`None` = novo).
+    id: Option<String>,
+    /// Nome digitado.
+    nome: String,
+    /// Comando digitado.
+    comando: String,
+    /// Tipo escolhido.
+    tipo: core_state::TipoScript,
+    /// Campo com foco.
+    campo: CampoDoScript,
+    /// Erro da última tentativa.
+    erro: Option<String>,
 }
 
 /// Um item do catálogo da palette e o que ele executa.
@@ -275,6 +308,8 @@ enum Acao {
     ApagarWorktree(WorktreeId),
     /// Abre o seletor de repositório.
     AbrirRepositorio,
+    /// Abre a worktree no gerenciador de arquivos configurado.
+    AbrirNoGerenciador,
     /// Item sem contexto: nunca executa.
     Nada,
 }
@@ -359,6 +394,35 @@ enum Overlay {
     MenuDoRepo { repository: RepoId, top: f32 },
     /// "Sobre": versão e links.
     About,
+    /// Lista de comandos do botão `Run`, ancorada abaixo dele.
+    MenuDeScripts {
+        /// Posição do cartão.
+        left: f32,
+        /// Posição do cartão.
+        top: f32,
+    },
+    /// Modal de gerenciar os scripts do repositório (lista + formulário).
+    GerenciarScripts {
+        /// Scripts lidos do `.arapua/scripts.json`.
+        itens: Vec<core_state::Script>,
+        /// Formulário aberto (editar ou adicionar); `None` = lista.
+        form: Option<FormDoScript>,
+    },
+    /// Modal de adicionar comando.
+    NovoScript {
+        /// Nome digitado.
+        nome: String,
+        /// Comando digitado.
+        comando: String,
+        /// Tipo escolhido.
+        tipo: core_state::TipoScript,
+        /// Escopo escolhido.
+        escopo: EscopoDoModal,
+        /// Campo com foco.
+        campo: CampoDoScript,
+        /// Erro da última tentativa.
+        erro: Option<String>,
+    },
     /// Command palette aberta.
     Paleta {
         /// Texto digitado.
@@ -445,6 +509,9 @@ impl Root {
             font_size: settings.font_size,
             cell: CellMetrics::estimate(settings.font_size),
             path_draft: String::new(),
+            ui_width: 0.0,
+            manager_draft: settings.file_manager.clone().unwrap_or_default(),
+            editing_manager: false,
             dragging: None,
             drag_moved_at: None,
             log_filter: Filter::default(),
@@ -496,6 +563,7 @@ impl Root {
             resumo: None,
             resumo_due: Some(Instant::now()),
             pedido_abrir_repositorio: false,
+            pedido_menu_de_scripts: false,
             setup_pendente: None,
             resumo_thread: None,
         };
@@ -642,6 +710,27 @@ impl Root {
             .detach();
         }
 
+        // Preview: scripts de exemplo na worktree aberta (o menu e a seção `scripts` os mostram).
+        if std::env::var_os("ARAPUA_UI_DEMO_SCRIPTS").is_some()
+            && let Some(raiz) = root.raiz_do_repo_selecionado()
+        {
+            let caminho = persistence::scripts::caminho_do_repo(&raiz);
+            if !caminho.exists() {
+                persistence::arquivo::escrever(&caminho, &persistence::scripts::exemplo()).ok();
+            }
+            if let Some(repo) = root.repo_selecionado() {
+                let eventos = root.run(Command::LoadScripts {
+                    repository: repo,
+                    raiz,
+                });
+                root.dispatch_many(eventos, cx);
+            }
+            // Preview: roda o script `run` sem teclado, para ver a aba e as variáveis.
+            if std::env::var_os("ARAPUA_UI_DEMO_SCRIPT_ABERTA").is_some() {
+                root.dispatch(Event::RunScript("run".to_owned()), cx);
+            }
+        }
+
         // Preview de UI: abre uma camada para inspeção por screenshot (`ARAPUA_UI_DEMO_OVERLAY`).
         match std::env::var("ARAPUA_UI_DEMO_OVERLAY").as_deref() {
             Ok("menu") => root.overlay = Some(Overlay::Menu),
@@ -654,6 +743,13 @@ impl Root {
                     editing_path: false,
                     capturing: None,
                 });
+            }
+            Ok("scripts") => {
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Scripts,
+                    editing_path: false,
+                    capturing: None,
+                })
             }
             Ok("shortcuts") => {
                 root.open_settings(cx);
@@ -689,6 +785,15 @@ impl Root {
                 root.carregar_resumo();
             }
             Ok("notificacoes") => root.inspector = Some(Painel::Notificacoes),
+            Ok("comandos") => {
+                if root.state.scripts.is_empty() {
+                    root.abrir_novo_script(cx);
+                } else {
+                    root.pedido_menu_de_scripts = true;
+                }
+            }
+            Ok("novo-comando") => root.abrir_novo_script(cx),
+            Ok("gerenciar") => root.abrir_gerenciador_de_scripts(cx),
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
             Ok("linha") => root.demo_card = Some("linha"),
             Ok("repo") => root.demo_card = Some("repo"),
@@ -696,27 +801,6 @@ impl Root {
         }
         // As worktrees podem já ter carregado acima (o git responde no boot).
         root.abrir_card_de_demo();
-
-        // Preview: scripts de exemplo na worktree aberta (o menu e a seção `scripts` os mostram).
-        if std::env::var_os("ARAPUA_UI_DEMO_SCRIPTS").is_some()
-            && let Some(raiz) = root.raiz_do_repo_selecionado()
-        {
-            let caminho = persistence::scripts::caminho_do_repo(&raiz);
-            if !caminho.exists() {
-                persistence::arquivo::escrever(&caminho, &persistence::scripts::exemplo()).ok();
-            }
-            if let Some(repo) = root.repo_selecionado() {
-                let eventos = root.run(Command::LoadScripts {
-                    repository: repo,
-                    raiz,
-                });
-                root.dispatch_many(eventos, cx);
-            }
-            // Preview: roda o script `run` sem teclado, para ver a aba e as variáveis.
-            if std::env::var_os("ARAPUA_UI_DEMO_SCRIPT_ABERTA").is_some() {
-                root.dispatch(Event::RunScript("run".to_owned()), cx);
-            }
-        }
 
         // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
         if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
@@ -2140,6 +2224,120 @@ impl Root {
     }
 
     /// Trata uma tecla enquanto uma camada modal está aberta.
+    /// Teclado do formulário dentro do gerenciador (Esc volta para a lista).
+    fn gerenciar_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some(Overlay::GerenciarScripts { itens, form }) = self.overlay.clone() else {
+            return;
+        };
+        let Some(mut atual) = form else {
+            return;
+        };
+
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                cx.notify();
+            }
+            "enter" => self.form_do_gerenciador(ScriptDialogAction::Salvar, itens, Some(atual), cx),
+            "tab" => {
+                atual.campo = match atual.campo {
+                    CampoDoScript::Nome => CampoDoScript::Comando,
+                    CampoDoScript::Comando => CampoDoScript::Nome,
+                };
+                self.overlay = Some(Overlay::GerenciarScripts {
+                    itens,
+                    form: Some(atual),
+                });
+                cx.notify();
+            }
+            "backspace" => {
+                match atual.campo {
+                    CampoDoScript::Nome => {
+                        atual.nome.pop();
+                    }
+                    CampoDoScript::Comando => {
+                        atual.comando.pop();
+                    }
+                }
+                self.overlay = Some(Overlay::GerenciarScripts {
+                    itens,
+                    form: Some(atual),
+                });
+                cx.notify();
+            }
+            _ => {
+                if let Some(typed) = typed_char(keystroke) {
+                    match atual.campo {
+                        CampoDoScript::Nome => atual.nome.push_str(&typed),
+                        CampoDoScript::Comando => atual.comando.push_str(&typed),
+                    }
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        itens,
+                        form: Some(atual),
+                    });
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Teclado do modal de adicionar comando: Tab troca de campo, ↵ salva, Esc fecha, o resto
+    /// digita no campo com foco (o mesmo `typed_char` do diálogo de worktree nova).
+    fn script_dialog_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.overlay = None;
+                cx.notify();
+            }
+            "enter" => self.on_script_dialog_action(ScriptDialogAction::Salvar, cx),
+            "tab" => {
+                let proximo = match self.overlay.clone() {
+                    Some(Overlay::NovoScript {
+                        campo: CampoDoScript::Nome,
+                        ..
+                    }) => CampoDoScript::Comando,
+                    _ => CampoDoScript::Nome,
+                };
+                self.on_script_dialog_action(ScriptDialogAction::Campo(proximo), cx);
+            }
+            "backspace" => {
+                if let Some(Overlay::NovoScript {
+                    campo,
+                    nome,
+                    comando,
+                    ..
+                }) = &mut self.overlay
+                {
+                    match campo {
+                        CampoDoScript::Nome => {
+                            nome.pop();
+                        }
+                        CampoDoScript::Comando => {
+                            comando.pop();
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            _ => {
+                if let Some(typed) = typed_char(keystroke)
+                    && let Some(Overlay::NovoScript {
+                        campo,
+                        nome,
+                        comando,
+                        ..
+                    }) = &mut self.overlay
+                {
+                    match campo {
+                        CampoDoScript::Nome => nome.push_str(&typed),
+                        CampoDoScript::Comando => comando.push_str(&typed),
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     /// Teclado da palette: ↑/↓ pulam item desabilitado, ↵ executa, Esc fecha, o resto edita a
     /// consulta (`02` §5).
     fn paleta_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
@@ -2214,10 +2412,51 @@ impl Root {
             return;
         }
 
+        if matches!(self.overlay, Some(Overlay::NovoScript { .. })) {
+            self.script_dialog_key(keystroke, cx);
+            return;
+        }
+
+        if let Some(Overlay::GerenciarScripts { form, .. }) = &self.overlay {
+            let com_form = form.is_some();
+            if !com_form {
+                if keystroke.key == "escape" {
+                    self.close_overlay(cx);
+                }
+                return;
+            }
+
+            self.gerenciar_key(keystroke, cx);
+            return;
+        }
+
         if let Some(Overlay::Settings { capturing, .. }) = &self.overlay
             && let Some(shortcut) = *capturing
         {
             self.capture_key(shortcut, keystroke, cx);
+            return;
+        }
+
+        if self.editing_manager {
+            match keystroke.key.as_str() {
+                "escape" | "enter" => {
+                    self.editing_manager = false;
+                    if keystroke.key == "enter" {
+                        self.commit_manager();
+                    }
+                    cx.notify();
+                }
+                "backspace" => {
+                    self.manager_draft.pop();
+                    cx.notify();
+                }
+                _ => {
+                    if let Some(typed) = typed_char(keystroke) {
+                        self.manager_draft.push_str(&typed);
+                        cx.notify();
+                    }
+                }
+            }
             return;
         }
 
@@ -2373,6 +2612,439 @@ impl Root {
         self.alternar_inspetor(Painel::Git, cx);
     }
 
+    /// Clique esquerdo no `Run`: roda o comando primário (o primeiro `run`, ou o primeiro da
+    /// lista). Sem nenhum comando, abre o modal de adicionar.
+    fn rodar_primario(&mut self, cx: &mut Context<Self>) {
+        let Some(efetivo) = core_state::script::principal(&self.state.scripts)
+            .or_else(|| self.state.scripts.first())
+            .cloned()
+        else {
+            self.abrir_novo_script(cx);
+            return;
+        };
+
+        self.rodar_script(&efetivo.script.id, cx);
+    }
+
+    /// Clique direito no `Run`: abre a lista de comandos (local/global) abaixo do botão.
+    ///
+    /// O cartão é posicionado no quadro seguinte, quando a largura da janela é conhecida (o botão
+    /// não sabe onde está, e o canto direito depende dela).
+    fn abrir_menu_de_scripts(&mut self, cx: &mut Context<Self>) {
+        if self.state.scripts.is_empty() {
+            self.abrir_novo_script(cx);
+            return;
+        }
+
+        self.pedido_menu_de_scripts = true;
+        cx.notify();
+    }
+
+    /// Abre o modal de gerenciar os scripts do repositório (lista do `.arapua/scripts.json`).
+    fn abrir_gerenciador_de_scripts(&mut self, cx: &mut Context<Self>) {
+        let itens = self
+            .raiz_do_repo_selecionado()
+            .and_then(|raiz| persistence::scripts::carregar(&raiz))
+            .map(|lido| lido.scripts)
+            .unwrap_or_default();
+
+        self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+        cx.notify();
+    }
+
+    /// Atende o pedido do botão `Run`: abre o cartão no canto direito, abaixo dele.
+    fn atender_pedido_de_scripts(&mut self) {
+        if !self.pedido_menu_de_scripts {
+            return;
+        }
+
+        self.pedido_menu_de_scripts = false;
+        if self.state.scripts.is_empty() || self.overlay.is_some() {
+            return;
+        }
+
+        self.overlay = Some(Overlay::MenuDeScripts {
+            left: (self.ui_width - theme::MENU_WIDTH - 8.0).max(8.0),
+            top: theme::TITLE_BAR_HEIGHT + 4.0,
+        });
+    }
+
+    /// Abre o modal de adicionar comando.
+    fn abrir_novo_script(&mut self, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::NovoScript {
+            nome: String::new(),
+            comando: String::new(),
+            tipo: core_state::TipoScript::Run,
+            escopo: EscopoDoModal::Repo,
+            campo: CampoDoScript::Nome,
+            erro: None,
+        });
+        cx.notify();
+    }
+
+    /// O que o card de comandos do botão `Run` pediu.
+    fn on_script_menu_action(
+        &mut self,
+        action: ScriptMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = window;
+        self.overlay = None;
+
+        match action {
+            ScriptMenuAction::Rodar(id) => self.rodar_script(&id, cx),
+            ScriptMenuAction::Parar(aba) => self.parar_script(aba, cx),
+            ScriptMenuAction::Adicionar => self.abrir_novo_script(cx),
+            ScriptMenuAction::Gerenciar => self.abrir_gerenciador_de_scripts(cx),
+            ScriptMenuAction::Close => cx.notify(),
+        }
+    }
+
+    /// O que o modal de gerenciar scripts pediu.
+    fn on_gerenciar_action(
+        &mut self,
+        action: crate::ui::script_manager::GerenciarAction,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::script_manager::GerenciarAction;
+
+        let Some(Overlay::GerenciarScripts { itens, form }) = self.overlay.clone() else {
+            return;
+        };
+
+        match action {
+            GerenciarAction::Fechar => {
+                self.overlay = None;
+                cx.notify();
+            }
+            GerenciarAction::Adicionar => {
+                self.overlay = Some(Overlay::GerenciarScripts {
+                    itens,
+                    form: Some(FormDoScript {
+                        id: None,
+                        nome: String::new(),
+                        comando: String::new(),
+                        tipo: core_state::TipoScript::Run,
+                        campo: CampoDoScript::Nome,
+                        erro: None,
+                    }),
+                });
+                cx.notify();
+            }
+            GerenciarAction::Editar(id) => {
+                let encontrado = itens.iter().find(|item| item.id == id).cloned();
+                if let Some(script) = encontrado {
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        itens,
+                        form: Some(FormDoScript {
+                            id: Some(script.id.clone()),
+                            nome: script.nome.clone(),
+                            comando: script.comando.clone(),
+                            tipo: script.tipo,
+                            campo: CampoDoScript::Nome,
+                            erro: None,
+                        }),
+                    });
+                }
+                cx.notify();
+            }
+            GerenciarAction::Remover(id) => {
+                if let Some(raiz) = self.raiz_do_repo_selecionado() {
+                    let caminho = persistence::scripts::caminho_do_repo(&raiz);
+                    if let Err(erro) = persistence::scripts::remover(&caminho, &id) {
+                        self.state.last_error = Some(format!("scripts: {erro}"));
+                    }
+                }
+                self.recarregar_scripts(cx);
+                let itens = self
+                    .raiz_do_repo_selecionado()
+                    .and_then(|raiz| persistence::scripts::carregar(&raiz))
+                    .map(|lido| lido.scripts)
+                    .unwrap_or_default();
+                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                cx.notify();
+            }
+            GerenciarAction::Formulario(acao) => self.form_do_gerenciador(acao, itens, form, cx),
+        }
+    }
+
+    /// Ações dentro do formulário do gerenciador (o mesmo do modal de adicionar).
+    fn form_do_gerenciador(
+        &mut self,
+        acao: ScriptDialogAction,
+        itens: Vec<core_state::Script>,
+        form: Option<FormDoScript>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut atual) = form else {
+            return;
+        };
+
+        match acao {
+            ScriptDialogAction::Campo(alvo) => atual.campo = alvo,
+            ScriptDialogAction::Tipo(tipo) => atual.tipo = tipo,
+            ScriptDialogAction::Escopo(_) => {}
+            ScriptDialogAction::Cancelar => {
+                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                cx.notify();
+                return;
+            }
+            ScriptDialogAction::Salvar => {
+                let Some(raiz) = self.raiz_do_repo_selecionado() else {
+                    atual.erro = Some("nenhuma worktree selecionada".to_owned());
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        itens,
+                        form: Some(atual),
+                    });
+                    cx.notify();
+                    return;
+                };
+                let caminho = persistence::scripts::caminho_do_repo(&raiz);
+
+                let resultado = match &atual.id {
+                    Some(id) => {
+                        let mut script = core_state::Script {
+                            id: id.clone(),
+                            nome: atual.nome.clone(),
+                            tipo: atual.tipo,
+                            comando: atual.comando.clone(),
+                        };
+                        script
+                            .validar()
+                            .map_err(|motivo| motivo.to_string())
+                            .and_then(|()| {
+                                persistence::scripts::atualizar(&caminho, &script)
+                                    .map(|_| ())
+                                    .map_err(|erro| format!("não deu para gravar: {erro}"))
+                            })
+                    }
+                    None => {
+                        let usados: Vec<String> =
+                            itens.iter().map(|script| script.id.clone()).collect();
+                        core_state::script::novo(&atual.nome, &atual.comando, atual.tipo, &usados)
+                            .map_err(|motivo| motivo.to_string())
+                            .and_then(|script| {
+                                persistence::scripts::adicionar(&caminho, &script)
+                                    .map_err(|erro| format!("não deu para gravar: {erro}"))
+                            })
+                    }
+                };
+
+                if let Err(erro) = resultado {
+                    atual.erro = Some(erro);
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        itens,
+                        form: Some(atual),
+                    });
+                    cx.notify();
+                    return;
+                }
+
+                self.recarregar_scripts(cx);
+                let itens = persistence::scripts::carregar(&raiz)
+                    .map(|lido| lido.scripts)
+                    .unwrap_or_default();
+                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                cx.notify();
+                return;
+            }
+        }
+
+        self.overlay = Some(Overlay::GerenciarScripts {
+            itens,
+            form: Some(atual),
+        });
+        cx.notify();
+    }
+
+    /// Relê os scripts efetivos da worktree ativa (depois de gravar/remover um comando).
+    fn recarregar_scripts(&mut self, cx: &mut Context<Self>) {
+        if let (Some(repository), Some(raiz)) =
+            (self.repo_selecionado(), self.raiz_do_repo_selecionado())
+        {
+            let eventos = self.run(Command::LoadScripts { repository, raiz });
+            self.dispatch_many(eventos, cx);
+        }
+    }
+
+    /// O que o modal de adicionar comando pediu.
+    fn on_script_dialog_action(&mut self, action: ScriptDialogAction, cx: &mut Context<Self>) {
+        let Some(Overlay::NovoScript {
+            nome,
+            comando,
+            tipo,
+            escopo,
+            campo,
+            ..
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        match action {
+            ScriptDialogAction::Campo(alvo) => {
+                if let Some(Overlay::NovoScript { campo, .. }) = &mut self.overlay {
+                    *campo = alvo;
+                }
+            }
+            ScriptDialogAction::Tipo(novo) => {
+                if let Some(Overlay::NovoScript { tipo, .. }) = &mut self.overlay {
+                    *tipo = novo;
+                }
+            }
+            ScriptDialogAction::Escopo(novo) => {
+                if let Some(Overlay::NovoScript { escopo, .. }) = &mut self.overlay {
+                    *escopo = novo;
+                }
+            }
+            ScriptDialogAction::Cancelar => {
+                self.overlay = None;
+            }
+            ScriptDialogAction::Salvar => {
+                let erro = self.gravar_script_novo(&nome, &comando, tipo, escopo, cx);
+                if let Some(Overlay::NovoScript { erro: atual, .. }) = &mut self.overlay {
+                    *atual = erro;
+                } else if erro.is_none() {
+                    self.overlay = None;
+                }
+            }
+        }
+
+        // Salvou: o modal fecha (o `gravar` já trocou o overlay para `None`).
+        if matches!(action, ScriptDialogAction::Salvar)
+            && let Some(Overlay::NovoScript { erro: None, .. }) = &self.overlay
+        {
+            self.overlay = None;
+        }
+
+        let _ = campo;
+        cx.notify();
+    }
+
+    /// Valida e grava o comando novo no arquivo do escopo escolhido. Devolve o erro para o modal.
+    fn gravar_script_novo(
+        &mut self,
+        nome: &str,
+        comando: &str,
+        tipo: core_state::TipoScript,
+        escopo: EscopoDoModal,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let raiz = self.raiz_do_repo_selecionado();
+        let caminho = match escopo {
+            EscopoDoModal::Repo => match &raiz {
+                Some(raiz) => persistence::scripts::caminho_do_repo(raiz),
+                None => return Some("nenhuma worktree selecionada".to_owned()),
+            },
+            EscopoDoModal::Global => match persistence::scripts::caminho_global() {
+                Some(caminho) => caminho,
+                None => return Some("sem diretório de configuração".to_owned()),
+            },
+        };
+
+        // Ids já usados no arquivo alvo: colisão ganha sufixo em vez de sobrescrever.
+        let usados: Vec<String> = persistence::scripts::carregar_de(&caminho)
+            .map(|lido| lido.scripts.into_iter().map(|script| script.id).collect())
+            .unwrap_or_default();
+
+        let script = match core_state::script::novo(nome, comando, tipo, &usados) {
+            Ok(script) => script,
+            Err(motivo) => return Some(motivo.to_string()),
+        };
+
+        if let Err(erro) = persistence::scripts::adicionar(&caminho, &script) {
+            return Some(format!("não deu para gravar: {erro}"));
+        }
+
+        // Recarrega a lista efetiva (o arquivo pode ter mudado por fora também).
+        if let (Some(repository), Some(raiz)) =
+            (self.repo_selecionado(), self.raiz_do_repo_selecionado())
+        {
+            let eventos = self.run(Command::LoadScripts { repository, raiz });
+            self.dispatch_many(eventos, cx);
+        }
+
+        self.overlay = None;
+        cx.notify();
+        None
+    }
+
+    /// Abre a worktree selecionada no gerenciador de arquivos configurado.
+    fn abrir_no_gerenciador(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(_, worktree)| worktree.path.clone())
+        else {
+            self.state.last_error = Some("nenhuma worktree selecionada".to_owned());
+            cx.notify();
+            return;
+        };
+
+        let Some(comando) = self.settings.file_manager.clone() else {
+            // Padrão do sistema: processo separado, sem tty (não é TUI).
+            self.state.last_error = None;
+            std::thread::spawn(move || {
+                if std::process::Command::new("xdg-open")
+                    .arg(&path)
+                    .spawn()
+                    .is_err()
+                {
+                    crate::log_warn!("xdg-open não abriu {}", path.display());
+                }
+            });
+            cx.notify();
+            return;
+        };
+
+        // Comando próprio (superfile, yazi…): aba do app, com o caminho como argumento final.
+        // A aspa fica no shell, não na interpolação: caminho com espaço continua um argumento.
+        let linha = format!("{comando} \"$ARAPUA_WORKTREE_PATH\"");
+        self.abrir_comando_em_aba("arquivos", &linha, cx);
+    }
+
+    /// Cria uma aba e sobe nela um comando de shell (gerenciador de arquivos, etc.).
+    fn abrir_comando_em_aba(&mut self, titulo: &str, comando: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.state.focused else {
+            return;
+        };
+
+        self.dispatch(Event::NewTab(pane), cx);
+        let Some(tab) = self.state.layout.pane(pane).and_then(|pane| pane.selected) else {
+            return;
+        };
+        self.dispatch(
+            Event::SetTabTitle {
+                tab,
+                title: titulo.to_owned(),
+            },
+            cx,
+        );
+
+        let cwd = self.worktree_directory(tab);
+        let ambiente = self.ambiente_da_aba(tab);
+        let envs: Vec<(&str, &str)> = ambiente
+            .iter()
+            .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
+            .collect();
+
+        match terminal::Terminal::spawn_comando(80, 24, cwd.as_deref(), comando, &envs) {
+            Ok(mut terminal) => {
+                let palette = *self.palette();
+                terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                terminal.set_palette(self.settings.terminal_theme);
+                self.terminals.insert(tab.get(), terminal);
+            }
+            Err(erro) => {
+                self.state.last_error = Some(format!("comando não abriu: {erro}"));
+            }
+        }
+
+        cx.notify();
+    }
+
     /// Abre a palette (com categoria fixa ou não).
     fn abrir_paleta(
         &mut self,
@@ -2486,6 +3158,20 @@ impl Root {
             selecionada.is_some(),
             "nenhuma worktree selecionada",
             selecionada.map_or(Acao::Nada, Acao::ApagarWorktree),
+        ));
+        itens.push(item(
+            "abrir-no-gerenciador",
+            "abrir pasta no gerenciador",
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            if selecionada.is_some() {
+                Acao::AbrirNoGerenciador
+            } else {
+                Acao::Nada
+            },
         ));
         itens.push(item(
             "abrir-repositorio",
@@ -2796,6 +3482,7 @@ impl Root {
                 // O seletor precisa da janela: abre no próximo clique do botão de menu.
                 self.pedido_abrir_repositorio = true;
             }
+            Acao::AbrirNoGerenciador => self.abrir_no_gerenciador(cx),
             Acao::Nada => {}
         }
 
@@ -2959,38 +3646,21 @@ impl Root {
             .map(|(repo, _)| repo.path.clone())
     }
 
-    /// Linhas da seção `scripts`, com o tipo e o escopo já resolvidos.
-    fn scripts_da_tela(&self) -> Vec<crate::ui::settings::ScriptRow> {
+    /// Linhas da seção `scripts` dos Ajustes: **só os globais** (`scripts.json` da config).
+    fn scripts_globais_da_tela(&self) -> Vec<crate::ui::settings::ScriptRow> {
         let palette = *self.palette();
-        self.state
-            .scripts
-            .iter()
-            .map(|efetivo| crate::ui::settings::ScriptRow {
-                id: efetivo.script.id.clone(),
-                nome: efetivo.script.nome.clone(),
-                tipo: efetivo.script.tipo.nome(),
-                escopo: efetivo.escopo.nome(),
-                cor: cor_do_tipo(efetivo.script.tipo, &palette),
+        persistence::scripts::carregar_globais()
+            .map(|lido| lido.scripts)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|script| crate::ui::settings::ScriptRow {
+                id: script.id.clone(),
+                nome: script.nome.clone(),
+                tipo: script.tipo.nome(),
+                escopo: core_state::Escopo::Global.nome(),
+                cor: cor_do_tipo(script.tipo, &palette),
             })
             .collect()
-    }
-
-    /// Caminho do `.arapua/scripts.json` do repositório selecionado.
-    fn scripts_path(&self) -> String {
-        self.raiz_do_repo_selecionado().map_or_else(
-            || "nenhum repositório selecionado".to_owned(),
-            |raiz| {
-                persistence::scripts::caminho_do_repo(&raiz)
-                    .display()
-                    .to_string()
-            },
-        )
-    }
-
-    /// O arquivo de scripts do repositório existe.
-    fn scripts_do_repo(&self) -> bool {
-        self.raiz_do_repo_selecionado()
-            .is_some_and(|raiz| persistence::scripts::caminho_do_repo(&raiz).exists())
     }
 
     /// Salva as preferências (o inspetor aberto, por exemplo).
@@ -3033,6 +3703,9 @@ impl Render for Root {
             self.ultima_varredura = None;
         }
         self.janela_ativa = ativa;
+        self.ui_width = f32::from(window.bounds().size.width);
+        self.atender_pedido_de_scripts();
+
         if self.pedido_abrir_repositorio {
             self.pedido_abrir_repositorio = false;
             self.pick_repository(window, cx);
@@ -3048,6 +3721,43 @@ impl Render for Root {
         if let Some(context) = self.context.clone() {
             props = props.with_context(context);
         }
+
+        // Botão de rodar comando: sem script, ele mesmo cria o primeiro.
+        let primario = core_state::script::principal(&self.state.scripts).cloned();
+        let rodando = self
+            .state
+            .scripts
+            .iter()
+            .any(|efetivo| self.aba_do_script(&efetivo.script.id).is_some());
+        let run_state = match &primario {
+            Some(efetivo) => RunButtonState::Rodar {
+                rotulo: efetivo.script.nome.clone(),
+                atalho: None,
+                rodando,
+            },
+            None => RunButtonState::Criar,
+        };
+        props.actions = Some(
+            run_button(
+                &palette,
+                run_state,
+                true,
+                {
+                    let weak = cx.weak_entity();
+                    move |_, _, cx| {
+                        weak.update(cx, |root, cx| root.rodar_primario(cx)).ok();
+                    }
+                },
+                {
+                    let weak = cx.weak_entity();
+                    move |_, _, cx| {
+                        weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
+                            .ok();
+                    }
+                },
+            )
+            .into_any_element(),
+        );
 
         let overlay_element = self.overlay_element(window, cx);
 
@@ -3158,6 +3868,104 @@ impl Root {
         }
 
         match self.overlay.as_ref()? {
+            Overlay::GerenciarScripts { itens, form } => {
+                let palette_tipos = *self.palette();
+                let linhas: Vec<crate::ui::script_manager::ItemDoGerenciador> = itens
+                    .iter()
+                    .map(|script| crate::ui::script_manager::ItemDoGerenciador {
+                        id: script.id.clone(),
+                        nome: script.nome.clone(),
+                        tipo: script.tipo.rotulo(),
+                        cor: cor_do_tipo(script.tipo, &palette_tipos),
+                    })
+                    .collect();
+
+                let props = form.as_ref().map(|form| ScriptDialogProps {
+                    nome: &form.nome,
+                    comando: &form.comando,
+                    tipo: form.tipo,
+                    escopo: EscopoDoModal::Repo,
+                    campo: form.campo,
+                    erro: form.erro.as_deref(),
+                    mostrar_escopo: false,
+                    confirmar: "salvar",
+                });
+
+                let weak = cx.weak_entity();
+                Some(
+                    crate::ui::script_manager::script_manager(
+                        &palette,
+                        &linhas,
+                        props,
+                        move |action, _, cx| {
+                            weak.update(cx, |root, cx| root.on_gerenciar_action(action, cx))
+                                .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            Overlay::MenuDeScripts { left, top } => {
+                let scripts: Vec<ScriptNoMenu> = self
+                    .state
+                    .scripts
+                    .iter()
+                    .map(|efetivo| ScriptNoMenu {
+                        id: efetivo.script.id.clone(),
+                        nome: efetivo.script.nome.clone(),
+                        cor: cor_do_tipo(efetivo.script.tipo, &palette),
+                        aba: self.aba_do_script(&efetivo.script.id),
+                        global: efetivo.escopo == core_state::Escopo::Global,
+                    })
+                    .collect();
+
+                let weak = cx.weak_entity();
+                Some(
+                    menu_de_scripts(
+                        &palette,
+                        *left,
+                        *top,
+                        &scripts,
+                        move |action, window, cx| {
+                            weak.update(cx, |root, cx| {
+                                root.on_script_menu_action(action, window, cx)
+                            })
+                            .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            Overlay::NovoScript {
+                nome,
+                comando,
+                tipo,
+                escopo,
+                campo,
+                erro,
+            } => {
+                let weak = cx.weak_entity();
+                Some(
+                    script_dialog(
+                        &palette,
+                        ScriptDialogProps {
+                            nome,
+                            comando,
+                            tipo: *tipo,
+                            escopo: *escopo,
+                            campo: *campo,
+                            erro: erro.as_deref(),
+                            mostrar_escopo: true,
+                            confirmar: "adicionar",
+                        },
+                        std::rc::Rc::new(move |action, _, cx| {
+                            weak.update(cx, |root, cx| root.on_script_dialog_action(action, cx))
+                                .ok();
+                        }),
+                    )
+                    .into_any_element(),
+                )
+            }
             Overlay::Paleta {
                 consulta,
                 selecao,
@@ -3197,24 +4005,12 @@ impl Root {
             Overlay::Menu => {
                 let weak = cx.weak_entity();
                 let sidebar_visible = self.sidebar_visible;
-                let scripts: Vec<crate::ui::menu::ScriptNoMenu> = self
-                    .state
-                    .scripts
-                    .iter()
-                    .map(|efetivo| crate::ui::menu::ScriptNoMenu {
-                        id: efetivo.script.id.clone(),
-                        nome: efetivo.script.nome.clone(),
-                        cor: cor_do_tipo(efetivo.script.tipo, &palette),
-                        aba: self.aba_do_script(&efetivo.script.id),
-                    })
-                    .collect();
 
                 Some(
                     menu(
                         &palette,
                         sidebar_visible,
                         &self.settings.shortcuts,
-                        &scripts,
                         move |action, _, cx| {
                             weak.update(cx, |root, cx| root.on_menu_action(action, cx))
                                 .ok();
@@ -3620,22 +4416,6 @@ impl Root {
             }
             MenuAction::Palette => self.abrir_paleta(None, cx),
             MenuAction::Notificacoes => self.alternar_inspetor(Painel::Notificacoes, cx),
-            MenuAction::GerenciarScripts => {
-                self.overlay = Some(Overlay::Settings {
-                    section: Section::Scripts,
-                    editing_path: false,
-                    capturing: None,
-                });
-                cx.notify();
-            }
-            MenuAction::RodarScript(id) => {
-                self.overlay = None;
-                self.rodar_script(&id, cx);
-            }
-            MenuAction::PararScript(aba) => {
-                self.overlay = None;
-                self.parar_script(aba, cx);
-            }
             MenuAction::Close => self.close_overlay(cx),
         }
     }
@@ -3775,6 +4555,17 @@ impl Root {
                 self.save_settings();
                 cx.notify();
             }
+            SettingsAction::FocusManager => {
+                self.editing_manager = true;
+                cx.notify();
+            }
+            SettingsAction::ManagerPadrao => {
+                self.settings.file_manager = None;
+                self.manager_draft.clear();
+                self.editing_manager = false;
+                self.save_settings();
+                cx.notify();
+            }
             SettingsAction::FocusPath => {
                 if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
                     *editing_path = true;
@@ -3860,6 +4651,8 @@ impl Root {
                 app_font_size: self.settings.app_font_size,
                 default_path: &self.path_draft,
                 editing_path: editing,
+                file_manager: &self.manager_draft,
+                editing_manager: self.editing_manager,
                 show_fps: self.settings.show_fps,
                 log_filter: self.log_filter,
                 logs: &self.logs_snapshot(),
@@ -3874,13 +4667,11 @@ impl Root {
                     .mute_notifications_for_active_surface,
                 rich_agent_notifications: self.settings.rich_agent_notifications,
                 notification_retention: self.settings.notification_retention,
-                scripts: &self.scripts_da_tela(),
-                scripts_path: self.scripts_path(),
+                scripts: &self.scripts_globais_da_tela(),
                 scripts_globais_path: persistence::scripts::caminho_global().map_or_else(
                     || "sem diretório de configuração".to_owned(),
                     |caminho| caminho.display().to_string(),
                 ),
-                scripts_do_repo: self.scripts_do_repo(),
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -3888,6 +4679,13 @@ impl Root {
             },
         )
         .into_any_element()
+    }
+
+    /// Grava o comando do gerenciador digitado (vazio = padrão do sistema).
+    fn commit_manager(&mut self) {
+        let comando = self.manager_draft.trim().to_owned();
+        self.settings.file_manager = (!comando.is_empty()).then_some(comando);
+        self.save_settings();
     }
 
     /// Grava o caminho padrão digitado (vazio = home) e sai da edição.

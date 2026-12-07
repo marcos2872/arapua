@@ -16,3 +16,5 @@ Os ícones de interface (`ellipsis`, `copy`, `chevron-down`, `chevron-right`) se
 A licença vale para o desenho do arquivo; as marcas continuam sendo dos donos e aparecem aqui só
 para identificar o agente na tela. Para trocar um ícone, substitua o SVG mantendo `fill="#000"` — o
 GPUI pinta o ícone com a cor de texto do elemento (`ui::icon`).
+
+- `play.svg` — Lucide "play" (`play`), ISC. Botão de rodar comando na barra de título.

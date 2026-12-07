@@ -119,6 +119,8 @@ pub struct Settings {
     pub inspector: InspectorPref,
     /// Largura do inspetor, em pixels (arrastada pelo divisor).
     pub inspector_width: f32,
+    /// Comando do gerenciador de arquivos; `None` = o padrão do sistema (`xdg-open`).
+    pub file_manager: Option<String>,
     /// Diretório onde o shell abre quando não há worktree selecionada.
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
@@ -149,6 +151,7 @@ impl Default for Settings {
             sidebar_width: theme::SIDEBAR_WIDTH,
             inspector: InspectorPref::default(),
             inspector_width: theme::INSPECTOR_WIDTH,
+            file_manager: None,
             default_path: None,
             show_fps: false,
             automated_action_policy: control::Politica::default(),
@@ -245,7 +248,7 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -253,6 +256,10 @@ impl Settings {
             self.sidebar_width,
             self.inspector.name(),
             self.inspector_width,
+            self.file_manager.as_ref().map_or_else(
+                || "null".to_owned(),
+                |comando| { format!("\"{}\"", escape(comando)) }
+            ),
             self.show_fps,
             self.automated_action_policy.nome(),
             self.agent_presence_badges,
@@ -296,6 +303,12 @@ impl Settings {
             && let Some(inspector) = InspectorPref::from_name(&value)
         {
             settings.inspector = inspector;
+        }
+
+        if let Some(value) = value_of(text, "file_manager")
+            && !value.trim().is_empty()
+        {
+            settings.file_manager = Some(value.trim().to_owned());
         }
 
         if let Some(value) = number_of(text, "inspector_width") {
@@ -448,6 +461,24 @@ mod tests {
 
         let torto = Settings::parse(r#"{ "inspector": "painel-magico" }"#);
         assert_eq!(torto.inspector, InspectorPref::Nenhum);
+    }
+
+    #[test]
+    fn gerenciador_de_arquivos_ida_e_volta_e_vazio_e_o_padrao() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.file_manager, None,
+            "sem chave, o padrão do sistema"
+        );
+
+        settings.file_manager = Some("superfile".to_owned());
+        assert_eq!(
+            Settings::parse(&settings.to_json()).file_manager.as_deref(),
+            Some("superfile")
+        );
+
+        let vazio = Settings::parse(r#"{ "file_manager": "  " }"#);
+        assert_eq!(vazio.file_manager, None);
     }
 
     #[test]

@@ -237,7 +237,14 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 - Um worktree com script rodando sobe para a seção Active e mostra um ponto colorido na
   linha.
 
-> **Neste clone (fase 7)**: os scripts moram em `.arapua/scripts.json` **na raiz do repositório**
+> **Neste clone (fase 7)**: o botão fica no **canto direito da barra de título**: clique esquerdo
+> roda o comando primário (o primeiro `run`; sem nenhum, abre o modal de adicionar) e clique direito
+> abre a lista com os comandos separados em `deste repositório` e `globais`, seguida de
+> `adicionar comando…` e `gerenciar scripts…`. O gerenciar abre um modal com todos os comandos
+> **locais** para editar (nome, comando, tipo) ou remover, mais o "adicionar". O **menu principal não
+> lista scripts** — a lista mora no botão, para não ter duas telas do mesmo arquivo.
+>
+> Os scripts moram em `.arapua/scripts.json` **na raiz do repositório**
 > (versionável) e em `$XDG_CONFIG_HOME/arapua/scripts.json` (globais); o repo sobrepõe o global de
 > mesmo `id`. Tipos entregues: `setup`, `run`, `test`, `lint`, `format`, `deploy`, `custom` —
 > `archive`, `delete`, `open-file` e o bloqueio por exit code (`FR-024`) esperam a operação de
