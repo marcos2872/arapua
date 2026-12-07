@@ -31,6 +31,7 @@ mão com o app fechado — a gravação é atômica (temporário + rename) e nã
 | `make` | `make -v` | atalhos do projeto |
 | Driver Vulkan (Mesa/RADV) | `ls /usr/share/vulkan/icd.d/` | **obrigatório**: sem ele o app sai com `Unable to init GPU context` |
 | Bibliotecas de desenvolvimento | `make deps` | fontconfig, freetype, wayland, xkbcommon, **xkbcommon-x11**, x11 |
+| Fonte com ícones de TUI (Nerd Font) | `make fonte` | `make deps` e `make release` já instalam; sem ela TUI moderna (superfile, lazygit, nvim) sai sem ícone |
 | Zig 0.17.x no `PATH` | `zig version` | a crate `ghostty-vt` compila o `libghostty-vt` a partir do fonte |
 
 Pacotes no Fedora (uma linha, pelo helper — o `sudo` desta sessão é bloqueado):
@@ -39,6 +40,14 @@ Pacotes no Fedora (uma linha, pelo helper — o `sudo` desta sessão é bloquead
 /usr/local/libexec/msbos-priv dnf-install fontconfig-devel freetype-devel wayland-devel \
   libxkbcommon-devel libxkbcommon-x11-devel vulkan-loader-devel libX11-devel mesa-vulkan-drivers
 ```
+
+**Fonte do terminal.** O app não embute fonte: quem resolve o glifo é o fontconfig. O terminal usa
+`JetBrainsMono Nerd Font` — a JetBrains Mono com os ícones de TUI (Private Use Area) dentro. O
+Fedora não empacota Nerd Font, então o `make fonte` baixa o `.tar.xz` de 7 MB do release do projeto
+nerd-fonts (versão e sha256 fixos no `Makefile`, como o `zmx`), extrai só os quatro estilos usados
+em `~/.local/share/fonts/JetBrainsMonoNerdFont/` e roda `fc-cache`. Sem essa fonte o texto continua
+funcionando (cai na JetBrains Mono comum), mas cada ícone de TUI vira célula vazia — e o
+`git diff`/`htop` continuam normais, porque moldura e bloco são desenhados pelo app, não pela fonte.
 
 **Zig**: o Fedora só empacota 0.16, então o 0.17 vem do ziglang.org, sem root (versão e sha256 de
 cada tarball estão em <https://ziglang.org/download/index.json>):

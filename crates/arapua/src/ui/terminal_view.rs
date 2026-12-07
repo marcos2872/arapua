@@ -16,6 +16,7 @@ use gpui::{
 use terminal::{Cell, CellWidth, Cursor, Grid};
 
 use crate::theme::{self, Palette};
+use crate::ui::box_draw::{self, Ret};
 
 /// Fonte do terminal com fallback para emoji/símbolos (sem isso o logo do pi vira quadrado).
 pub fn fonte_terminal() -> gpui::Font {
@@ -141,6 +142,8 @@ pub fn terminal_view(
 struct TerminalPaint {
     /// Fundos, seleção e cursor em bloco (antes do texto).
     quads: Vec<(Bounds<Pixels>, Hsla)>,
+    /// Traços de moldura e bloco, pintados sobre os fundos e antes do texto.
+    glifos: Vec<(Bounds<Pixels>, Hsla)>,
     /// Trechos de texto na posição da coluna.
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     /// Barra, sublinhado e contorno do cursor (por cima do texto).
@@ -153,7 +156,7 @@ struct RunStyle {
     color: Hsla,
     bold: bool,
     italic: bool,
-    underline: bool,
+    underline: terminal::Underline,
     strikethrough: bool,
 }
 
@@ -176,7 +179,7 @@ impl Run {
                 color: default_color,
                 bold: false,
                 italic: false,
-                underline: false,
+                underline: terminal::Underline::None,
                 strikethrough: false,
             },
         }
@@ -207,6 +210,7 @@ fn prepaint(
 
     let mut paint = TerminalPaint {
         quads: Vec::new(),
+        glifos: Vec::new(),
         lines: Vec::new(),
         overlays: Vec::new(),
     };
@@ -254,7 +258,7 @@ fn prepaint(
             let under_cursor = cursor_here.is_some_and(|cursor| cursor.x == col);
             let bit = selected.is_some_and(|(from, to)| col >= from && col <= to);
 
-            let style = cell_style(palette, cell, under_cursor, cursor_here, bit);
+            let style = cell_style(palette, cell, under_cursor, cursor_here, bit, blink_on);
 
             // Fundo da célula, emendando células vizinhas da mesma cor num retângulo só.
             match (style.background, background) {
@@ -277,6 +281,40 @@ fn prepaint(
                     background = None;
                 }
                 (None, None) => {}
+            }
+
+            // Sombreado (`░▒▓`) é a célula inteira com alfa, no lugar do glifo.
+            if let Some(alfa) = sombra_da_celula(cell) {
+                flush_run(
+                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
+                );
+                paint.glifos.push((
+                    cell_rect(row_origin, col, 1, cell_width, cell_height),
+                    style.run.color.opacity(alfa),
+                ));
+                continue;
+            }
+
+            // Moldura e bloco têm desenho próprio: saem do texto e viram retângulos na célula
+            // inteira (é o que emenda a linha entre uma linha de texto e a seguinte).
+            if let Some(tracos) = molduras_da_celula(cell, cell_width, cell_height) {
+                flush_run(
+                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
+                );
+                let color = style.run.color;
+                for traco in tracos {
+                    paint.glifos.push((
+                        Bounds::new(
+                            point(
+                                row_origin.x + cell_width * (f32::from(col) + traco.0),
+                                row_origin.y + cell_height * traco.1,
+                            ),
+                            size(cell_width * traco.2, cell_height * traco.3),
+                        ),
+                        color,
+                    ));
+                }
+                continue;
             }
 
             // Célula de continuação de glifo largo não desenha nada (o glifo invade as 2 colunas).
@@ -342,12 +380,40 @@ fn prepaint(
     paint
 }
 
+/// Traços de moldura/bloco de uma célula, em fração da célula (vazio para texto comum).
+///
+/// Sombreado (`░▒▓`) não é traço: é a célula inteira com alfa, então vira um retângulo só.
+fn molduras_da_celula(cell: &Cell, cell_width: Pixels, cell_height: Pixels) -> Option<Vec<Ret>> {
+    let c = caractere_unico(cell)?;
+    let traco = px(theme::TERMINAL_LINE_THICKNESS);
+    let tx = f32::from(traco) / f32::from(cell_width);
+    let ty = f32::from(traco) / f32::from(cell_height);
+
+    box_draw::molduras(c, tx, ty)
+}
+
+/// Opacidade de um bloco de sombreado (`░▒▓`), se a célula for um.
+fn sombra_da_celula(cell: &Cell) -> Option<f32> {
+    box_draw::sombra(caractere_unico(cell)?)
+}
+
+/// O caractere da célula, se ela tiver exatamente um (glifo largo/combinante não conta).
+fn caractere_unico(cell: &Cell) -> Option<char> {
+    let mut chars = cell.text.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "é o passo de pintura, com o estado do quadro"
 )]
 fn paint(paint: TerminalPaint, line_height: Pixels, window: &mut Window, cx: &mut gpui::App) {
     for (bounds, color) in paint.quads {
+        window.paint_quad(fill(bounds, color));
+    }
+
+    for (bounds, color) in paint.glifos {
         window.paint_quad(fill(bounds, color));
     }
 
@@ -373,6 +439,7 @@ fn cell_style(
     under_cursor: bool,
     cursor: Option<Cursor>,
     selected: bool,
+    blink_on: bool,
 ) -> CellStyle {
     let fg = cell.fg.map_or(palette.terminal_fg, terminal::Rgb::hex);
     let bg = cell
@@ -392,6 +459,12 @@ fn cell_style(
     }
 
     if cell.attrs.invisible {
+        color = background.unwrap_or(bg);
+    }
+
+    // SGR 5 apaga o texto na fase escura do pisca (o fundo não pisca). Usa o mesmo relógio do
+    // cursor, então não entra um segundo laço de quadro.
+    if cell.attrs.blink && !blink_on {
         color = background.unwrap_or(bg);
     }
 
@@ -442,10 +515,12 @@ fn flush_run(
         font: run_font,
         color: run.style.color,
         background_color: None,
-        underline: run.style.underline.then(|| UnderlineStyle {
+        underline: (run.style.underline != terminal::Underline::None).then(|| UnderlineStyle {
             thickness: px(1.0),
             color: Some(run.style.color),
-            wavy: false,
+            // O GPUI só sabe reto e ondulado: duplo/pontilhado/tracejado saem retos (o SGR 4:x é
+            // preservado no grid para quando o desenho acompanhar).
+            wavy: run.style.underline == terminal::Underline::Curly,
         }),
         strikethrough: run.style.strikethrough.then(|| StrikethroughStyle {
             thickness: px(1.0),
@@ -548,6 +623,28 @@ mod tests {
     #[test]
     fn mistura_zero_mantem_a_cor() {
         assert_eq!(blend(0x112233, 0xffffff, 0.0), 0x112233);
+    }
+
+    #[test]
+    fn blink_apaga_o_texto_e_nao_o_fundo() {
+        let palette = Palette::DARK;
+        let celula = Cell {
+            text: "X".to_owned(),
+            width: terminal::CellWidth::Narrow,
+            fg: None,
+            bg: None,
+            attrs: terminal::Attributes {
+                blink: true,
+                ..terminal::Attributes::default()
+            },
+        };
+
+        let acesso = cell_style(&palette, &celula, false, None, false, true);
+        let apagado = cell_style(&palette, &celula, false, None, false, false);
+
+        assert_eq!(acesso.run.color, hsla(palette.terminal_fg));
+        assert_eq!(apagado.run.color, hsla(palette.terminal_bg));
+        assert_eq!(apagado.background, None, "o fundo não pisca");
     }
 
     #[test]

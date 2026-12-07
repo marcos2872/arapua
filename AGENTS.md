@@ -25,7 +25,8 @@ a lista viva).
 | `make lint` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `make test` | `cargo test --workspace` |
 | `make check` | `fmt-check` + `lint` + `test` — é o portão antes de commitar |
-| `make deps` | confere via `pkg-config` fontconfig, freetype, wayland, xkbcommon, x11, exige **Zig 0.17.x** no `PATH` e instala o `zmx` |
+| `make deps` | confere via `pkg-config` fontconfig, freetype, wayland, xkbcommon, x11, exige **Zig 0.17.x** no `PATH` e instala o `zmx` e a fonte (`fonte`) |
+| `make fonte` | instala a `JetBrainsMono Nerd Font` 3.5.1 (`.tar.xz` do nerd-fonts com sha256 conferido) em `~/.local/share/fonts` + `fc-cache`; sem ela toda TUI moderna sai sem ícone |
 | `make zmx` | empacota o `zmx` 1.0.2 (release com sha256 conferido) em `~/.local/share/arapua/bin/zmx`; é o daemon das sessões persistentes |
 | `make coverage` | `cargo llvm-cov --workspace --summary-only` (precisa de `cargo-llvm-cov` + `llvm-tools-preview`) |
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
@@ -146,6 +147,11 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   pixels da célula, **e Shift fura**: shift+arrastar/roda é seleção e histórico locais, como no
   Ghostty; com mouse ligado o ponteiro ali é a seta, sem mouse é I-beam. As decisões e o que ainda
   falta estão em `specs/001-arapua/terminal-fidelidade.md`.
+- **Moldura e bloco não passam pela fonte**: `─│┌┼╔═║▀▄█▌░▒▓` (`U+2500`–`U+259F`) saem da
+  `ShapedLine` e viram retângulo na célula inteira em `ui/box_draw.rs`. O glifo da fonte não cobre a
+  célula (a linha é 1,4× a fonte), então desenhar de fonte deixava a vertical com fresta entre uma
+  linha e a seguinte — moldura de TUI tracejada. Diagonal `╱╲╳` fica na fonte. Fonte e fallback
+  estão em `theme.rs` (`JetBrainsMono Nerd Font`, instalada pelo `make fonte`).
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
   `font_size`, `app_font_size`, `sidebar_width`, `default_path`, `show_fps` e uma chave

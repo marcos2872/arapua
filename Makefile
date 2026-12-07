@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release desktop fmt fmt-check lint test check deps zmx coverage coverage-check clean
+.PHONY: help dev watch build release desktop fmt fmt-check lint test check deps zmx fonte coverage coverage-check clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -24,7 +24,7 @@ watch: ## roda em modo dev com hot reload (reinicia ao salvar)
 build: ## compila em debug
 	$(CARGO) build -p $(PKG)
 
-release: desktop ## compila otimizado e instala o .desktop e o ícone
+release: desktop fonte ## compila otimizado e instala o .desktop, o ícone e a fonte
 	$(CARGO) build -p $(PKG) --release
 
 # Ícone da janela no Wayland: o compositor não recebe ícone do cliente, resolve pelo `app_id`
@@ -98,7 +98,36 @@ zmx: ## instala o zmx empacotado em ~/.local/share/arapua/bin (sessões persiste
 	install -m 755 "$$dir/zmx" "$(ZMX_BIN)"; \
 	echo "zmx $(ZMX_VERSION) instalado em $(ZMX_BIN)"
 
-deps: zmx ## confere as dependências de sistema do GPUI e o Zig do libghostty-vt
+# Fonte das TUIs (Nerd Font): o app não embute fonte nenhuma, quem resolve o ícone é o
+# fontconfig. Sem ela, superfile/lazygit/nvim mostram buraco onde deveria ter ícone. O `.tar.xz`
+# tem os mesmos arquivos do `.zip` de 133 MB; só os quatro estilos usados saem de lá.
+FONTE_VERSION := 3.5.1
+FONTE_SHA256  := 04d5e8f903693f9dd13e16f867e994834e681eb3c72c0d337a770dcda09010cf
+FONTE_DIR     := $(HOME)/.local/share/fonts/JetBrainsMonoNerdFont
+
+fonte: ## instala a JetBrainsMono Nerd Font (ícones de TUI) em ~/.local/share/fonts
+	@if fc-list 2>/dev/null | grep -qi 'JetBrainsMono Nerd Font'; then \
+		echo "JetBrainsMono Nerd Font: já instalada"; \
+		exit 0; \
+	fi; \
+	for p in curl tar xz fc-cache; do \
+		command -v $$p >/dev/null 2>&1 || { echo "fonte: $$p não encontrado no PATH"; exit 1; }; \
+	done; \
+	dir=$$(mktemp -d); \
+	trap 'rm -rf "$$dir"' EXIT; \
+	echo "baixando JetBrainsMono Nerd Font $(FONTE_VERSION)..."; \
+	curl -fsSL -o "$$dir/fonte.tar.xz" \
+		"https://github.com/ryanoasis/nerd-fonts/releases/download/v$(FONTE_VERSION)/JetBrainsMono.tar.xz" || exit 1; \
+	echo "$(FONTE_SHA256)  $$dir/fonte.tar.xz" | sha256sum -c --quiet - || { \
+		echo "fonte: sha256 não confere, nada foi instalado"; exit 1; }; \
+	mkdir -p "$(FONTE_DIR)"; \
+	tar -xJf "$$dir/fonte.tar.xz" -C "$(FONTE_DIR)" \
+		JetBrainsMonoNerdFont-Regular.ttf JetBrainsMonoNerdFont-Bold.ttf \
+		JetBrainsMonoNerdFont-Italic.ttf JetBrainsMonoNerdFont-BoldItalic.ttf || exit 1; \
+	fc-cache -f "$(FONTE_DIR)" >/dev/null 2>&1; \
+	echo "fonte: JetBrainsMono Nerd Font $(FONTE_VERSION) em $(FONTE_DIR)"
+
+deps: zmx fonte ## confere as dependências de sistema do GPUI, o Zig do libghostty-vt e a fonte
 	@missing=""; \
 	for p in wayland-client xkbcommon xkbcommon-x11 vulkan x11 fontconfig freetype2; do \
 		pkg-config --exists $$p || missing="$$missing $$p"; \

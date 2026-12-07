@@ -71,10 +71,11 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Bases da worktree: remota só entra sem local homônima e nunca o `<remoto>/HEAD` | `branches_remotas_sem_repetir_a_local_e_sem_head` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (55 testes, `crates/terminal/src/`)
+## terminal (56 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
+| Estilo do sublinhado (SGR 4:x: ondulado, duplo, desligado) chega na célula | `screen::tests::sgr_4_x_traz_o_estilo_do_sublinhado` |
 | Shell sobe na PTY e responde a comando | `pty::tests::shell_roda_e_responde_ao_comando` |
 | Resize da PTY (com pixels da célula) não quebra a sessão | `pty::tests::resize_nao_quebra_a_sessao` |
 | Texto e quebra de linha na grade | `screen::tests::escreve_texto_e_quebra_linha` |
@@ -114,7 +115,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Tecla morta em composição não manda nada ao shell (o `~` do ABNT2 não vira `'`) | `input::tests::{tecla_morta_nao_leva_texto, pontuacao_digitavel_ainda_leva_texto}`, `screen::tests::tecla_morta_nao_escreve_no_shell` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 59 testes)
+## arapua (binário, 70 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -142,6 +143,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Fonte da interface limitada; config antiga sem a chave usa o padrão | `settings::tests::fonte_do_app_e_limitada_ao_intervalo`, `settings::tests::configuracao_antiga_sem_fonte_do_app_usa_o_padrao` |
 | Registro: filtro por nível, teto de 1000 linhas e carimbo `mm:ss.mmm` | `log::tests::{filtro_por_nivel, registro_guarda_o_que_recebe_e_respeita_o_teto, carimbo_em_minutos_segundos_e_milesimos}` |
 | Métrica de emergência segue o ratio do tema | `ui::terminal_view::tests::metrica_de_emergencia_segue_o_ratio_do_tema` |
+| Moldura/bloco desenhados pelo app: `─` e `│` atravessam a célula inteira (é o que emenda a linha entre uma linha e a seguinte), canto fecha nas duas bordas do lado que abre, pesado é mais grosso, duplo são duas linhas, tracejado deixa fresta, bloco preenche a célula, sombreado é alfa, diagonal fica para a fonte | `ui::box_draw::tests::{horizontal_atravessa_a_celula_inteira, vertical_atravessa_a_altura_inteira, canto_toca_as_duas_bordas_do_lado_que_abre, cruz_abre_nos_quatro_lados, pesado_e_mais_grosso_que_leve, duplo_sao_dois_tracos_paralelos, tracejado_deixa_fresta, bloco_preenche_a_celula, sombreado_e_alfa_e_nao_traco, o_que_nao_e_moldura_fica_para_a_fonte}` |
+| Blink de texto (SGR 5) apaga o glifo na fase escura e não pinta o fundo | `ui::terminal_view::tests::blink_apaga_o_texto_e_nao_o_fundo` |
 | Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |
 | Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
