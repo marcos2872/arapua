@@ -301,8 +301,11 @@ impl Screen {
         // clampa na última célula.
         let x = x.min(self.cols.saturating_sub(1));
         let y = y.min(self.rows.saturating_sub(1));
-        let cell_width = cell.0.max(1.0);
-        let cell_height = cell.1.max(1.0);
+        // A grade mede a célula em fração de pixel; o encoder só aceita pixel inteiro. Arredonda
+        // e usa o mesmo valor na posição: célula fracionária fazia o clique derivar conforme se
+        // afastava da origem (medido: coluna 100 chegava como 107).
+        let cell_width = cell.0.max(1.0).round();
+        let cell_height = cell.1.max(1.0).round();
 
         let Ok(mut event) = mouse::Event::new() else {
             return false;
@@ -1066,24 +1069,26 @@ mod tests {
 
     #[test]
     fn mouse_vai_para_a_celula_sob_o_ponteiro() {
-        let mut screen = Screen::new(20, 6).expect("tela");
+        let mut screen = Screen::new(120, 40).expect("tela");
         // SGR com botão: é o que pi, opencode e btop pedem.
         screen.feed(b"\x1b[?1000h\x1b[?1006h");
 
+        // Célula medida de verdade é fracionária (8,5 × 18,2). O encoder só aceita pixel
+        // inteiro, então é ela que precisa ser arredondada — senão o clique deriva.
         let enviado = screen.send_mouse(
             mouse::Action::Press,
             Some(mouse::Button::Left),
-            2,
-            1,
+            100,
+            30,
             key::Mods::empty(),
-            (8.0, 17.0),
+            (8.5, 18.2),
         );
 
-        // Coluna 3, linha 2 (1-based no protocolo) = a célula (2, 1) que foi clicada.
+        // Coluna 101, linha 31 (1-based no protocolo) = a célula (100, 30) que foi clicada.
         assert!(enviado);
         assert_eq!(
             String::from_utf8_lossy(&screen.take_output()),
-            "\x1b[<0;3;2M"
+            "\x1b[<0;101;31M"
         );
     }
 
@@ -1099,7 +1104,7 @@ mod tests {
             40,
             40,
             key::Mods::empty(),
-            (8.0, 17.0),
+            (8.5, 18.2),
         );
 
         assert!(enviado);

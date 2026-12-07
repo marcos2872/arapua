@@ -45,9 +45,11 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
    quebras; colar envia os bytes ao shell.
 7. **Mouse/OSC**: traduzir eventos de mouse para sequências xterm quando o app pedir. A grade
    trabalha em célula (0-based) e o encoder quer pixel da superfície: a posição vai no centro da
-   célula em pixels, clampada na última (fora da grade o evento é descartado). **Shift não
-   repassa**: arrasto e roda voltam a ser seleção e histórico locais, como no Ghostty. OSC 52 liga
-   no clipboard do sistema.
+   célula em pixels, clampada na última (fora da grade o evento é descartado). A célula vai em
+   **pixel inteiro** — o `EncoderSize` só aceita `u32` e a célula medida é fracionária (8,5 ×
+   18,2), então sem arredondar o clique derivava ~1 coluna a cada 16 (coluna 100 chegava como 107).
+   **Shift não repassa**: arrasto e roda voltam a ser seleção e histórico locais, como no Ghostty.
+   OSC 52 liga no clipboard do sistema.
 
 ## Estado
 
