@@ -281,6 +281,9 @@ impl Screen {
     }
 
     /// Codifica e escreve um evento de mouse no shell. `false` quando o app não usa mouse.
+    ///
+    /// `x`/`y` são índice de célula (0-based). O protocolo quer a posição em pixels da
+    /// superfície: quem divide pelo tamanho da célula é o encoder.
     pub fn send_mouse(
         &mut self,
         action: mouse::Action,
@@ -294,6 +297,13 @@ impl Screen {
             return false;
         }
 
+        // Fora da grade o encoder descarta o evento: o padding do painel cairia no vazio, então
+        // clampa na última célula.
+        let x = x.min(self.cols.saturating_sub(1));
+        let y = y.min(self.rows.saturating_sub(1));
+        let cell_width = cell.0.max(1.0);
+        let cell_height = cell.1.max(1.0);
+
         let Ok(mut event) = mouse::Event::new() else {
             return false;
         };
@@ -302,13 +312,11 @@ impl Screen {
             .set_action(action)
             .set_button(button)
             .set_position(mouse::Position {
-                x: f32::from(x) + 0.5,
-                y: f32::from(y) + 0.5,
+                // Centro da célula: o encoder arredonda para a célula que contém esse pixel.
+                x: (f32::from(x) + 0.5) * cell_width,
+                y: (f32::from(y) + 0.5) * cell_height,
             })
             .set_mods(mods);
-
-        let cell_width = cell.0.max(1.0);
-        let cell_height = cell.1.max(1.0);
 
         self.mouse_encoder
             .set_options_from_terminal(&self.terminal)
@@ -1054,5 +1062,67 @@ mod tests {
         assert!(screen.resize(10, 2, 8, 18));
         assert!(!screen.resize(10, 2, 8, 18));
         assert!(screen.resize(20, 4, 8, 18));
+    }
+
+    #[test]
+    fn mouse_vai_para_a_celula_sob_o_ponteiro() {
+        let mut screen = Screen::new(20, 6).expect("tela");
+        // SGR com botão: é o que pi, opencode e btop pedem.
+        screen.feed(b"\x1b[?1000h\x1b[?1006h");
+
+        let enviado = screen.send_mouse(
+            mouse::Action::Press,
+            Some(mouse::Button::Left),
+            2,
+            1,
+            key::Mods::empty(),
+            (8.0, 17.0),
+        );
+
+        // Coluna 3, linha 2 (1-based no protocolo) = a célula (2, 1) que foi clicada.
+        assert!(enviado);
+        assert_eq!(
+            String::from_utf8_lossy(&screen.take_output()),
+            "\x1b[<0;3;2M"
+        );
+    }
+
+    #[test]
+    fn mouse_fora_da_grade_cai_na_ultima_celula() {
+        let mut screen = Screen::new(20, 6).expect("tela");
+        screen.feed(b"\x1b[?1000h\x1b[?1006h");
+
+        // O padding do painel pode cair uma célula além da grade, e o encoder descarta o evento.
+        let enviado = screen.send_mouse(
+            mouse::Action::Press,
+            Some(mouse::Button::Left),
+            40,
+            40,
+            key::Mods::empty(),
+            (8.0, 17.0),
+        );
+
+        assert!(enviado);
+        assert_eq!(
+            String::from_utf8_lossy(&screen.take_output()),
+            "\x1b[<0;20;6M"
+        );
+    }
+
+    #[test]
+    fn mouse_sem_tracking_nao_escreve() {
+        let mut screen = Screen::new(20, 6).expect("tela");
+
+        let enviado = screen.send_mouse(
+            mouse::Action::Press,
+            Some(mouse::Button::Left),
+            2,
+            1,
+            key::Mods::empty(),
+            (8.0, 17.0),
+        );
+
+        assert!(!enviado);
+        assert!(screen.take_output().is_empty());
     }
 }

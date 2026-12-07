@@ -142,8 +142,9 @@ terminal; trocar a worktree selecionada troca o layout ativo.
 - **Terminal é adaptador, não emulador**: quem interpreta escape sequence é o `ghostty-vt`; aqui só
   se converte o snapshot (`terminal::Grid`) em desenho, e se devolve à PTY o que o app pediu — o
   `pump` reescreve as respostas de query (DA, OSC 4/10/11, kitty, CPR), o OSC 52 e o bracketed paste
-  saem pelo próprio `Terminal`. As decisões e o que ainda falta estão em
-  `specs/001-arapua/terminal-fidelidade.md`.
+  saem pelo próprio `Terminal`. O mouse da grade vai ao app da aba quando ele pede (`?1000h`…), em
+  pixels da célula, **e Shift fura**: shift+arrastar/roda é seleção e histórico locais, como no
+  Ghostty. As decisões e o que ainda falta estão em `specs/001-arapua/terminal-fidelidade.md`.
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
   `font_size`, `app_font_size`, `default_path`, `show_fps` e uma chave `shortcut.<nome>` por
