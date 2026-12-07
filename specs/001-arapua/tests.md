@@ -65,7 +65,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (52 testes, `crates/terminal/src/`)
+## terminal (55 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -105,6 +105,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Terminal completo: shell roda comando e mostra saída | `tests::terminal_completo_executa_comando_e_mostra_saida` |
 | Nome de tecla → tecla do encoder | `input::tests::letras_digitos_e_pontuacao_tem_tecla`, `input::tests::tecla_desconhecida_fica_sem_identificacao` |
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
+| Tecla morta em composição não manda nada ao shell (o `~` do ABNT2 não vira `'`) | `input::tests::{tecla_morta_nao_leva_texto, pontuacao_digitavel_ainda_leva_texto}`, `screen::tests::tecla_morta_nao_escreve_no_shell` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
 ## arapua (binário, 54 testes)

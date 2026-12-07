@@ -1780,15 +1780,11 @@ impl Root {
                 }
             }
             _ => {
-                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
-                    let typed = keystroke.key_char.clone().or_else(|| {
-                        (keystroke.key.chars().count() == 1).then(|| keystroke.key.clone())
-                    });
-
-                    if let Some(typed) = typed {
-                        name.push_str(&typed);
-                        cx.notify();
-                    }
+                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut()
+                    && let Some(typed) = typed_char(keystroke)
+                {
+                    name.push_str(&typed);
+                    cx.notify();
                 }
             }
         }
@@ -3576,12 +3572,10 @@ struct Selection {
     end: (u16, u16),
 }
 
-/// Caractere digitado por uma tecla, quando existe (layout com acento incluído).
+/// Caractere digitado por uma tecla, quando existe (layout com acento incluído). `key` não serve
+/// de reserva: numa tecla morta em composição o GPUI deixa ali o palpite ASCII do keycode físico.
 fn typed_char(keystroke: &gpui::Keystroke) -> Option<String> {
-    keystroke
-        .key_char
-        .clone()
-        .or_else(|| (keystroke.key.chars().count() == 1).then(|| keystroke.key.clone()))
+    keystroke.key_char.clone()
 }
 
 /// Converte o `Keystroke` do GPUI no chord puro que a crate `terminal` entende.

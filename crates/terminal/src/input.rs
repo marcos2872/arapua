@@ -67,21 +67,17 @@ pub fn key_event(chord: &KeyChord) -> Option<key::Event> {
 
     // Com Ctrl o encoder deriva o byte de controle da própria tecla (Ctrl+C → 0x03); com Alt o
     // texto vai junto e o encoder prefixa ESC (Alt+B → ESC b).
+    //
+    // Sem `key_char` não há texto: `key` não serve de reserva. Tecla morta em composição chega do
+    // GPUI com `key_char` vazio e `key` com o palpite ASCII do keycode físico (`~` do ABNT2 fica no
+    // keycode do `'` americano) — mandá-lo escreveria a aspa antes do acento.
     if !chord.control
-        && let Some(text) = typed_text(chord)
+        && let Some(text) = &chord.key_char
     {
-        event.set_utf8(Some(text));
+        event.set_utf8(Some(text.clone()));
     }
 
     Some(event)
-}
-
-/// Caractere que a tecla produz, se produz algum.
-fn typed_text(chord: &KeyChord) -> Option<String> {
-    chord
-        .key_char
-        .clone()
-        .or_else(|| (chord.key.chars().count() == 1).then(|| chord.key.clone()))
 }
 
 /// Nome de tecla do GPUI no `Key` do encoder.
@@ -240,6 +236,20 @@ mod tests {
     fn chord_com_acento_leva_o_texto() {
         let mut event = key_event(&KeyChord::new("a", Some("ã"))).expect("evento");
         assert_eq!(event.utf8(), Some("ã"));
+    }
+
+    #[test]
+    fn tecla_morta_nao_leva_texto() {
+        // O que o GPUI entrega ao apertar `~` do ABNT2: composição em andamento, então o texto é
+        // nenhum e `key` guarda só o palpite do keycode (`'`).
+        let mut event = key_event(&KeyChord::new("'", None)).expect("evento");
+        assert_eq!(event.utf8(), None);
+    }
+
+    #[test]
+    fn pontuacao_digitavel_ainda_leva_texto() {
+        let mut event = key_event(&KeyChord::new("'", Some("'"))).expect("evento");
+        assert_eq!(event.utf8(), Some("'"));
     }
 
     #[test]

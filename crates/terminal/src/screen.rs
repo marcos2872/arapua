@@ -867,6 +867,15 @@ mod tests {
     }
 
     #[test]
+    fn tecla_morta_nao_escreve_no_shell() {
+        let mut screen = Screen::new(10, 2).expect("tela");
+
+        // `~`/`^` do ABNT2 chegam em composição: nenhum byte pode ir antes do acento.
+        assert!(key_bytes(&mut screen, &KeyChord::new("'", None)).is_empty());
+        assert!(key_bytes(&mut screen, &KeyChord::new("'", None).with_shift()).is_empty());
+    }
+
+    #[test]
     fn alt_prefixa_escape() {
         let mut screen = Screen::new(10, 2).expect("tela");
 

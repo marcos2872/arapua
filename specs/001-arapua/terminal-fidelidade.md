@@ -24,7 +24,7 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 | Scrollback | fechado: viewport deslocável e volta ao fim ao digitar |
 | Seleção, copiar/colar | fechado por célula + Ctrl+Shift+C/V + *bracketed paste*; **seleção primária falta** |
 | Mouse (clique, arrasto, roda) | fechado: repassado ao app quando ele pede |
-| Teclado | fechado: encoder da crate (Alt, F1–F12, Shift+Tab, Ctrl+Espaço, DECCKM, kitty); Ctrl+letra cai no byte de controle quando o app liga o kitty e o encoder devolve vazio |
+| Teclado | fechado: encoder da crate (Alt, F1–F12, Shift+Tab, Ctrl+Espaço, DECCKM, kitty); Ctrl+letra cai no byte de controle quando o app liga o kitty e o encoder devolve vazio; tecla morta em composição não escreve o palpite ASCII do keycode físico (o `~` do ABNT2 não vira `'`) |
 | OSC 52 (clipboard) | fechado |
 | OSC 8 (hyperlinks por célula) | falta: precisa de `GridRef::hyperlink_uri` e abrir no clique |
 | IME / composição de texto | falta |
