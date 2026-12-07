@@ -125,18 +125,21 @@ exit 0
 const PLUGIN_OPENCODE: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
 // API V2 do OpenCode (`Plugin.define` + `ctx.event.subscribe`).
 // O plugin roda no daemon do OpenCode, sem terminal: presença vai pelo socket do app, via CLI.
+// O daemon tem uma instância por diretório carregado e entrega os mesmos eventos para todas, então
+// quem relata é só a instância do diretório da sessão (o `cwd` define a aba no app).
 import { Plugin } from "@opencode/plugin";
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
 const AGENTE = "opencode";
 const CLI = "ARAPUA_BIN";
-const DEBUG = process.env.ARAPUA_HOOK_DEBUG ? "/tmp/arapua-hook.log" : null;
+// Rastro sempre ligado: o daemon não herda `ARAPUA_HOOK_DEBUG` da aba, e sem isso não há como
+// diagnosticar "instalado e nada aparece".
+const RASTRO = "/tmp/arapua-hook.log";
 
 function rastro(linha) {
-  if (!DEBUG) return;
   try {
-    appendFileSync(DEBUG, `${new Date().toISOString()} ${AGENTE} ${linha}\n`);
+    appendFileSync(RASTRO, `${new Date().toISOString()} ${AGENTE} ${linha}\n`);
   } catch {}
 }
 
@@ -144,42 +147,57 @@ function relatar(evento, cwd) {
   try {
     execFileSync(
       CLI,
-      ["agent", "report", "--agent", AGENTE, "--event", evento, "--cwd", cwd || process.cwd()],
+      ["agent", "report", "--agent", AGENTE, "--event", evento, "--cwd", cwd],
       { timeout: 2000, stdio: "ignore" },
     );
-    rastro(`${evento} enviado (cwd=${cwd || process.cwd()})`);
+    rastro(`${evento} enviado (cwd=${cwd})`);
   } catch (erro) {
-    rastro(`${evento} FALHOU: ${erro && erro.message}`);
+    rastro(`${evento} FALHOU (cwd=${cwd}): ${erro && erro.message}`);
   }
 }
+
+const EVENTOS = {
+  "session.execution.started": "busy",
+  "session.execution.succeeded": "idle",
+  "session.execution.failed": "error",
+  "session.execution.interrupted": "idle",
+};
 
 export default Plugin.define({
   id: "arapua-presence",
   setup(ctx) {
-    const cwd = ctx.location && ctx.location.directory;
-    rastro(`setup (cwd=${cwd})`);
-
-    relatar("session_start", cwd);
+    const minhaPasta = ctx.location && ctx.location.directory;
+    // sessão → diretório: é o que o `session_end` do descarregamento precisa saber.
+    const vistas = new Map();
+    rastro(`setup (pasta=${minhaPasta})`);
 
     const controle = new AbortController();
 
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({ signal: controle.signal })) {
-          switch (event.type) {
-            case "session.execution.started":
-              relatar("busy", cwd);
-              break;
-            case "session.execution.succeeded":
-              relatar("idle", cwd);
-              break;
-            case "session.execution.failed":
-              relatar("error", cwd);
-              break;
-            case "session.execution.interrupted":
-              relatar("idle", cwd);
-              break;
+          const evento = EVENTOS[event.type];
+          if (!evento) continue;
+
+          const sessao = event.data && event.data.sessionID;
+          if (!sessao) continue;
+
+          let pasta = minhaPasta;
+          try {
+            const info = await ctx.session.get({ sessionID: sessao });
+            pasta = (info && info.location && info.location.directory) || pasta;
+          } catch {}
+
+          // Só a instância do diretório da sessão relata: as outras veriam o mesmo evento com o
+          // `cwd` errado e acenderiam badge no projeto errado.
+          if (!pasta || (minhaPasta && pasta !== minhaPasta)) continue;
+
+          if (!vistas.has(sessao)) {
+            vistas.set(sessao, pasta);
+            relatar("session_start", pasta);
           }
+
+          relatar(evento, pasta);
         }
       } catch (erro) {
         rastro(`stream encerrado (${erro && erro.message})`);
@@ -187,8 +205,8 @@ export default Plugin.define({
     })();
 
     return () => {
-      // Plugin descarregado (reload ou serviço encerrando): a sessão acabou para o arapua.
-      relatar("session_end", cwd);
+      // Descarregou (reload ou serviço encerrando): encerra só as sessões que este plugin relatou.
+      for (const pasta of vistas.values()) relatar("session_end", pasta);
       controle.abort();
     };
   },

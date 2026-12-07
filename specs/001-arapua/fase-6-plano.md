@@ -110,7 +110,8 @@ Regras (FR-025/FR-026, `03` §5.2):
   `arapua agent report --agent opencode --event <e> --cwd <dir>` — e o app atribui a aba pela
   worktree que contém o `cwd` (a mais específica), com a aba focada como reserva. É a única exceção
   à regra "presença não passa pelo socket" (`05` §7), e ela existe porque não há terminal do outro
-  lado.
+  lado. O daemon carrega uma instância por diretório e entrega os mesmos eventos a todas: só a
+  instância cujo diretório é o da sessão (`ctx.session.get`) relata.
 - Notificação de agente mostra **a marca + o nome do agente** (o `Sinal::Notificacao` carrega o id
   do `3008`, e a `Notificacao` guarda `agente`); título vazio cai no nome do agente
   (`agente::titulo_da_notificacao`). O `body` é a última mensagem útil: caminho de arquivo

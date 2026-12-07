@@ -247,6 +247,11 @@ usuário), então nem tty nem `ARAPUA_*` existem ali. Ele chama `arapua agent re
 --event <evento> --cwd <dir>` e o app atribui a aba pela worktree que contém o diretório. O caminho do
 binário fica gravado no plugin na instalação (`current_exe`): **reinstale se mover o binário**.
 
+Dois detalhes da arquitetura dele: o daemon tem uma instância do plugin **por diretório carregado** e
+entrega os mesmos eventos a todas — por isso só relata a instância cujo diretório é o da sessão
+(`ctx.session.get().location.directory`); e o rastro em `/tmp/arapua-hook.log` fica **sempre** ligado
+(o daemon não herda o `ARAPUA_HOOK_DEBUG` da aba), uma linha por evento.
+
 Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o plugin foi carregado
 e o que ele está vendo:
 
