@@ -435,6 +435,16 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 para_cada_aba(&mut state.layout, &mut |tab| {
                     agente::reconhecer(tab.agents.iter_mut());
                 });
+                // As abas visíveis da worktree nova já estão na tela: as notificações delas também.
+                let visiveis: Vec<TabId> = state
+                    .layout
+                    .panes()
+                    .into_iter()
+                    .filter_map(|pane| pane.selected)
+                    .collect();
+                for tab in visiveis {
+                    state.notificacoes.marcar_lida_de_aba(tab);
+                }
             }
         }
         Event::SetTabTitle { tab, title } => {

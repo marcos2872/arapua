@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (75 testes, `crates/core-state/src/`)
+## core-state (77 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -48,6 +48,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Notificações: carrinho do `OSC 9` × notify rico (0,5 s nos dois sentidos), ConEmu não é notificação | `notificacoes::tests::{osc9_espera_meio_segundo_antes_de_disparar, notify_rico_descarta_o_osc9_do_mesmo_evento, depois_do_rico_o_osc9_fica_calado_por_meio_segundo, osc9_em_formato_conemu_nao_e_notificacao}` |
 | Notificações: retenção por worktree (poda e ilimitado), lido/não lido, mais recente não lida | `notificacoes::tests::{retencao_poda_a_worktree_e_poupa_as_outras, ilimitado_nao_poda, lidas_e_nao_lidas_por_worktree, ultima_nao_lida_e_a_mais_recente}` |
 | Notificações: fechar aba/worktree tira do histórico, intervalo de 3 s do `7501`, texto sanitizado | `notificacoes::tests::{fechar_aba_e_apagar_worktree_tiram_do_historico, osc7501_tem_intervalo_de_tres_segundos, texto_de_fora_e_sanitizado_e_truncado}` |
+| Notificações: entrar na superfície marca as dela como lidas (idempotente) | `notificacoes::tests::entrar_na_superficie_marca_as_delas_como_lidas` |
+| Badge: um registro por agente com o estado mais urgente (não empilha por aba) | `agente::tests::badge_do_agente_nao_empilha_por_aba` |
 
 ## git-repo (8 testes, `crates/git-repo/src/lib.rs`)
 

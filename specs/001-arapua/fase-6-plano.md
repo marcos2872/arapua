@@ -104,7 +104,12 @@ Regras (FR-025/FR-026, `03` §5.2):
 - Sanitização: sem caracteres de controle; quebra de linha e tab viram espaço; título ≤ 200 escalares, corpo ≤ 1000.
 - Silenciada quando a superfície que emitiu está focada e visível (sem ponto, sem som) — decidido no `Root`.
 - Retenção **por worktree**: `100 | 200 | 500 | 1000 | ilimitado`, padrão 200; ao estourar, caem as mais antigas daquela worktree.
-- Estado lido/não lido por notificação, "marcar todas como lidas" (com contagem) no popover.
+- Estado lido/não lido por notificação: entrar na superfície (`SelectTab`) ou trazer a worktree para
+  a tela (`SelectWorktree`) marca as notificações **daquelas abas** como lidas — quem voltou para a
+  sessão já viu. "Marcar todas como lidas" (com contagem) segue no popover.
+- O badge da linha é **um por agente**: `agente::resumo` deduplica por id e fica com o estado mais
+  urgente (`erro` > `aguardando` > `compactando` > `trabalhando` > `ocioso`). O mesmo agente em duas
+  abas não vira dois chips.
 - Notificação de aba **hibernada** é normal: o canal é o leitor passivo (`05` §2.3).
 
 ### 3.4 Hook

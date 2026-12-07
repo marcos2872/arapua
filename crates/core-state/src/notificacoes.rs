@@ -235,6 +235,20 @@ impl Notificacoes {
         marcadas
     }
 
+    /// Marca como lidas as notificações de uma superfície (ela passou a estar na tela).
+    pub fn marcar_lida_de_aba(&mut self, tab: TabId) -> usize {
+        let mut marcadas = 0;
+
+        for item in &mut self.itens {
+            if !item.lida && item.tab == tab {
+                item.lida = true;
+                marcadas += 1;
+            }
+        }
+
+        marcadas
+    }
+
     /// Marca uma notificação como lida.
     pub fn marcar_lida(&mut self, id: u64) {
         if let Some(item) = self.itens.iter_mut().find(|item| item.id == id) {
@@ -414,6 +428,21 @@ mod tests {
         assert_eq!(notificacoes.nao_lidas(None), 1);
         assert_eq!(notificacoes.marcar_lidas(None), 1);
         assert_eq!(notificacoes.nao_lidas(None), 0);
+    }
+
+    #[test]
+    fn entrar_na_superficie_marca_as_delas_como_lidas() {
+        let mut notificacoes = Notificacoes::default();
+        let agora = Instant::now();
+
+        notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(1), Some(worktree(1)), "b", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(2), Some(worktree(1)), "c", "", Fonte::Sino, agora);
+
+        assert_eq!(notificacoes.marcar_lida_de_aba(tab(1)), 2);
+        assert_eq!(notificacoes.nao_lidas(None), 1);
+        assert_eq!(notificacoes.nao_lidas(Some(worktree(1))), 1);
+        assert_eq!(notificacoes.marcar_lida_de_aba(tab(1)), 0, "idempotente");
     }
 
     #[test]

@@ -2663,16 +2663,20 @@ impl Root {
 
         if self.settings.agent_presence_badges {
             let chave = format!("{secao}-{}", id.get());
+            // Um badge por agente (o mesmo agente em duas abas não vira dois chips).
             let agentes: Vec<&core_state::agente::Agente> = self
                 .layout_da_worktree(id)
                 .map(|layout| {
-                    layout
-                        .panes()
-                        .into_iter()
-                        .flat_map(|pane| pane.tabs.iter())
-                        .flat_map(|tab| tab.agents.iter())
-                        .take(3)
-                        .collect()
+                    core_state::agente::resumo(
+                        layout
+                            .panes()
+                            .into_iter()
+                            .flat_map(|pane| pane.tabs.iter())
+                            .flat_map(|tab| tab.agents.iter()),
+                    )
+                    .into_iter()
+                    .take(3)
+                    .collect()
                 })
                 .unwrap_or_default();
 

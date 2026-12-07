@@ -354,6 +354,42 @@ pub fn sanear(agentes: &mut Vec<Agente>) {
     });
 }
 
+/// Um registro por agente, com o estado mais urgente de todos (o badge é do agente, não da aba).
+///
+/// A ordem de urgência é `erro` > `aguardando` > `compactando` > `trabalhando` > `ocioso`: quando o
+/// mesmo agente aparece em duas abas, o que precisa de você vence.
+#[must_use]
+pub fn resumo<'a>(agentes: impl IntoIterator<Item = &'a Agente>) -> Vec<&'a Agente> {
+    let mut escolhidos: Vec<&Agente> = Vec::new();
+
+    for agente in agentes {
+        match escolhidos
+            .iter()
+            .position(|atual| atual.id == agente.id && atual.origem == agente.origem)
+        {
+            Some(indice) => {
+                if urgencia(agente.estado) > urgencia(escolhidos[indice].estado) {
+                    escolhidos[indice] = agente;
+                }
+            }
+            None => escolhidos.push(agente),
+        }
+    }
+
+    escolhidos
+}
+
+/// Quanto maior, mais precisa de você (empate é o mesmo grau).
+fn urgencia(estado: Presenca) -> u8 {
+    match estado {
+        Presenca::Erro => 4,
+        Presenca::Aguardando => 3,
+        Presenca::Compactando => 2,
+        Presenca::Trabalhando => 1,
+        Presenca::Ocioso => 0,
+    }
+}
+
 /// Sanitiza texto de fora: sem caracteres de controle, quebra de linha vira espaço, tamanho
 /// limitado em escalares (FR-031).
 #[must_use]
@@ -421,8 +457,8 @@ pub fn base64(texto: &str) -> Option<String> {
 mod tests {
     use super::{
         Agente, EventoPresenca, ID_PROGRAMA, Origem, Presenca, Sinal, Status, aplicar,
-        aplicar_status, base64, interpretar_3008, interpretar_7501, reconhecer, sanear, sanitizar,
-        varrer,
+        aplicar_status, base64, interpretar_3008, interpretar_7501, reconhecer, resumo, sanear,
+        sanitizar, varrer,
     };
 
     fn presenca(evento: &str, pid: Option<u32>) -> Sinal {
@@ -616,6 +652,26 @@ mod tests {
         sanear(&mut agentes);
 
         assert_eq!(agentes.len(), 2);
+    }
+
+    #[test]
+    fn badge_do_agente_nao_empilha_por_aba() {
+        let claude_ocioso = Agente::novo("claude", Presenca::Ocioso, Origem::Osc3008);
+        let claude_aguardando = Agente::novo("claude", Presenca::Aguardando, Origem::Osc3008);
+        let claude_pronto = Agente::novo("claude", Presenca::Trabalhando, Origem::Osc3008);
+        let pi = Agente::novo("pi", Presenca::Ocioso, Origem::Osc3008);
+
+        let agentes = [&claude_ocioso, &pi, &claude_aguardando, &claude_pronto];
+        let escolhidos = resumo(agentes);
+
+        assert_eq!(escolhidos.len(), 2, "um por agente, não um por aba");
+        assert_eq!(escolhidos[0].id, "claude");
+        assert_eq!(
+            escolhidos[0].estado,
+            Presenca::Aguardando,
+            "o urgente vence"
+        );
+        assert_eq!(escolhidos[1].id, "pi");
     }
 
     #[test]

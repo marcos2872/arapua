@@ -163,6 +163,9 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   processo: quatro fontes, carrinho de 0,5 s entre `OSC 9` e notify rico, retenção por worktree,
   lido/não lido). `Root::sinal` é a única tradução `sessions::Evento` → `Event`, usada pela aba viva
   e pela dormente. Badge, seção `ativas` e popover ficam em `ui/agent_badge` e `ui/notifications`.
+  Duas regras de produto: **entrar na superfície marca as notificações dela como lidas** (foi o
+  `SelectTab`/`SelectWorktree` que registrou, `update` é quem decide) e o badge é **um por agente**
+  (`agente::resumo` escolhe o estado mais urgente), nunca um por aba.
 - **Hooks de agente**: a mesma instalação aparece em Configurações → `agentes` (seção
   `Section::Agentes`), com estado por agente e botão de instalar/desinstalar; `arapua agents
   list|install|remove` (em `main.rs`, antes do GPUI) escreve o
