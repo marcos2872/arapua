@@ -3971,7 +3971,19 @@ impl Root {
         }
 
         match self.overlay.as_ref()? {
-            Overlay::GerenciarScripts { itens, form, .. } => {
+            Overlay::GerenciarScripts {
+                escopo,
+                itens,
+                form,
+                ..
+            } => {
+                let (titulo, vazio) = match escopo {
+                    EscopoDoModal::Repo => (
+                        "scripts deste repositório",
+                        "nenhum comando neste repositório",
+                    ),
+                    EscopoDoModal::Global => ("scripts globais", "nenhum comando global"),
+                };
                 let palette_tipos = *self.palette();
                 let linhas: Vec<crate::ui::script_manager::ItemDoGerenciador> = itens
                     .iter()
@@ -3996,6 +4008,8 @@ impl Root {
                 Some(
                     crate::ui::script_manager::script_manager(
                         &palette,
+                        titulo,
+                        vazio,
                         &linhas,
                         props,
                         move |action, _, cx| {

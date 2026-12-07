@@ -53,6 +53,8 @@ pub enum GerenciarAction {
 /// Desenha o gerenciador (lista ou formulário).
 pub fn script_manager(
     palette: &Palette,
+    titulo: &str,
+    vazio: &str,
     itens: &[ItemDoGerenciador],
     form: Option<ScriptDialogProps<'_>>,
     on_action: impl Fn(GerenciarAction, &mut Window, &mut App) + 'static,
@@ -71,7 +73,7 @@ pub fn script_manager(
                 }),
             )
         }
-        None => lista(&palette, itens, &on_action),
+        None => lista(&palette, vazio, itens, &on_action),
     };
 
     div()
@@ -115,7 +117,7 @@ pub fn script_manager(
                                     div()
                                         .text_sm()
                                         .text_color(rgb(palette.text))
-                                        .child("scripts deste repositório"),
+                                        .child(titulo.to_owned()),
                                 ),
                         )
                         .child({
@@ -139,6 +141,7 @@ pub fn script_manager(
 /// Lista dos comandos locais com as ações de cada linha.
 fn lista(
     palette: &Palette,
+    vazio: &str,
     itens: &[ItemDoGerenciador],
     on_action: &AcaoDoGerenciador,
 ) -> AnyElement {
@@ -150,7 +153,7 @@ fn lista(
             div()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
-                .child("nenhum comando neste repositório")
+                .child(vazio.to_owned())
                 .into_any_element(),
         );
     }
