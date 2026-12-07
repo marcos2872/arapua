@@ -239,8 +239,10 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 
 > **Neste clone (fase 7)**: o botão fica no **canto direito da barra de título** e carrega os
 > comandos do repositório da **worktree em foco** (relidos ao trocar de worktree e ao abrir a lista).
-> Clique esquerdo roda o comando primário (o primeiro `run`; sem nenhum, abre o modal de adicionar) e
-> clique direito abre a lista com os comandos separados em `deste repositório` e `globais`, seguida
+> Clique esquerdo roda o comando **do projeto**: o primeiro `run` do repositório, senão o primeiro
+> comando do repositório; sem nenhum comando local, abre o modal de adicionar (o rótulo é
+> `+ criar comando` e é isso que o clique faz). Global **não** roda pelo clique esquerdo — ele
+> aparece na lista do clique direito, junto com os locais (`deste repositório` / `globais`), seguida
 > de `adicionar comando…` e `gerenciar scripts…`. O gerenciar abre um modal com todos os comandos
 > **locais** para editar (nome, comando, tipo) ou remover, mais o adicionar. Comando criado pelo
 > botão é **sempre do repositório** — o modal nem oferece escopo; global só em Configurações →

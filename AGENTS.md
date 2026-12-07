@@ -175,7 +175,9 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   aberto — `git` na thread de UI derrubaria um quadro. Painel de arquivos não existe (lazygit e
   superfile cobrem); PR/checks é a fase 8.
 - **Botão de rodar comando** (`ui/run_button.rs`, na barra de título): esquerdo roda o primário
-  (primeiro `run`), direito abre `ui/menu.rs::menu_de_scripts` com as seções `deste repositório` e
+  **do repositório** (`Root::comando_do_botao`: primeiro `run` local, senão o primeiro local; sem
+  nenhum, abre o modal — global nunca roda pelo esquerdo, senão o rótulo "criar comando" mentiria),
+  direito abre `ui/menu.rs::menu_de_scripts` com as seções `deste repositório` e
   `globais` + adicionar/gerenciar. A lista é a do repositório da **worktree em foco** (`LoadScripts`
   em `SelectWorktree` **e** `WorktreesLoaded`, e relida ao abrir o menu). `ClickEvent` do GPUI
   dispara para qualquer botão — por isso o `on_click` do pill filtra `mouse.down.button == Left`,

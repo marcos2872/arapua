@@ -2696,13 +2696,28 @@ impl Root {
         self.alternar_inspetor(Painel::Git, cx);
     }
 
-    /// Clique esquerdo no `Run`: roda o comando primário (o primeiro `run`, ou o primeiro da
-    /// lista). Sem nenhum comando, abre o modal de adicionar.
-    fn rodar_primario(&mut self, cx: &mut Context<Self>) {
-        let Some(efetivo) = core_state::script::principal(&self.state.scripts)
-            .or_else(|| self.state.scripts.first())
+    /// Comando que o botão `Run` representa: o primeiro `run` **do repositório**, senão o primeiro
+    /// comando do repositório. Global não entra — o botão é do projeto, e um global não pode
+    /// aparecer com o rótulo "criar comando" e executar outra coisa.
+    fn comando_do_botao(&self) -> Option<core_state::Efetivo> {
+        let locais = || {
+            self.state
+                .scripts
+                .iter()
+                .filter(|efetivo| efetivo.escopo == core_state::Escopo::Repo)
+        };
+
+        let locais: Vec<core_state::Efetivo> = locais().cloned().collect();
+
+        core_state::script::principal(&locais)
             .cloned()
-        else {
+            .or_else(|| locais.first().cloned())
+    }
+
+    /// Clique esquerdo no `Run`: roda o comando do botão. Sem nenhum comando do repositório, abre
+    /// o modal de adicionar.
+    fn rodar_primario(&mut self, cx: &mut Context<Self>) {
+        let Some(efetivo) = self.comando_do_botao() else {
             self.abrir_novo_script(cx);
             return;
         };
@@ -3859,7 +3874,7 @@ impl Render for Root {
         }
 
         // Botão de rodar comando: sem script, ele mesmo cria o primeiro.
-        let primario = core_state::script::principal(&self.state.scripts).cloned();
+        let primario = self.comando_do_botao();
         let rodando = self
             .state
             .scripts
