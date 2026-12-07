@@ -154,6 +154,11 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   célula (a linha é 1,4× a fonte), então desenhar de fonte deixava a vertical com fresta entre uma
   linha e a seguinte — moldura de TUI tracejada. Diagonal `╱╲╳` fica na fonte. Fonte e fallback
   estão em `theme.rs` (`JetBrainsMono Nerd Font`, instalada pelo `make fonte`).
+- **Campos de texto do app** (paleta, modal de comando, gerenciador, caminho e gerenciador em
+  Ajustes, nome da worktree): são `String` + teclado, então **colar é nosso** —
+  `Root::colagem` lê a área de transferência no `Ctrl+V` e `normalizar_colagem` deixa tudo em uma
+  linha (quebra de linha e tab viram espaço; senão o comando colado sai truncado). Campo novo de
+  texto tem de passar por aí.
 - **Command palette** (`overlay` + `ui/palette.rs`): `Ctrl+Alt+P` abre, `Ctrl+Alt+K` abre filtrada
   por worktree. O catálogo é montado no `Root::itens_da_paleta` (só o que existe, item sem contexto
   **desabilitado com o motivo** no subtítulo); a busca, a ordem e a recência são puras em

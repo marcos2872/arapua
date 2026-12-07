@@ -2298,7 +2298,14 @@ impl Root {
                 cx.notify();
             }
             _ => {
-                if let Some(typed) = typed_char(keystroke) {
+                if let Some(texto) = Self::colagem(keystroke, cx) {
+                    match atual.campo {
+                        CampoDoScript::Nome => atual.nome.push_str(&texto),
+                        CampoDoScript::Comando => atual.comando.push_str(&texto),
+                    }
+                    self.overlay = Some(reabrir(Some(atual)));
+                    cx.notify();
+                } else if let Some(typed) = typed_char(keystroke) {
                     match atual.campo {
                         CampoDoScript::Nome => atual.nome.push_str(&typed),
                         CampoDoScript::Comando => atual.comando.push_str(&typed),
@@ -2467,6 +2474,12 @@ impl Root {
         }
 
         if self.editing_manager {
+            if let Some(texto) = Self::colagem(keystroke, cx) {
+                self.manager_draft.push_str(&texto);
+                cx.notify();
+                return;
+            }
+
             match keystroke.key.as_str() {
                 "escape" | "enter" => {
                     self.editing_manager = false;
@@ -2494,6 +2507,12 @@ impl Root {
                 if keystroke.key == "escape" {
                     self.close_overlay(cx);
                 }
+                return;
+            }
+
+            if let Some(texto) = Self::colagem(keystroke, cx) {
+                self.path_draft.push_str(&texto);
+                cx.notify();
                 return;
             }
 
@@ -2544,11 +2563,16 @@ impl Root {
                 }
             }
             _ => {
-                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut()
-                    && let Some(typed) = typed_char(keystroke)
-                {
-                    name.push_str(&typed);
-                    cx.notify();
+                let colado = Self::colagem(keystroke, cx);
+                let digitado = typed_char(keystroke);
+                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
+                    if let Some(texto) = colado {
+                        name.push_str(texto.replace(' ', "-").as_str());
+                        cx.notify();
+                    } else if let Some(typed) = digitado {
+                        name.push_str(&typed);
+                        cx.notify();
+                    }
                 }
             }
         }
@@ -5803,6 +5827,33 @@ impl Root {
         cx.notify();
     }
 
+    /// Texto colado pronto para um campo de uma linha.
+    ///
+    /// Quebra de linha no meio viraria comando truncado e o `\t` quebraria o JSON do script: os dois
+    /// viram espaço.
+    #[must_use]
+    fn normalizar_colagem(texto: &str) -> Option<String> {
+        let texto = texto.replace(['\n', '\r', '\t'], " ");
+        let texto = texto.trim().to_owned();
+        (!texto.is_empty()).then_some(texto)
+    }
+
+    /// Texto da área de transferência, quando é uma colagem (Ctrl+V) e o campo aceita.
+    ///
+    /// Os campos de texto do app são `String` + teclado: sem isto, `Ctrl+V` não faz nada e o nome
+    /// do comando (que costuma vir copiado de outro lugar) teria de ser digitado à mão.
+    fn colagem(keystroke: &gpui::Keystroke, cx: &mut Context<Self>) -> Option<String> {
+        let colando = keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+            && keystroke.key.eq_ignore_ascii_case("v");
+        if !colando {
+            return None;
+        }
+
+        let texto = cx.read_from_clipboard().and_then(|item| item.text())?;
+        Self::normalizar_colagem(&texto)
+    }
+
     /// Se o clique/arrasto deixou uma seleção de mais de uma célula.
     fn has_selection(&self) -> bool {
         self.selection
@@ -6218,6 +6269,15 @@ mod tests {
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }
+    }
+
+    #[test]
+    fn colagem_vira_uma_linha() {
+        assert_eq!(
+            super::Root::normalizar_colagem("cargo build\ncargo test\t"),
+            Some("cargo build cargo test".to_owned())
+        );
+        assert_eq!(super::Root::normalizar_colagem("   "), None);
     }
 
     #[test]
