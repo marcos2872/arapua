@@ -210,6 +210,118 @@ pub fn remove_worktree(root: &Path, path: &Path, branch: Option<&str>) -> Result
     Ok(())
 }
 
+/// Resumo do estado de trabalho de um diretório (inspetor de git, `02` §4.1).
+///
+/// Lido numa única chamada de `git status --porcelain=v2 --branch -z`: quatro processos
+/// (`rev-list` + dois `diff` + `status`) viram um, e `-z` sobrevive a caminho com acento.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Resumo {
+    /// Branch atual; `None` em HEAD destacado.
+    pub branch: Option<String>,
+    /// Commits à frente do upstream.
+    pub ahead: u32,
+    /// Commits atrás do upstream.
+    pub behind: u32,
+    /// Linhas somadas e removidas no índice.
+    pub staged: (u32, u32),
+    /// Linhas somadas e removidas na árvore de trabalho.
+    pub unstaged: (u32, u32),
+    /// Arquivos em conflito.
+    pub conflitos: u16,
+    /// Arquivos não rastreados.
+    pub nao_rastreados: u16,
+}
+
+/// Estado de trabalho do diretório; `None` quando ele não é um repositório git.
+///
+/// `path` é a raiz do repositório ou uma worktree: o git resolve os dois.
+pub fn resumo(path: &Path) -> Result<Option<Resumo>, Error> {
+    if classify(path) != Kind::Git {
+        return Ok(None);
+    }
+
+    let stdout = git(
+        path,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=normal",
+        ],
+    )?;
+
+    let mut resumo = parse_resumo(&stdout);
+    // O porcelain v2 diz *quais* arquivos mudaram, não quantas linhas: as linhas vêm de dois
+    // `diff --numstat` (um por eixo). Ainda é uma leitura só, com três processos curtos.
+    resumo.unstaged = numstat(path, &["diff", "--numstat"])?;
+    resumo.staged = numstat(path, &["diff", "--numstat", "--cached"])?;
+
+    Ok(Some(resumo))
+}
+
+/// Linhas somadas e removidas de um `diff --numstat`.
+fn numstat(cwd: &Path, args: &[&str]) -> Result<(u32, u32), Error> {
+    let stdout = git(cwd, args)?;
+    let (mut somadas, mut removidas) = (0, 0);
+
+    for linha in stdout.lines() {
+        let mut campos = linha.split('\t');
+        // Binário vem como `-	-	<path>`: não conta linha.
+        if let Some(somada) = campos.next().and_then(|campo| campo.parse::<u32>().ok()) {
+            somadas += somada;
+        }
+        if let Some(removida) = campos.next().and_then(|campo| campo.parse::<u32>().ok()) {
+            removidas += removida;
+        }
+    }
+
+    Ok((somadas, removidas))
+}
+
+/// Interpreta `git status --porcelain=v2 --branch -z`.
+///
+/// As linhas de cabeçalho (`# branch.head`, `# branch.ab`) vêm antes das entradas; cada entrada
+/// começa com `1`/`2`/`u`/`?`. No modo `-z` o caminho vem no próprio campo e o rename usa dois
+/// campos NUL, então basta ler campo a campo.
+fn parse_resumo(saida: &str) -> Resumo {
+    let mut resumo = Resumo::default();
+
+    for campo in saida.split('\0') {
+        if let Some(resto) = campo.strip_prefix("# branch.head ") {
+            let nome = resto.trim();
+            resumo.branch = (nome != "(detached)").then(|| nome.to_owned());
+            continue;
+        }
+
+        if let Some(resto) = campo.strip_prefix("# branch.ab ") {
+            for parte in resto.split_whitespace() {
+                let (sinal, valor) = parte.split_at(parte.len().min(1));
+                let valor = valor.parse::<u32>().unwrap_or(0);
+                if sinal == "+" {
+                    resumo.ahead = valor;
+                } else if sinal == "-" {
+                    resumo.behind = valor;
+                }
+            }
+            continue;
+        }
+
+        // `1 <XY> …`, `2 <XY> …` (renomeado): as linhas vêm dos `diff`, aqui só os conflitos e os
+        // não rastreados interessam.
+        if campo.starts_with("u ") {
+            resumo.conflitos += 1;
+            continue;
+        }
+
+        if campo.starts_with("? ") {
+            resumo.nao_rastreados += 1;
+        }
+    }
+
+    resumo
+}
+
 /// Roda um comando do git e devolve o stdout, ou o erro com o stderr.
 fn git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
     let output = Command::new("git")
@@ -294,6 +406,75 @@ mod tests {
         git(dir.path(), &["add", "."]);
         git(dir.path(), &["commit", "-q", "-m", "inicial"]);
         dir
+    }
+
+    #[test]
+    fn resumo_de_repo_limpo_mostra_a_branch_e_zeros() {
+        let dir = repo();
+
+        let resumo = resumo(dir.path()).expect("ler").expect("é git");
+
+        assert_eq!(resumo.branch.as_deref(), Some("main"));
+        assert_eq!(resumo.staged, (0, 0));
+        assert_eq!(resumo.unstaged, (0, 0));
+        assert_eq!(resumo.conflitos, 0);
+    }
+
+    #[test]
+    fn resumo_conta_linhas_do_indice_e_da_arvore_separadamente() {
+        let dir = repo();
+        let arquivo = dir.path().join("arquivo.txt");
+        std::fs::write(&arquivo, "um\ndois\ntres\n").expect("linhas");
+        git(dir.path(), &["commit", "-q", "-am", "linhas"]);
+        std::fs::write(&arquivo, "um\nDOIS\ntres\n").expect("modificar");
+
+        let so_arvore = resumo(dir.path()).expect("ler").expect("é git");
+        assert_eq!(so_arvore.unstaged, (1, 1));
+        assert_eq!(so_arvore.staged, (0, 0));
+
+        git(dir.path(), &["add", "arquivo.txt"]);
+        let so_indice = resumo(dir.path()).expect("ler").expect("é git");
+        assert_eq!(
+            so_indice.staged,
+            (1, 1),
+            "depois do add o delta vai para o índice"
+        );
+        assert_eq!(so_indice.unstaged, (0, 0));
+    }
+
+    #[test]
+    fn resumo_conta_conflito_e_nao_rastreado() {
+        let dir = repo();
+        std::fs::write(dir.path().join("novo.txt"), "sem commit").expect("criar");
+
+        let com_nao_rastreado = resumo(dir.path()).expect("ler").expect("é git");
+        assert_eq!(com_nao_rastreado.nao_rastreados, 1);
+
+        git(dir.path(), &["checkout", "-q", "-b", "outra"]);
+        std::fs::write(dir.path().join("arquivo.txt"), "da outra").expect("modificar");
+        git(dir.path(), &["commit", "-q", "-am", "outra"]);
+        git(dir.path(), &["checkout", "-q", "main"]);
+        std::fs::write(dir.path().join("arquivo.txt"), "da main").expect("modificar");
+        git(dir.path(), &["commit", "-q", "-am", "main"]);
+        // Merge que conflita: o arquivo fica com as duas versões.
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["merge", "outra"])
+            .env("GIT_AUTHOR_NAME", "arapua")
+            .env("GIT_AUTHOR_EMAIL", "arapua@example.com")
+            .env("GIT_COMMITTER_NAME", "arapua")
+            .env("GIT_COMMITTER_EMAIL", "arapua@example.com")
+            .status();
+
+        let com_conflito = resumo(dir.path()).expect("ler").expect("é git");
+        assert_eq!(com_conflito.conflitos, 1);
+    }
+
+    #[test]
+    fn resumo_de_pasta_comum_e_none() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        assert!(resumo(folder.path()).expect("ler").is_none());
     }
 
     #[test]
