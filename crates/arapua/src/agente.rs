@@ -20,10 +20,10 @@ use persistence::agentes::{ASSINATURA, Alvo, EstadoDeHook};
 pub const SCRIPT: &str = r#"#!/bin/sh
 # arapua-managed-hook — emissor de OSC 3008 para os agentes (`arapua agents remove` apaga).
 # uso: arapua-hook.sh <agente> <evento> [notify]
-# `ARAPUA_HOOK_DEBUG=1` grava um rastro em /tmp/arapua-hook.log (o que rodou, para onde escreveu).
+# Grava um rastro em /tmp/arapua-hook.log (o que rodou, para onde escreveu).
 
+# Rastro sempre ligado (uma linha por evento): é como se descobre se o hook rodou.
 rastro() {
-    [ -n "$ARAPUA_HOOK_DEBUG" ] || return 0
     printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${agente:-?}" "$*" \
         >>/tmp/arapua-hook.log 2>/dev/null
     return 0
@@ -188,9 +188,24 @@ export default Plugin.define({
             pasta = (info && info.location && info.location.directory) || pasta;
           } catch {}
 
-          // Só a instância do diretório da sessão relata: as outras veriam o mesmo evento com o
-          // `cwd` errado e acenderiam badge no projeto errado.
-          if (!pasta || (minhaPasta && pasta !== minhaPasta)) continue;
+          // O daemon dá uma instância por diretório carregado e entrega os mesmos eventos a todas.
+          // Relata só quem é da mesma árvore (sessão e instância podem ser raiz e subpasta, na
+          // ordem que for), usando o caminho **mais específico** dos dois: é ele que casa com a
+          // worktree aberta no app.
+          if (!pasta && !minhaPasta) continue;
+          if (
+            pasta && minhaPasta &&
+            !pasta.startsWith(minhaPasta) &&
+            !minhaPasta.startsWith(pasta)
+          ) {
+            // Outra instância cuida desta sessão; o rastro evita "instalado e nada aparece".
+            rastro(`ignorado ${event.type} sessao=${sessao} pasta=${pasta} minha=${minhaPasta}`);
+            continue;
+          }
+
+          pasta = [pasta, minhaPasta]
+            .filter(Boolean)
+            .sort((a, b) => b.length - a.length)[0];
 
           if (!vistas.has(sessao)) {
             vistas.set(sessao, pasta);
