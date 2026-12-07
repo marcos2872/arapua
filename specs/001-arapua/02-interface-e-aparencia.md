@@ -504,8 +504,9 @@ Configurações → `atalhos`: a tela captura a combinação, recusa chord sem C
 que já é de outro atalho (mostrando o dono), volta ao padrão por linha e de uma vez, e grava em
 `shortcut.<nome>` no `config.json`. Os atalhos trocados aparecem no menu e nos tooltips.
 
-Nenhum atalho do app usa `Shift`: o backend Wayland não o reporta no chord com segurança, então o
-padrão é `Ctrl+…` (duas teclas) ou `Ctrl+Alt+…` (três).
+Todo atalho do app é `Ctrl+Alt+…` — três teclas. Assim ele não depende de `Shift` (o backend
+Wayland não o reporta no chord com segurança) e não rouba do shell `Ctrl+T`, `Ctrl+D`, `Ctrl+W`
+ou `Ctrl+-`.
 
 | Atalho | Ação | Customizável |
 |---|---|---|

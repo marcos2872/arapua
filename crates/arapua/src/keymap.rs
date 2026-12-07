@@ -136,14 +136,13 @@ impl Shortcut {
     #[must_use]
     pub fn default_chord(self) -> &'static str {
         match self {
-            Self::NewTab => "ctrl-t",
-            Self::CloseTab => "ctrl-w",
-            Self::SplitRight => "ctrl-d",
-            // Atalho do app não usa `Shift`: o backend Wayland não o reporta no chord com segurança
-            // (`AGENTS.md`), então o que dependia dele usa `Ctrl+Alt+…` — três teclas, sem ambiguidade
-            // de layout.
+            Self::NewTab => "ctrl-alt-t",
+            Self::CloseTab => "ctrl-alt-w",
+            Self::SplitRight => "ctrl-alt-r",
+            // Todo atalho é `Ctrl+Alt+…`: não depende de `Shift` (o backend Wayland não o reporta no
+            // chord com segurança, `AGENTS.md`) e não rouba do shell `Ctrl+T`/`Ctrl+D`/`Ctrl+W`.
             Self::SplitDown => "ctrl-alt-b",
-            Self::NextTab => "ctrl-tab",
+            Self::NextTab => "ctrl-alt-pagedown",
             Self::PreviousTab => "ctrl-alt-pageup",
             Self::NextPane => "ctrl-alt-right",
             Self::PreviousPane => "ctrl-alt-left",
@@ -151,11 +150,11 @@ impl Shortcut {
             Self::ShrinkWidth => "ctrl-alt-[",
             Self::GrowHeight => "ctrl-alt-=",
             Self::ShrinkHeight => "ctrl-alt--",
-            Self::ZoomIn => "ctrl-=",
-            Self::ZoomOut => "ctrl--",
+            Self::ZoomIn => "ctrl-alt-i",
+            Self::ZoomOut => "ctrl-alt-o",
             Self::CopySelection => "ctrl-alt-c",
             Self::PasteClipboard => "ctrl-alt-v",
-            Self::OpenSettings => "ctrl-,",
+            Self::OpenSettings => "ctrl-alt-,",
             // `02` §9 pede `⇧⌘U`; o backend Wayland não reporta `Shift` no chord, então o padrão é
             // `Ctrl+Alt+U` (`AGENTS.md`).
             Self::JumpToLatestUnread => "ctrl-alt-u",
@@ -298,12 +297,15 @@ mod tests {
     }
 
     #[test]
-    fn nenhum_padrao_usa_shift() {
-        // `Shift` fica fora dos padrões: o backend Wayland não o reporta no chord com segurança.
+    fn todo_padrao_tem_ctrl_e_alt() {
+        // Três teclas em todo atalho: `Ctrl+Alt+…` não depende de `Shift` (que o backend Wayland
+        // não reporta no chord com segurança) nem rouba do shell `Ctrl+T`/`Ctrl+D`/`Ctrl+W`.
         for shortcut in Shortcut::ALL {
             let keystroke = parse(shortcut.default_chord()).expect("chord válido");
             assert!(
-                !keystroke.modifiers.shift,
+                keystroke.modifiers.control
+                    && keystroke.modifiers.alt
+                    && !keystroke.modifiers.shift,
                 "{}: {}",
                 shortcut.name(),
                 shortcut.default_chord()
@@ -340,7 +342,7 @@ mod tests {
         let mut shortcuts = Shortcuts::default();
         assert!(shortcuts.set(Shortcut::NewTab, "ctrl-alt-n"));
 
-        let antigo = parse("ctrl-t").expect("chord válido");
+        let antigo = parse("ctrl-alt-t").expect("chord válido");
         let novo = parse("ctrl-alt-n").expect("chord válido");
 
         assert_eq!(resolve(&antigo, &shortcuts), None);
@@ -354,7 +356,7 @@ mod tests {
         assert!(!shortcuts.set(Shortcut::NewTab, "t"));
         assert!(!shortcuts.set(Shortcut::NewTab, "shift-t"));
         assert!(!shortcuts.set(Shortcut::NewTab, "nada-a-ver"));
-        assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-t");
+        assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-alt-t");
     }
 
     #[test]
@@ -362,11 +364,11 @@ mod tests {
         let shortcuts = Shortcuts::default();
 
         assert_eq!(
-            shortcuts.owner(Shortcut::NewTab, "ctrl-w"),
+            shortcuts.owner(Shortcut::NewTab, "ctrl-alt-w"),
             Some(Shortcut::CloseTab)
         );
         // O próprio dono não conta como conflito.
-        assert_eq!(shortcuts.owner(Shortcut::NewTab, "ctrl-t"), None);
+        assert_eq!(shortcuts.owner(Shortcut::NewTab, "ctrl-alt-t"), None);
         // Escrito em outra ordem ainda é o mesmo chord.
         assert_eq!(
             shortcuts.owner(Shortcut::SplitRight, "alt-ctrl-b"),
@@ -380,9 +382,9 @@ mod tests {
         shortcuts.set(Shortcut::NewTab, "ctrl-alt-n");
 
         shortcuts.reset(Shortcut::NewTab);
-        assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-t");
+        assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-alt-t");
 
-        shortcuts.set(Shortcut::CloseTab, "ctrl-alt-w");
+        shortcuts.set(Shortcut::CloseTab, "ctrl-alt-g");
         shortcuts.reset_all();
         assert_eq!(shortcuts, Shortcuts::default());
     }

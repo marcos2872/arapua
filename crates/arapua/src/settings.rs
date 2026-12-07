@@ -469,11 +469,11 @@ mod tests {
     fn atalho_repetido_no_arquivo_mantem_o_primeiro() {
         // `new_tab` vem antes de `close_tab` em `Shortcut::ALL` e fica com o chord.
         let settings = Settings::parse(
-            "{\"shortcut.new_tab\": \"ctrl-alt-w\", \"shortcut.close_tab\": \"ctrl-alt-w\"}",
+            "{\"shortcut.new_tab\": \"ctrl-alt-g\", \"shortcut.close_tab\": \"ctrl-alt-g\"}",
         );
 
-        assert_eq!(settings.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-w");
-        assert_eq!(settings.shortcuts.chord(Shortcut::CloseTab), "ctrl-w");
+        assert_eq!(settings.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-g");
+        assert_eq!(settings.shortcuts.chord(Shortcut::CloseTab), "ctrl-alt-w");
     }
 
     #[test]
