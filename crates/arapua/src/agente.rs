@@ -29,6 +29,9 @@ rastro() {
     return 0
 }
 
+# Caminho do binário do app (gravado na instalação): é o plano B quando não há tty.
+CLI="ARAPUA_BIN"
+
 agente="$1"
 evento="$2"
 rastro "inicio evento=$evento notify=$3"
@@ -40,23 +43,28 @@ fi
 
 [ -n "$agente" ] || exit 0
 
-# O hook não tem tty próprio: o tty é o do processo pai (o agente).
+# O hook não tem tty próprio: o tty é o de um ancestral (o agente). Alguns agentes rodam o hook
+# a partir de um daemon (sem terminal nenhum): aí a presença vai pelo socket, e o app atribui pela
+# worktree que contém o diretório.
 pai="$PPID"
-case "$pai" in ''|0|1) pai="" ;; esac
-
 tty=""
-if [ -n "$pai" ]; then
+nivel=0
+while [ "$nivel" -lt 5 ] && [ -n "$pai" ] && [ "$pai" != "0" ] && [ "$pai" != "1" ]; do
     # `ps` imprime `??` sem tty; sem `set -f` o `??` vira glob.
     set -f
     tty=$(ps -o tty= -p "$pai" 2>/dev/null | tr -d ' ')
     set +f
-    case "$tty" in ''|'?'*) tty="" ;; esac
-fi
+    case "$tty" in ''|'?'*|'?') tty="" ;; esac
+    [ -n "$tty" ] && break
+    pai=$(ps -o ppid= -p "$pai" 2>/dev/null | tr -d ' ')
+    case "$pai" in ''|'?'*) pai="" ;; esac
+    nivel=$((nivel + 1))
+done
 
 if [ -n "$tty" ]; then
     destino="/dev/$tty"
 else
-    destino="/dev/tty"
+    destino=""
 fi
 
 pid=""
@@ -64,12 +72,14 @@ if [ -n "$ARAPUA_SOCKET_PATH" ] && [ -n "$pai" ]; then
     pid=";pid=$pai"
 fi
 
-rastro "pai=$pai tty=${tty:-nenhum} destino=$destino pid=$pid"
+rastro "pai=$pai tty=${tty:-nenhum} destino=${destino:-socket} pid=$pid"
 
-if printf '\033]3008;start=%s;event=%s%s\033\\' "$agente" "$evento" "$pid" >"$destino" 2>/dev/null; then
-    rastro "presenca enviada"
+if [ -n "$destino" ] && printf '\033]3008;start=%s;event=%s%s\033\\' "$agente" "$evento" "$pid" >"$destino" 2>/dev/null; then
+    rastro "presenca enviada no tty"
+elif "$CLI" agent report --agent "$agente" --event "$evento" --cwd "$PWD" >/dev/null 2>&1; then
+    rastro "presenca enviada pelo socket (cwd=$PWD)"
 else
-    rastro "presenca FALHOU em $destino"
+    rastro "presenca FALHOU (tty e socket)"
 fi
 
 [ "$3" = "notify" ] || exit 0
@@ -106,53 +116,69 @@ corpo=$(printf '%s' "$mensagem" | LC_ALL=C cut -c1-1000)
 corpo64=$(printf '%s' "$corpo" | base64 | tr -d '\n')
 titulo64=$(printf '%s' "$agente" | base64 | tr -d '\n')
 
-if printf '\033]3008;start=%s;kind=notify;title=%s;body=%s\033\\' \
+if [ -n "$destino" ] && printf '\033]3008;start=%s;kind=notify;title=%s;body=%s\033\\' \
     "$agente" "$titulo64" "$corpo64" >"$destino" 2>/dev/null; then
     rastro "notify enviado (corpo=${#corpo} bytes)"
 else
-    rastro "notify FALHOU em $destino"
+    rastro "notify sem tty (o socket só carrega presença)"
 fi
 
 exit 0
 "#;
 
-/// Plugin do OpenCode (`~/.config/opencode/plugins`), na API V2.
-///
-/// O OpenCode é client/server: o plugin roda no **daemon compartilhado** (`opencode serve
-/// --service`, um serviço do systemd do usuário), que não tem o tty da aba nem o `ARAPUA_*` da
-/// sessão. Por isso presença aqui não vai por `OSC`: o plugin chama `arapua agent report`, e o app
-/// atribui o evento à aba cuja worktree contém o diretório do projeto.
-const PLUGIN_OPENCODE: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
-// API V2 do OpenCode (`Plugin.define` + `ctx.event.subscribe`).
-// O plugin roda no daemon do OpenCode, sem terminal: presença vai pelo socket do app, via CLI.
-// O daemon tem uma instância por diretório carregado e entrega os mesmos eventos para todas, então
-// quem relata é só a instância do diretório da sessão (o `cwd` define a aba no app).
+/// Parte **servidor** do plugin do OpenCode: existe para o pacote ser carregado (o auto-descoberta
+/// do `plugins/` aceita pacotes com `server`/`tui`); quem emite presença é a parte TUI.
+const PLUGIN_OPENCODE_SERVIDOR: &str = r#"// arapua-managed-hook — parte servidor do plugin do arapua (`arapua agents remove` apaga).
+// Sem função própria: a presença sai da parte TUI, que roda dentro da aba e tem o terminal.
 import { Plugin } from "@opencode/plugin";
-import { execFileSync } from "node:child_process";
+
+export default Plugin.define({
+  id: "arapua-presence",
+  setup() {},
+});
+"#;
+
+/// Parte **TUI** do plugin do OpenCode.
+///
+/// Roda no processo da TUI, dentro da aba do arapua: tem o terminal (`stdout`) e o
+/// `ARAPUA_SURFACE_ID` da sessão, então fala `OSC 3008` como a extensão do Pi. A parte servidor roda
+/// no daemon compartilhado, que vê os mesmos eventos de todas as abas — atribuir por diretório errava
+/// quando havia dois agentes no mesmo projeto.
+const PLUGIN_OPENCODE_TUI: &str = r#"// arapua-managed-hook — parte TUI do plugin do arapua (`arapua agents remove` apaga).
+// Roda na aba: presença vai por OSC 3008 no stdout, como a integração do Pi.
+import { Plugin } from "@opencode/plugin/tui";
 import { appendFileSync } from "node:fs";
 
 const AGENTE = "opencode";
-const CLI = "ARAPUA_BIN";
-// Rastro sempre ligado: o daemon não herda `ARAPUA_HOOK_DEBUG` da aba, e sem isso não há como
-// diagnosticar "instalado e nada aparece".
 const RASTRO = "/tmp/arapua-hook.log";
 
 function rastro(linha) {
   try {
-    appendFileSync(RASTRO, `${new Date().toISOString()} ${AGENTE} ${linha}\n`);
+    appendFileSync(RASTRO, `${new Date().toISOString()} ${AGENTE} tui ${linha}\n`);
   } catch {}
 }
 
-function relatar(evento, cwd) {
+function emitir(evento) {
+  if (!process.env.ARAPUA_SURFACE_ID) {
+    rastro(`${evento} sem ARAPUA_SURFACE_ID (fora de uma aba do arapua)`);
+    return;
+  }
+
+  const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
+  const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
+
+  let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
+  if (evento === "idle" || evento === "error") {
+    texto +=
+      "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
+      ";body=" + b64("") + "\u001b\\";
+  }
+
   try {
-    execFileSync(
-      CLI,
-      ["agent", "report", "--agent", AGENTE, "--event", evento, "--cwd", cwd],
-      { timeout: 2000, stdio: "ignore" },
-    );
-    rastro(`${evento} enviado (cwd=${cwd})`);
+    process.stdout.write(texto);
+    rastro(`${evento} enviado (pid=${process.pid})`);
   } catch (erro) {
-    rastro(`${evento} FALHOU (cwd=${cwd}): ${erro && erro.message}`);
+    rastro(`${evento} FALHOU: ${erro && erro.message}`);
   }
 }
 
@@ -164,69 +190,38 @@ const EVENTOS = {
 };
 
 export default Plugin.define({
-  id: "arapua-presence",
-  setup(ctx) {
-    const minhaPasta = ctx.location && ctx.location.directory;
-    // sessão → diretório: é o que o `session_end` do descarregamento precisa saber.
-    const vistas = new Map();
-    rastro(`setup (pasta=${minhaPasta})`);
+  id: "arapua-presence-tui",
+  setup(context) {
+    rastro("setup");
 
-    const controle = new AbortController();
-
-    void (async () => {
+    const paradas = Object.entries(EVENTOS).map(([tipo, evento]) => {
       try {
-        for await (const event of ctx.event.subscribe({ signal: controle.signal })) {
-          const evento = EVENTOS[event.type];
-          if (!evento) continue;
-
-          const sessao = event.data && event.data.sessionID;
-          if (!sessao) continue;
-
-          let pasta = minhaPasta;
-          try {
-            const info = await ctx.session.get({ sessionID: sessao });
-            pasta = (info && info.location && info.location.directory) || pasta;
-          } catch {}
-
-          // O daemon dá uma instância por diretório carregado e entrega os mesmos eventos a todas.
-          // Relata só quem é da mesma árvore (sessão e instância podem ser raiz e subpasta, na
-          // ordem que for), usando o caminho **mais específico** dos dois: é ele que casa com a
-          // worktree aberta no app.
-          if (!pasta && !minhaPasta) continue;
-          if (
-            pasta && minhaPasta &&
-            !pasta.startsWith(minhaPasta) &&
-            !minhaPasta.startsWith(pasta)
-          ) {
-            // Outra instância cuida desta sessão; o rastro evita "instalado e nada aparece".
-            rastro(`ignorado ${event.type} sessao=${sessao} pasta=${pasta} minha=${minhaPasta}`);
-            continue;
-          }
-
-          pasta = [pasta, minhaPasta]
-            .filter(Boolean)
-            .sort((a, b) => b.length - a.length)[0];
-
-          if (!vistas.has(sessao)) {
-            vistas.set(sessao, pasta);
-            relatar("session_start", pasta);
-          }
-
-          relatar(evento, pasta);
-        }
+        return context.data.on(tipo, () => emitir(evento));
       } catch (erro) {
-        rastro(`stream encerrado (${erro && erro.message})`);
+        rastro(`sem evento ${tipo}: ${erro && erro.message}`);
+        return null;
       }
-    })();
+    });
+
+    emitir("session_start");
 
     return () => {
-      // Descarregou (reload ou serviço encerrando): encerra só as sessões que este plugin relatou.
-      for (const pasta of vistas.values()) relatar("session_end", pasta);
-      controle.abort();
+      emitir("session_end");
+      for (const parar of paradas) {
+        try {
+          parar && parar();
+        } catch {}
+      }
     };
   },
 });
 "#;
+
+/// Os dois arquivos do plugin do OpenCode, na pasta do pacote.
+const ARQUIVOS_OPENCODE: [(&str, &str); 2] = [
+    ("server.ts", PLUGIN_OPENCODE_SERVIDOR),
+    ("tui.ts", PLUGIN_OPENCODE_TUI),
+];
 
 /// Extensão do Pi (`~/.pi/agent/extensions`), carregada no boot do agente.
 ///
@@ -311,6 +306,8 @@ enum Mecanismo {
     Hooks,
     /// Módulo nosso (arquivo inteiro).
     Modulo(&'static str),
+    /// Pasta com mais de um arquivo nosso (`server.ts` + `tui.ts` do OpenCode).
+    Pasta(&'static [(&'static str, &'static str)]),
 }
 
 impl Mecanismo {
@@ -318,7 +315,7 @@ impl Mecanismo {
     fn rotulo(self) -> &'static str {
         match self {
             Self::Hooks => "hooks",
-            Self::Modulo(_) => "plugin",
+            Self::Modulo(_) | Self::Pasta(_) => "plugin",
         }
     }
 }
@@ -446,15 +443,6 @@ fn opencode_plugins(config: &Path) -> PathBuf {
     }
 }
 
-/// Plugin do OpenCode com o caminho do binário do app no lugar do marcador `ARAPUA_BIN`.
-fn plugin_do_opencode() -> String {
-    let binario = std::env::current_exe()
-        .map(|caminho| caminho.display().to_string())
-        .unwrap_or_else(|_| "arapua".to_owned());
-
-    PLUGIN_OPENCODE.replacen("ARAPUA_BIN", &binario, 1)
-}
-
 /// Raiz de configuração XDG (ou `~/.config`).
 fn config_root(home: &Path) -> PathBuf {
     persistence::Bases::do_ambiente()
@@ -507,8 +495,8 @@ fn integracoes(home: &Path, config: &Path) -> Vec<Integracao> {
         },
         Integracao {
             nome: "opencode",
-            mecanismo: Mecanismo::Modulo(PLUGIN_OPENCODE),
-            arquivo: opencode_plugins(&config).join("arapua.ts"),
+            mecanismo: Mecanismo::Pasta(&ARQUIVOS_OPENCODE),
+            arquivo: opencode_plugins(&config).join("arapua"),
             alvos: &[],
             binarios: &BINARIOS_OPENCODE,
         },
@@ -526,37 +514,77 @@ fn integracoes(home: &Path, config: &Path) -> Vec<Integracao> {
     ]
 }
 
+/// Script emissor com o caminho do binário do app no lugar do marcador `ARAPUA_BIN`.
+fn script_com_cli() -> String {
+    let binario = std::env::current_exe()
+        .map(|caminho| caminho.display().to_string())
+        .unwrap_or_else(|_| "arapua".to_owned());
+
+    SCRIPT.replacen("ARAPUA_BIN", &binario, 1)
+}
+
 /// Estado da integração, lido do disco.
 fn estado(integracao: &Integracao, script: &Path) -> EstadoDeHook {
-    let Ok(texto) = std::fs::read_to_string(&integracao.arquivo) else {
-        return EstadoDeHook::Ausente;
-    };
-
     match integracao.mecanismo {
         Mecanismo::Hooks => {
+            let Ok(texto) = std::fs::read_to_string(&integracao.arquivo) else {
+                return EstadoDeHook::Ausente;
+            };
+
             persistence::agentes::estado_dos_hooks(&texto, script, integracao.alvos)
         }
         Mecanismo::Modulo(conteudo) => {
-            let esperado = if integracao.nome == "opencode" {
-                plugin_do_opencode()
-            } else {
-                (*conteudo).to_owned()
+            let Ok(texto) = std::fs::read_to_string(&integracao.arquivo) else {
+                return EstadoDeHook::Ausente;
             };
 
-            if texto.trim() == esperado.trim() {
+            estado_de_modulo(&texto, conteudo)
+        }
+        Mecanismo::Pasta(arquivos) => {
+            let mut marcador = false;
+
+            for (nome, conteudo) in arquivos {
+                let caminho = integracao.arquivo.join(nome);
+                let Ok(texto) = std::fs::read_to_string(&caminho) else {
+                    return EstadoDeHook::Ausente;
+                };
+
+                match estado_de_modulo(&texto, conteudo) {
+                    EstadoDeHook::Instalado => marcador = true,
+                    EstadoDeHook::Desatualizado => {
+                        marcador = true;
+                    }
+                    EstadoDeHook::Ausente => {
+                        if !texto.contains(ASSINATURA) {
+                            return EstadoDeHook::Desatualizado;
+                        }
+                    }
+                }
+            }
+
+            if marcador {
                 EstadoDeHook::Instalado
-            } else if texto.contains(ASSINATURA) {
-                EstadoDeHook::Desatualizado
             } else {
-                EstadoDeHook::Ausente
+                EstadoDeHook::Desatualizado
             }
         }
     }
 }
 
-/// Escreve o script emissor (sempre idempotente) e deixa ele executável.
+/// Instalado quando o texto é o nosso, byte por byte.
+fn estado_de_modulo(texto: &str, esperado: &str) -> EstadoDeHook {
+    if texto.trim() == esperado.trim() {
+        EstadoDeHook::Instalado
+    } else if texto.contains(ASSINATURA) {
+        EstadoDeHook::Desatualizado
+    } else {
+        EstadoDeHook::Ausente
+    }
+}
+
+/// Escreve o script emissor (sempre idempotente), com o caminho do binário e bit de execução.
 fn instalar_script(script: &Path) -> Result<(), String> {
-    persistence::escrever(script, SCRIPT)
+    persistence::escrever(script, &script_com_cli())
         .map_err(|erro| format!("{}: {erro}", script.display()))?;
 
     #[cfg(unix)]
@@ -573,24 +601,33 @@ fn instalar_script(script: &Path) -> Result<(), String> {
 
 /// Instala uma integração.
 fn instalar(integracao: &Integracao, script: &Path) -> Result<(), String> {
-    let atual = std::fs::read_to_string(&integracao.arquivo).unwrap_or_default();
+    match integracao.mecanismo {
+        Mecanismo::Hooks => {
+            let atual = std::fs::read_to_string(&integracao.arquivo).unwrap_or_default();
+            let novo = persistence::agentes::instalar_hooks(&atual, script, integracao.alvos)?;
 
-    let novo = match integracao.mecanismo {
-        Mecanismo::Hooks => persistence::agentes::instalar_hooks(&atual, script, integracao.alvos)?,
-        Mecanismo::Modulo(conteudo) => {
-            if integracao.nome == "opencode" {
-                plugin_do_opencode()
-            } else {
-                (*conteudo).to_owned()
-            }
+            persistence::escrever(&integracao.arquivo, &novo)
+                .map_err(|erro| format!("{}: {erro}", integracao.arquivo.display()))
         }
-    };
+        Mecanismo::Modulo(conteudo) => persistence::escrever(&integracao.arquivo, conteudo)
+            .map_err(|erro| format!("{}: {erro}", integracao.arquivo.display())),
+        Mecanismo::Pasta(arquivos) => {
+            // O plugin do OpenCode era um arquivo só (`arapua.ts`): sai, senão carrega duas vezes.
+            let antigo = integracao.arquivo.with_extension("ts");
+            let _ = std::fs::remove_file(antigo);
 
-    persistence::escrever(&integracao.arquivo, &novo)
-        .map_err(|erro| format!("{}: {erro}", integracao.arquivo.display()))
+            for (nome, conteudo) in arquivos {
+                let caminho = integracao.arquivo.join(nome);
+                persistence::escrever(&caminho, conteudo)
+                    .map_err(|erro| format!("{}: {erro}", caminho.display()))?;
+            }
+
+            Ok(())
+        }
+    }
 }
 
-/// Remove só o que é nosso. Módulo: apaga o arquivo (o diretório fica).
+/// Remove só o que é nosso. Módulo: apaga o arquivo (o diretório fica). Pasta: apaga a pasta.
 fn remover(integracao: &Integracao) -> Result<(), String> {
     match integracao.mecanismo {
         Mecanismo::Modulo(_) => match std::fs::remove_file(&integracao.arquivo) {
@@ -598,6 +635,15 @@ fn remover(integracao: &Integracao) -> Result<(), String> {
             Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(erro) => Err(format!("{}: {erro}", integracao.arquivo.display())),
         },
+        Mecanismo::Pasta(_) => {
+            let _ = std::fs::remove_file(integracao.arquivo.with_extension("ts"));
+
+            match std::fs::remove_dir_all(&integracao.arquivo) {
+                Ok(()) => Ok(()),
+                Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(erro) => Err(format!("{}: {erro}", integracao.arquivo.display())),
+            }
+        }
         Mecanismo::Hooks => {
             let Ok(atual) = std::fs::read_to_string(&integracao.arquivo) else {
                 return Ok(());
@@ -820,7 +866,8 @@ pub fn cli(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        AGENTES, EXTENSAO_PI, PLUGIN_OPENCODE, SCRIPT, integracoes, opencode_plugins, situacoes_de,
+        AGENTES, EXTENSAO_PI, PLUGIN_OPENCODE_SERVIDOR, PLUGIN_OPENCODE_TUI, SCRIPT, integracoes,
+        opencode_plugins, situacoes_de,
     };
     use persistence::agentes::ASSINATURA;
     use std::path::Path;
@@ -837,13 +884,24 @@ mod tests {
             "{:?}",
             lista[0].arquivo
         );
+        assert!(
+            lista[2].arquivo.ends_with("opencode/plugins/arapua"),
+            "o plugin é uma pasta com server.ts e tui.ts: {:?}",
+            lista[2].arquivo
+        );
         assert!(lista[1].arquivo.ends_with(".codex/hooks.json"));
         assert!(lista[3].arquivo.ends_with(".pi/agent/extensions/arapua.ts"));
     }
 
     #[test]
     fn script_e_modulos_levam_o_marcador_e_o_canal_certo() {
-        for texto in [SCRIPT, PLUGIN_OPENCODE, EXTENSAO_PI] {
+        let arquivos = [
+            SCRIPT,
+            PLUGIN_OPENCODE_SERVIDOR,
+            PLUGIN_OPENCODE_TUI,
+            EXTENSAO_PI,
+        ];
+        for texto in arquivos {
             assert!(
                 texto.contains(ASSINATURA),
                 "texto sem marcador: {texto:.40}"
@@ -859,9 +917,12 @@ mod tests {
         assert!(SCRIPT.contains("ps -o tty= -p"));
         assert!(EXTENSAO_PI.contains("agent_start"));
 
-        // O plugin do OpenCode roda no daemon do agente: fala pelo socket, via CLI.
-        assert!(PLUGIN_OPENCODE.contains("agent\", \"report"));
-        assert!(PLUGIN_OPENCODE.contains("ARAPUA_BIN"));
+        // A parte TUI do OpenCode roda na aba e fala pelo stdout, como o Pi; a servidor só existe
+        // para o pacote ser carregado.
+        assert!(PLUGIN_OPENCODE_TUI.contains("@opencode/plugin/tui"));
+        assert!(PLUGIN_OPENCODE_TUI.contains("ARAPUA_SURFACE_ID"));
+        assert!(PLUGIN_OPENCODE_TUI.contains("3008"));
+        assert!(PLUGIN_OPENCODE_SERVIDOR.contains("@opencode/plugin"));
     }
 
     #[test]

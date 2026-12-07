@@ -105,13 +105,12 @@ Regras (FR-025/FR-026, `03` §5.2):
 - Sanitização: sem caracteres de controle; quebra de linha e tab viram espaço; título ≤ 200 escalares, corpo ≤ 1000.
 - Silenciada quando a superfície que emitiu está focada e visível (sem ponto, sem som) — decidido no `Root`.
 - Retenção **por worktree**: `100 | 200 | 500 | 1000 | ilimitado`, padrão 200; ao estourar, caem as mais antigas daquela worktree.
-- **Agente client/server** (OpenCode): o plugin roda no daemon compartilhado (`opencode serve
-  --service`), sem tty e sem o env da sessão. Ali a presença vai pelo socket —
-  `arapua agent report --agent opencode --event <e> --cwd <dir>` — e o app atribui a aba pela
-  worktree que contém o `cwd` (a mais específica), com a aba focada como reserva. É a única exceção
-  à regra "presença não passa pelo socket" (`05` §7), e ela existe porque não há terminal do outro
-  lado. O daemon carrega uma instância por diretório e entrega os mesmos eventos a todas: só a
-  instância cujo diretório é o da sessão (`ctx.session.get`) relata.
+- **Agente client/server** (OpenCode): o daemon compartilhado (`opencode serve --service`) não tem
+  tty nem o env da sessão, mas a **parte TUI** do plugin roda dentro da aba — ela emite `OSC 3008` no
+  stdout, como o Pi, e acerta a aba sozinha. Atribuir por diretório pelo socket punha o badge do
+  OpenCode na aba do outro agente quando os dois usavam o mesmo projeto, então esse caminho ficou só
+  como plano B do **script** (Claude/Codex): sem tty em nenhum ancestral, o hook chama
+  `arapua agent report --agent <id> --event <e> --cwd $PWD` e o app atribui pela worktree.
 - Notificação de agente mostra **a marca + o nome do agente** (o `Sinal::Notificacao` carrega o id
   do `3008`, e a `Notificacao` guarda `agente`); título vazio cai no nome do agente
   (`agente::titulo_da_notificacao`). O `body` é a última mensagem útil: caminho de arquivo

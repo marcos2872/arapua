@@ -224,7 +224,7 @@ também é o nosso instalador.
 |---|---|---|
 | Claude | `~/.claude/settings.json` | hooks por evento (JSON) |
 | Codex | `~/.codex/hooks.json` | hooks por evento (JSON); o Codex pede confiança em `/hooks` na primeira vez |
-| OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS na **API V2**, falando pelo **socket** (`arapua agent report`): o plugin roda no daemon compartilhado do OpenCode, que não tem o tty da aba nem o env da sessão |
+| OpenCode | `~/.config/opencode/plugins/arapua/` (`server.ts` + `tui.ts`) | pacote de plugin V2: a **parte TUI** roda dentro da aba e emite `OSC 3008` no stdout, como o Pi |
 | Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
 
 O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com a marca de cada um,
@@ -242,15 +242,19 @@ Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arap
 fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o
 tty= -p $PPID`), nunca em stdout — o agente engole stdout.
 
-O OpenCode é o caso especial: o plugin roda no `opencode serve --service` (daemon do systemd do
-usuário), então nem tty nem `ARAPUA_*` existem ali. Ele chama `arapua agent report --agent opencode
---event <evento> --cwd <dir>` e o app atribui a aba pela worktree que contém o diretório. O caminho do
-binário fica gravado no plugin na instalação (`current_exe`): **reinstale se mover o binário**.
+O OpenCode é client/server: a **parte servidor** do plugin roda no `opencode serve --service` (daemon
+do systemd do usuário, sem terminal e sem `ARAPUA_*`) e por isso não emite nada; quem emite é a
+**parte TUI**, que roda no processo da aba e fala `OSC 3008` no stdout. Foi a única forma de acertar
+a aba: o daemon entrega os mesmos eventos a todas as instâncias (uma por diretório), e atribuir por
+diretório punha o badge do OpenCode na aba do outro agente quando os dois usavam o mesmo projeto.
 
-Dois detalhes da arquitetura dele: o daemon tem uma instância do plugin **por diretório carregado** e
-entrega os mesmos eventos a todas — por isso só relata a instância cujo diretório é o da sessão
-(`ctx.session.get().location.directory`); e o rastro em `/tmp/arapua-hook.log` fica **sempre** ligado
-(o daemon não herda o `ARAPUA_HOOK_DEBUG` da aba), uma linha por evento.
+O script dos hooks (Claude/Codex) também tem plano B: se não achar o tty de nenhum ancestral (agente
+que roda o hook a partir de um daemon), ele chama `arapua agent report --agent <id> --event <e>
+--cwd $PWD` e o app atribui pela worktree que contém o diretório. Nesse caminho só a presença passa
+(notificação exige o tty da aba).
+
+O rastro em `/tmp/arapua-hook.log` fica **sempre** ligado (o daemon do OpenCode e o subprocesso do
+hook não herdam `ARAPUA_HOOK_DEBUG`), uma linha por evento.
 
 Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o plugin foi carregado
 e o que ele está vendo:
