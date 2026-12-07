@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (79 testes, `crates/core-state/src/`)
+## core-state (81 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -22,6 +22,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Cada worktree tem layout e abas próprios (sessões separadas) | `cada_worktree_tem_o_seu_layout_e_as_suas_abas` |
 | Abrir repositório emite `LoadWorktrees`; reabrir é idempotente | `abrir_repositorio_emite_comando_de_leitura`, `abrir_o_mesmo_caminho_nao_duplica_e_rele` |
 | Worktrees carregadas entram e a primeira é selecionada | `worktrees_carregadas_entram_e_a_primeira_e_selecionada` |
+| Recarregar worktrees mantém o id e o layout (a aba/sessão não fica sem dono) | `recarregar_worktrees_mantem_id_e_layout` |
+| Worktree que sumiu leva o layout junto e re-seleciona a vizinha | `worktree_que_sumiu_leva_o_layout_junto` |
 | Selecionar worktree inexistente é no-op | `selecionar_worktree_inexistente_nao_muda_nada` |
 | Buckets: pin vence arquivado, agrupamento | `pin_e_arquivar_movem_a_linha_de_bucket` |
 | Criar worktree: comando com a branch pedida; nome vazio recusado | `criar_worktree_emite_comando_com_a_branch_pedida`, `criar_worktree_sem_nome_e_recusado` |

@@ -320,20 +320,66 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 return Vec::new();
             };
 
+            // O id da worktree é a chave do layout (`State::layouts`): recarregar não pode
+            // trocá-lo, senão a worktree perde as abas e as sessões ficam sem dono. Só entrada
+            // nova (caminho que ainda não estava na lista) ganha id novo.
+            let anteriores = state.repositories[index].worktrees.clone();
             let worktrees: Vec<Worktree> = entries
                 .into_iter()
-                .map(|entry| Worktree {
-                    id: WorktreeId::new(state.next_id()),
-                    name: entry.name,
-                    path: entry.path,
-                    branch: entry.branch,
-                    is_main: entry.is_main,
-                    pinned: false,
-                    archived: false,
-                })
+                .map(
+                    |entry| match anteriores.iter().find(|antiga| antiga.path == entry.path) {
+                        Some(antiga) => Worktree {
+                            name: entry.name,
+                            branch: entry.branch,
+                            is_main: entry.is_main,
+                            ..antiga.clone()
+                        },
+                        None => Worktree {
+                            id: WorktreeId::new(state.next_id()),
+                            name: entry.name,
+                            path: entry.path,
+                            branch: entry.branch,
+                            is_main: entry.is_main,
+                            pinned: false,
+                            archived: false,
+                        },
+                    },
+                )
                 .collect();
 
+            // Worktree que sumiu (apagada do disco ou pelo diálogo) leva o layout junto: sem
+            // isso a aba continua viva no daemon e no mapa, sem linha na sidebar que a alcance.
+            let removidas: Vec<WorktreeId> = anteriores
+                .iter()
+                .filter(|antiga| !worktrees.iter().any(|nova| nova.id == antiga.id))
+                .map(|antiga| antiga.id)
+                .collect();
+            for id in &removidas {
+                state.layouts.remove(id);
+                state.notificacoes.remover_worktree(*id);
+            }
+
             state.repositories[index].worktrees = worktrees;
+
+            // A worktree que estava na tela sumiu: o layout dela foi descartado e o foco vai
+            // para a primeira que sobrou (a principal, na prática).
+            if state
+                .selected_worktree
+                .is_some_and(|id| removidas.contains(&id))
+            {
+                state.selected_worktree = None;
+                match state.repositories[index]
+                    .worktrees
+                    .first()
+                    .map(|worktree| worktree.id)
+                {
+                    Some(first) => state.select_worktree(first),
+                    None => {
+                        state.layout = state.fresh_layout();
+                        state.focused = state.layout.panes().first().map(|pane| pane.id);
+                    }
+                }
+            }
 
             if state.selected_worktree.is_none()
                 && let Some(first) = state.repositories[index]
@@ -1092,6 +1138,70 @@ mod tests {
         assert_eq!(state.selected_worktree, None);
     }
 
+    fn entradas() -> Vec<WorktreeEntry> {
+        vec![
+            WorktreeEntry {
+                name: "api".to_owned(),
+                path: PathBuf::from("/tmp/api"),
+                branch: Some("main".to_owned()),
+                is_main: true,
+            },
+            WorktreeEntry {
+                name: "feature".to_owned(),
+                path: PathBuf::from("/tmp/feature"),
+                branch: Some("feature/x".to_owned()),
+                is_main: false,
+            },
+        ]
+    }
+
+    #[test]
+    fn recarregar_worktrees_mantem_id_e_layout() {
+        let (mut state, repository, ids) = com_worktrees();
+        let aba = state.layout.panes()[0].tabs[0].id;
+
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: entradas(),
+            },
+        );
+
+        let depois: Vec<WorktreeId> = state.repositories[0]
+            .worktrees
+            .iter()
+            .map(|worktree| worktree.id)
+            .collect();
+        assert_eq!(depois, ids, "o id da worktree mudou ao recarregar");
+        assert_eq!(state.selected_worktree, Some(ids[0]));
+        assert!(state.tem_aba(aba), "a aba da worktree se perdeu no reload");
+    }
+
+    #[test]
+    fn worktree_que_sumiu_leva_o_layout_junto() {
+        let (mut state, repository, ids) = com_worktrees();
+        // As duas worktrees têm layout guardado; a primeira está na tela.
+        state.layouts.insert(ids[0], state.layout.clone());
+        state.layouts.insert(ids[1], state.layout.clone());
+
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![entradas()[1].clone()],
+            },
+        );
+
+        assert_eq!(state.repositories[0].worktrees.len(), 1);
+        assert_eq!(state.repositories[0].worktrees[0].id, ids[1]);
+        assert!(
+            !state.layouts.contains_key(&ids[0]),
+            "o layout da worktree apagada ficou no mapa"
+        );
+        assert_eq!(state.selected_worktree, Some(ids[1]));
+    }
+
     fn com_worktrees() -> (State, RepoId, Vec<WorktreeId>) {
         let mut state = State::new();
         let commands = update(
@@ -1110,20 +1220,7 @@ mod tests {
             &mut state,
             Event::WorktreesLoaded {
                 repository,
-                entries: vec![
-                    WorktreeEntry {
-                        name: "api".to_owned(),
-                        path: PathBuf::from("/tmp/api"),
-                        branch: Some("main".to_owned()),
-                        is_main: true,
-                    },
-                    WorktreeEntry {
-                        name: "feature".to_owned(),
-                        path: PathBuf::from("/tmp/feature"),
-                        branch: Some("feature/x".to_owned()),
-                        is_main: false,
-                    },
-                ],
+                entries: entradas(),
             },
         );
 
