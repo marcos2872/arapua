@@ -743,7 +743,11 @@ impl Root {
                 };
 
                 match sinal {
-                    Sinal::Notificacao { titulo, corpo } => {
+                    Sinal::Notificacao {
+                        agente,
+                        titulo,
+                        corpo,
+                    } => {
                         if !self.settings.rich_agent_notifications {
                             return;
                         }
@@ -751,6 +755,7 @@ impl Root {
                         self.dispatch(
                             Event::NotificacaoRica {
                                 tab,
+                                agente,
                                 titulo,
                                 corpo,
                                 silenciar,
@@ -2017,6 +2022,7 @@ impl Root {
             .into_iter()
             .map(|item| notificacoes_ui::Item {
                 id: item.id,
+                agente: item.agente.clone(),
                 titulo: item.titulo.clone(),
                 corpo: item.corpo.clone(),
                 quando: hora_relativa(item.quando),

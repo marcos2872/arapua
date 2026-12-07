@@ -50,6 +50,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Notificações: fechar aba/worktree tira do histórico, intervalo de 3 s do `7501`, texto sanitizado | `notificacoes::tests::{fechar_aba_e_apagar_worktree_tiram_do_historico, osc7501_tem_intervalo_de_tres_segundos, texto_de_fora_e_sanitizado_e_truncado}` |
 | Notificações: entrar na superfície marca as dela como lidas (idempotente) | `notificacoes::tests::entrar_na_superficie_marca_as_delas_como_lidas` |
 | Badge: um registro por agente com o estado mais urgente (não empilha por aba) | `agente::tests::badge_do_agente_nao_empilha_por_aba` |
+| Notify rico leva o agente (marca na lista) e título vazio cai no nome do agente | `agente::tests::notify_rico_decodifica_titulo_e_corpo` |
 
 ## git-repo (8 testes, `crates/git-repo/src/lib.rs`)
 

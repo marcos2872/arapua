@@ -152,6 +152,8 @@ pub enum Event {
     NotificacaoRica {
         /// Superfície que emitiu.
         tab: TabId,
+        /// Agente que notificou (vai como marca na lista).
+        agente: String,
         /// Título.
         titulo: String,
         /// Corpo.
@@ -576,7 +578,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             }
 
             let (titulo, corpo) = mensagem_do_status(estado);
-            notificar(state, tab, titulo, corpo, Fonte::Presenca, agora);
+            notificar(state, tab, None, titulo, corpo, Fonte::Presenca, agora);
         }
         Event::AvisoDeComando { tab } => {
             if let Some(alvo) = tab_mut(state, tab) {
@@ -602,7 +604,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 return Vec::new();
             }
 
-            notificar(state, tab, &titulo, &corpo, fonte, agora);
+            notificar(state, tab, None, &titulo, &corpo, fonte, agora);
         }
         Event::Osc9 {
             tab,
@@ -618,6 +620,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         }
         Event::NotificacaoRica {
             tab,
+            agente,
             titulo,
             corpo,
             silenciar,
@@ -625,12 +628,21 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         } => {
             if !silenciar {
                 state.notificacoes.rica(tab, agora);
-                notificar(state, tab, &titulo, &corpo, Fonte::Rico, agora);
+                let titulo = agente::titulo_da_notificacao(&agente, &titulo);
+                notificar(
+                    state,
+                    tab,
+                    Some(&agente),
+                    &titulo,
+                    &corpo,
+                    Fonte::Rico,
+                    agora,
+                );
             }
         }
         Event::LiberarPendentes { agora } => {
             for (tab, texto) in state.notificacoes.vencidas(agora) {
-                notificar(state, tab, &texto, "", Fonte::Osc9, agora);
+                notificar(state, tab, None, &texto, "", Fonte::Osc9, agora);
             }
         }
         Event::MarcarNotificacoesLidas { worktree } => {
@@ -664,6 +676,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
 fn notificar(
     state: &mut State,
     tab: TabId,
+    agente: Option<&str>,
     titulo: &str,
     corpo: &str,
     fonte: Fonte,
@@ -672,7 +685,7 @@ fn notificar(
     let worktree = state.worktree_of_tab(tab);
     state
         .notificacoes
-        .inserir(tab, worktree, titulo, corpo, fonte, agora);
+        .inserir(tab, worktree, agente, titulo, corpo, fonte, agora);
 }
 
 /// Título e corpo de uma notificação derivada de `OSC 7501` (`03` §6.2).

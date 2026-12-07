@@ -163,7 +163,9 @@ pub enum Sinal {
     },
     /// Notificação rica (`kind=notify`), já sem base64 e sanitizada.
     Notificacao {
-        /// Título.
+        /// Agente que notificou (é a marca que a lista mostra).
+        agente: String,
+        /// Título (vazio: quem notificou só mandou o corpo).
         titulo: String,
         /// Corpo.
         corpo: String,
@@ -220,6 +222,7 @@ pub fn interpretar_3008(corpo: &str) -> Option<Sinal> {
         };
 
         return Some(Sinal::Notificacao {
+            agente: agente.to_owned(),
             titulo: sanitizar(&titulo, LIMITE_TITULO),
             corpo: sanitizar(&corpo, LIMITE_CORPO),
         });
@@ -390,6 +393,16 @@ fn urgencia(estado: Presenca) -> u8 {
     }
 }
 
+/// Título de notificação: o do payload ou, quando ele vem vazio, o do agente.
+#[must_use]
+pub fn titulo_da_notificacao(agente: &str, titulo: &str) -> String {
+    if titulo.trim().is_empty() {
+        agente.to_owned()
+    } else {
+        titulo.to_owned()
+    }
+}
+
 /// Sanitiza texto de fora: sem caracteres de controle, quebra de linha vira espaço, tamanho
 /// limitado em escalares (FR-031).
 #[must_use]
@@ -526,6 +539,7 @@ mod tests {
                 "start=claude-code;kind=notify;title=cHJlY2lzYQ==;body=cGVybWlzc8OjbyBwYXJhIHJvZGFy"
             ),
             Some(Sinal::Notificacao {
+                agente: "claude-code".into(),
                 titulo: "precisa".into(),
                 corpo: "permissão para rodar".into(),
             })

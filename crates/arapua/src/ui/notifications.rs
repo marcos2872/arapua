@@ -12,7 +12,10 @@ use gpui::{
 
 use crate::{
     theme::{self, Palette},
-    ui::tooltip,
+    ui::{
+        icon::{IconName, icon},
+        tooltip,
+    },
 };
 
 /// Uma linha do popover, com o texto já pronto (o app resolve a hora relativa).
@@ -20,6 +23,8 @@ use crate::{
 pub struct Item {
     /// Id da notificação.
     pub id: u64,
+    /// Agente que notificou (a marca aparece antes do título).
+    pub agente: Option<String>,
     /// Título.
     pub titulo: String,
     /// Corpo (vazio quando não há).
@@ -136,6 +141,12 @@ pub fn popover(
             palette.text
         };
 
+        let marca = item
+            .agente
+            .as_deref()
+            .and_then(IconName::do_agente)
+            .map(|icone| icon(icone, 12.0, rgb(palette.text_muted)).into_any_element());
+
         let mut linha = div()
             .id(ElementId::Name(format!("notificacao-{id}").into()))
             .flex()
@@ -149,11 +160,21 @@ pub fn popover(
             .on_click(move |_: &ClickEvent, window, cx| on_abrir.clone()(id, window, cx))
             .child(
                 div()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .text_sm()
-                    .text_color(rgb(cor))
-                    .child(SharedString::from(item.titulo.clone())),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .children(marca)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .whitespace_nowrap()
+                            .truncate()
+                            .text_sm()
+                            .text_color(rgb(cor))
+                            .child(SharedString::from(item.titulo.clone())),
+                    ),
             );
 
         let detalhe = [item.corpo.clone(), item.quando.clone()]

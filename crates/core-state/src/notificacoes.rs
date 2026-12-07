@@ -55,6 +55,8 @@ pub struct Notificacao {
     pub tab: TabId,
     /// Worktree dela no momento do evento.
     pub worktree: Option<WorktreeId>,
+    /// Agente que notificou (`None` para sino, `OSC 9` e status de programa).
+    pub agente: Option<String>,
     /// Título já sanitizado.
     pub titulo: String,
     /// Corpo já sanitizado.
@@ -134,10 +136,12 @@ impl Notificacoes {
     }
 
     /// Registra uma notificação e poda a worktree pelo limite. Devolve o id.
+    #[allow(clippy::too_many_arguments)]
     pub fn inserir(
         &mut self,
         tab: TabId,
         worktree: Option<WorktreeId>,
+        agente: Option<&str>,
         titulo: &str,
         corpo: &str,
         fonte: Fonte,
@@ -148,6 +152,7 @@ impl Notificacoes {
             id: self.proximo_id,
             tab,
             worktree,
+            agente: agente.map(str::to_owned),
             titulo: sanitizar(titulo, crate::agente::LIMITE_TITULO),
             corpo: sanitizar(corpo, crate::agente::LIMITE_CORPO),
             quando: agora,
@@ -391,13 +396,13 @@ mod tests {
         let agora = Instant::now();
 
         for _ in 0..4 {
-            notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
+            notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
         }
-        notificacoes.inserir(tab(2), Some(worktree(2)), "b", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(2), Some(worktree(2)), None, "b", "", Fonte::Sino, agora);
 
         assert_eq!(notificacoes.itens().len(), 3);
         assert_eq!(
-            notificacoes.inserir(tab(1), Some(worktree(1)), "c", "", Fonte::Sino, agora),
+            notificacoes.inserir(tab(1), Some(worktree(1)), None, "c", "", Fonte::Sino, agora),
             6
         );
     }
@@ -408,7 +413,7 @@ mod tests {
         let agora = Instant::now();
 
         for _ in 0..RETENCAO_PADRAO + 5 {
-            notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
+            notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
         }
 
         assert_eq!(notificacoes.itens().len(), RETENCAO_PADRAO + 5);
@@ -419,8 +424,8 @@ mod tests {
         let mut notificacoes = Notificacoes::default();
         let agora = Instant::now();
 
-        notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
-        notificacoes.inserir(tab(2), Some(worktree(2)), "b", "", Fonte::Rico, agora);
+        notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(2), Some(worktree(2)), None, "b", "", Fonte::Rico, agora);
 
         assert_eq!(notificacoes.nao_lidas(None), 2);
         assert_eq!(notificacoes.nao_lidas(Some(worktree(1))), 1);
@@ -435,9 +440,9 @@ mod tests {
         let mut notificacoes = Notificacoes::default();
         let agora = Instant::now();
 
-        notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
-        notificacoes.inserir(tab(1), Some(worktree(1)), "b", "", Fonte::Sino, agora);
-        notificacoes.inserir(tab(2), Some(worktree(1)), "c", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(1), Some(worktree(1)), None, "b", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(2), Some(worktree(1)), None, "c", "", Fonte::Sino, agora);
 
         assert_eq!(notificacoes.marcar_lida_de_aba(tab(1)), 2);
         assert_eq!(notificacoes.nao_lidas(None), 1);
@@ -450,8 +455,8 @@ mod tests {
         let mut notificacoes = Notificacoes::default();
         let agora = Instant::now();
 
-        notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
-        notificacoes.inserir(tab(2), Some(worktree(2)), "b", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(2), Some(worktree(2)), None, "b", "", Fonte::Sino, agora);
         notificacoes.marcar_lida(2);
 
         assert_eq!(
@@ -467,8 +472,8 @@ mod tests {
         let mut notificacoes = Notificacoes::default();
         let agora = Instant::now();
 
-        notificacoes.inserir(tab(1), Some(worktree(1)), "a", "", Fonte::Sino, agora);
-        notificacoes.inserir(tab(2), Some(worktree(1)), "b", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
+        notificacoes.inserir(tab(2), Some(worktree(1)), None, "b", "", Fonte::Sino, agora);
         notificacoes.segurar_osc9(tab(1), "pendente".into(), agora);
 
         notificacoes.remover_aba(tab(1));
@@ -505,6 +510,7 @@ mod tests {
 
         notificacoes.inserir(
             tab(1),
+            None,
             None,
             "t\u{7}itulo",
             &"x".repeat(2000),

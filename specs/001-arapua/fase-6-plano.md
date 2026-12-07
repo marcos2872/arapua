@@ -105,6 +105,10 @@ Regras (FR-025/FR-026, `03` §5.2):
 - Sanitização: sem caracteres de controle; quebra de linha e tab viram espaço; título ≤ 200 escalares, corpo ≤ 1000.
 - Silenciada quando a superfície que emitiu está focada e visível (sem ponto, sem som) — decidido no `Root`.
 - Retenção **por worktree**: `100 | 200 | 500 | 1000 | ilimitado`, padrão 200; ao estourar, caem as mais antigas daquela worktree.
+- Notificação de agente mostra **a marca + o nome do agente** (o `Sinal::Notificacao` carrega o id
+  do `3008`, e a `Notificacao` guarda `agente`); título vazio cai no nome do agente
+  (`agente::titulo_da_notificacao`). O `body` é a última mensagem útil: caminho de arquivo
+  temporário (`/tmp/pi-clipboard-….png`, screenshot) não vira notificação.
 - Estado lido/não lido por notificação: entrar na superfície (`SelectTab`) ou trazer a worktree para
   a tela (`SelectWorktree`) marca as notificações **daquelas abas** como lidas — quem voltou para a
   sessão já viu. "Marcar todas como lidas" (com contagem) segue no popover.

@@ -239,6 +239,17 @@ Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arap
 fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o
 tty= -p $PPID`), nunca em stdout — o agente engole stdout.
 
+Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o plugin foi carregado
+e o que ele está vendo:
+
+```sh
+ARAPUA_HOOK_DEBUG=1 opencode     # ou: ARAPUA_HOOK_DEBUG=1 pi
+cat /tmp/arapua-hook.log         # opencode: setup, tty, cada evento e cada emissão
+```
+
+O `pi` não tem rastro (o canal dele é o stdout do próprio processo); se o badge não acender, confira
+`echo $ARAPUA_SURFACE_ID` na aba — sem essa variável a integração é no-op de propósito.
+
 Conferir à mão, dentro de uma aba do app:
 
 ```sh

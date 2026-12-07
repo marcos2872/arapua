@@ -93,52 +93,101 @@ exit 0
 /// Plugin do OpenCode (`~/.config/opencode/plugins`), na API V2 (`Plugin.define` + `ctx.event`).
 ///
 /// A API V1 (`export const X = async (ctx) => ({ event })`) não carrega no OpenCode atual: o loader
-/// espera um `Plugin.define` com `id` e `setup`. Escrever no `/dev/tty` (com o stdout como reserva)
-/// evita brigar com o renderizador da TUI, e tudo fica dentro de `try`: plugin nosso nunca pode
-/// derrubar o agente.
+/// espera um `Plugin.define` com `id` e `setup`. Quem fala com o terminal é o `/dev/pts` descoberto
+/// subindo a árvore de processos (o servidor do OpenCode pode não ter o terminal como `/dev/tty`),
+/// com `/dev/tty` e o stdout como reserva; tudo dentro de `try`, porque plugin nosso nunca pode
+/// derrubar o agente. `ARAPUA_HOOK_DEBUG=1` grava um rastro em `/tmp/arapua-hook.log`.
 const PLUGIN_OPENCODE: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
 // API V2 do OpenCode (`Plugin.define` + `ctx.event.subscribe`).
 import { Plugin } from "@opencode/plugin";
-import { closeSync, openSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, openSync, readFileSync, readlinkSync, writeSync } from "node:fs";
 
 const AGENTE = "opencode";
+const DEBUG = process.env.ARAPUA_HOOK_DEBUG ? "/tmp/arapua-hook.log" : null;
+
+function rastro(linha) {
+  if (!DEBUG) return;
+  try {
+    appendFileSync(DEBUG, `${new Date().toISOString()} opencode ${linha}\n`);
+  } catch {}
+}
+
+/// O tty do processo: `/dev/pts/N` de um fd nosso ou de um ancestral.
+function acharTty() {
+  let pid = process.pid;
+
+  for (let nivel = 0; nivel < 5 && pid > 1; nivel += 1) {
+    for (const fd of [0, 1, 2]) {
+      try {
+        const alvo = readlinkSync(`/proc/${pid}/fd/${fd}`);
+        if (alvo.startsWith("/dev/pts/") || alvo === "/dev/tty") return alvo;
+      } catch {}
+    }
+
+    try {
+      const status = readFileSync(`/proc/${pid}/status`, "utf8");
+      const pai = /PPid:\s+(\d+)/.exec(status);
+      pid = pai ? Number(pai[1]) : 0;
+    } catch {
+      break;
+    }
+  }
+
+  return null;
+}
 
 function escrever(texto) {
+  const destino = acharTty() || "/dev/tty";
+  rastro(`tty=${destino}`);
+
   try {
-    let fd = null;
+    const fd = openSync(destino, "w");
+    writeSync(fd, texto);
+    closeSync(fd);
+    return true;
+  } catch (erro) {
+    rastro(`sem ${destino} (${erro && erro.code}); caindo no stdout`);
     try {
-      fd = openSync("/dev/tty", "w");
+      process.stdout.write(texto);
+      return true;
     } catch {
-      fd = null;
+      return false;
     }
-    if (fd === null) process.stdout.write(texto);
-    else writeSync(fd, texto);
-    if (fd !== null) closeSync(fd);
-  } catch {
-    // Sem terminal (modo headless): não há badge para acender e nada pode quebrar.
   }
 }
 
-function emitir(evento, titulo, corpo) {
+function textoUtil(valor) {
+  const texto = String(valor ?? "").trim();
+  // O agente anexa caminho de arquivo temporário (clipboard, screenshot): isso não é mensagem.
+  if (!texto || texto.length < 4) return "";
+  if (/^\/[\w./-]+\.(png|jpe?g|gif|webp|pdf|txt)$/i.test(texto)) return "";
+  return texto.slice(0, 160);
+}
+
+function emitir(evento, corpo) {
   if (!process.env.ARAPUA_SURFACE_ID) return;
 
   const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
-  let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
+  const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
 
-  if (titulo) {
-    const b64 = (valor) =>
-      Buffer.from(String(valor).slice(0, 160), "utf8").toString("base64");
+  const presenca = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
+  let texto = presenca;
+
+  if (evento === "idle" || evento === "error") {
+    // Título é o agente (a lista mostra a marca dele); o corpo é a última mensagem útil.
     texto +=
-      "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(titulo) +
-      ";body=" + b64(corpo || titulo) + "\u001b\\";
+      "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
+      ";body=" + b64(textoUtil(corpo)) + "\u001b\\";
   }
 
-  escrever(texto);
+  const foi = escrever(texto);
+  rastro(`${evento} enviado=${foi}`);
 }
 
 export default Plugin.define({
   id: "arapua-presence",
   setup(ctx) {
+    rastro("setup");
     emitir("session_start");
 
     const controle = new AbortController();
@@ -146,23 +195,24 @@ export default Plugin.define({
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({ signal: controle.signal })) {
+          rastro(`evento ${event.type}`);
           switch (event.type) {
             case "session.execution.started":
               emitir("busy");
               break;
             case "session.execution.succeeded":
-              emitir("idle", "opencode terminou");
+              emitir("idle", "");
               break;
             case "session.execution.failed":
-              emitir("error", "opencode falhou");
+              emitir("error", "falhou");
               break;
             case "session.execution.interrupted":
               emitir("idle");
               break;
           }
         }
-      } catch {
-        // Stream encerrado: o plugin sai calado.
+      } catch (erro) {
+        rastro(`stream encerrado (${erro && erro.message})`);
       }
     })();
 
@@ -175,30 +225,40 @@ export default Plugin.define({
 ///
 /// `agent_settled` é o sinal de "parou de verdade" (o `agent_end` pode ser seguido de retry,
 /// compactação ou mensagem na fila); `ui_prompt_start` é o momento em que o Pi espera o usuário.
+/// O notify leva o nome do agente no título e a última mensagem útil no corpo — caminho de
+/// arquivo temporário (o Pi anexa clipboard/screenshot como `/tmp/…png`) não vira notificação.
 const EXTENSAO_PI: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
 const AGENTE = "pi";
 
-function escapar(texto) {
-  return String(texto).slice(0, 160).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+function textoUtil(valor) {
+  const texto = String(valor ?? "").trim();
+  if (!texto || texto.length < 4) return "";
+  if (/^\/[\w./-]+\.(png|jpe?g|gif|webp|pdf|txt)$/i.test(texto)) return "";
+  return texto.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 160);
 }
 
-function emitir(evento, titulo, corpo) {
+function emitir(evento, corpo) {
   if (!process.env.ARAPUA_SURFACE_ID) return;
 
   const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
-  process.stdout.write(
-    "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\",
-  );
+  const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
 
-  if (!titulo) return;
-  const b64 = (texto) => Buffer.from(String(texto), "utf8").toString("base64");
-  process.stdout.write(
-    "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(escapar(titulo)) +
-      ";body=" + b64(escapar(corpo || titulo)) + "\u001b\\",
-  );
+  let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
+
+  if (evento === "idle" || evento === "error") {
+    texto +=
+      "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
+      ";body=" + b64(textoUtil(corpo)) + "\u001b\\";
+  }
+
+  try {
+    process.stdout.write(texto);
+  } catch {
+    // Sem terminal: nada a acender e nada pode quebrar.
+  }
 }
 
-function ultimoTexto(mensagens) {
+function ultimaMensagem(mensagens) {
   if (!Array.isArray(mensagens)) return "";
   for (let i = mensagens.length - 1; i >= 0; i -= 1) {
     const mensagem = mensagens[i];
@@ -221,10 +281,10 @@ export default function arapuaPresence(pi) {
   pi.on("session_start", () => emitir("session_start"));
   pi.on("agent_start", () => emitir("busy"));
   pi.on("agent_end", (event) => {
-    ultima = ultimoTexto(event && event.messages);
+    ultima = ultimaMensagem(event && event.messages);
   });
   pi.on("ui_prompt_start", (event) =>
-    emitir("awaiting_input", event && event.title, event && event.kind),
+    emitir("awaiting_input", (event && event.title) || (event && event.kind)),
   );
   pi.on("agent_settled", (event) => {
     const abortado = event && event.aborted;
