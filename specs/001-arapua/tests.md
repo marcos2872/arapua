@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (111 testes, `crates/core-state/src/`)
+## core-state (112 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -60,6 +60,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Scripts: repo sobrepõe o global de mesmo id, ordem repo→globais, `id`/`nome`/`comando` validados, `principal` e `setup` | `script::tests::{repo_sobrepoe_o_global_de_mesmo_id, id_invalido_e_recusado, nome_vazio_vira_id_e_limites_sao_conferidos, primario_e_o_primeiro_run_e_setup_e_o_de_preparacao}` |
 | Palette: fuzzy por subsequência, sem acento, início de palavra pontua mais, atalho entra na busca, desabilitado visível e no fim, recência desempata e tem teto | `paleta::tests::{fuzzy_acha_por_subsequencia_e_recusa_fora_de_ordem, acento_nao_atrapalha_a_busca, inicio_de_palavra_pontua_mais_que_meio_de_palavra, atalho_entra_na_busca, desabilitado_continua_visivel_e_vai_para_o_fim, recencia_sobe_no_desempate_e_nao_duplica, recencia_tem_teto}` |
+| Worktrees carregadas pedem os scripts do repositório (o botão `Run` é o do projeto em foco) | `event::tests::worktrees_carregadas_pedem_os_scripts_do_repositorio` |
 | Roda script: cria aba com o nome, devolve `RunScript`; id desconhecido e `setup` ausente não criam aba; scripts de outro repo não roubam o menu | `event::tests::{run_script_cria_aba_com_o_nome_e_devolve_o_comando, run_script_desconhecido_nao_cria_aba, run_setup_sem_script_de_preparacao_nao_cria_aba, run_setup_roda_o_script_de_preparacao, scripts_de_outro_repositorio_nao_roubam_o_menu, trocar_de_worktree_limpa_os_scripts_ate_recarregar}` |
 | Marcar uma notificação como lida (linha do inspetor) | `event::tests::marcar_notificacao_lida_marca_uma_so` |
 | Id do script vem do nome (sem acento, sem espaço, teto de 32) e colisão ganha sufixo | `script::tests::{id_vem_do_nome_sem_acento_e_sem_espaco, id_repetido_ganha_sufixo}` |

@@ -167,11 +167,15 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   superfile cobrem); PR/checks é a fase 8.
 - **Botão de rodar comando** (`ui/run_button.rs`, na barra de título): esquerdo roda o primário
   (primeiro `run`), direito abre `ui/menu.rs::menu_de_scripts` com as seções `deste repositório` e
-  `globais` + adicionar/gerenciar. O **menu principal não lista scripts**. Sem nenhum comando, o
-  botão vira `+ criar comando` e abre o modal. O gerenciar (`ui/script_manager.rs`) lista os locais
-  para editar/remover/adicionar, reaproveitando o formulário de `ui/script_dialog.rs`
-  (`persistence::scripts::{adicionar, atualizar, remover}`). Ajustes → `scripts` mostra **só os
-  globais**.
+  `globais` + adicionar/gerenciar. A lista é a do repositório da **worktree em foco** (`LoadScripts`
+  em `SelectWorktree` **e** `WorktreesLoaded`, e relida ao abrir o menu). `ClickEvent` do GPUI
+  dispara para qualquer botão — por isso o `on_click` do pill filtra `mouse.down.button == Left`,
+  senão o direito também rodaria o comando. O **menu principal não lista scripts**. Sem comando, o
+  botão vira `+ criar comando`. O gerenciar (`ui/script_manager.rs`) lista os do arquivo do escopo
+  (`Repo` ou `Global`) para editar/remover/adicionar, reaproveitando o formulário de
+  `ui/script_dialog.rs` (`persistence::scripts::{adicionar, atualizar, remover}`); comando criado
+  pelo botão é sempre local (o modal não oferece escopo). Ajustes → `scripts` é a lista editável dos
+  **globais** (editar/remover/adicionar), e fechar o gerenciador aberto por lá volta para a tela.
 - **Scripts** (`core-state::script` + `persistence::scripts`): `.arapua/scripts.json` na **raiz do
   repositório** (não por worktree) + global em `$XDG_CONFIG_HOME/arapua/scripts.json`; repo
   sobrepõe o global de mesmo `id`. Cada script roda em `$SHELL -c` numa PTY própria

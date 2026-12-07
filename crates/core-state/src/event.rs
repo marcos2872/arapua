@@ -420,6 +420,22 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             {
                 state.select_worktree(first);
             }
+
+            // A worktree na tela pode ser deste repositório: os comandos do botão `Run` são os
+            // dela (`03` §4.1). Sem isso o botão ficaria com a lista de outro projeto.
+            let selecionada_aqui = state.selected_worktree.is_some_and(|id| {
+                state.repositories[index]
+                    .worktrees
+                    .iter()
+                    .any(|worktree| worktree.id == id)
+            });
+            if selecionada_aqui {
+                let repo = &state.repositories[index];
+                commands.push(Command::LoadScripts {
+                    repository: repo.id,
+                    raiz: repo.path.clone(),
+                });
+            }
         }
         Event::TogglePin(id) => {
             if let Some(worktree) = state.worktree_mut(id) {
@@ -1455,6 +1471,42 @@ mod tests {
         assert_eq!(state.repositories.len(), 1);
         assert!(matches!(commands[0], Command::LoadWorktrees { .. }));
         assert!(matches!(commands[1], Command::LoadScripts { .. }));
+    }
+
+    #[test]
+    fn worktrees_carregadas_pedem_os_scripts_do_repositorio() {
+        let mut state = State::new();
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/api"),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            outro => panic!("esperava LoadWorktrees, veio {outro:?}"),
+        };
+
+        let commands = update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![WorktreeEntry {
+                    path: PathBuf::from("/tmp/api"),
+                    name: "api".to_owned(),
+                    branch: Some("main".to_owned()),
+                    is_main: true,
+                }],
+            },
+        );
+
+        // Botão `Run` de cada projeto mostra os comandos do repositório da worktree na tela.
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, Command::LoadScripts { repository: id, .. } if *id == repository))
+        );
     }
 
     #[test]

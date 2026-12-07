@@ -40,17 +40,6 @@ pub enum EscopoDoModal {
     Global,
 }
 
-impl EscopoDoModal {
-    /// Rótulo do chip.
-    #[must_use]
-    pub fn rotulo(self) -> &'static str {
-        match self {
-            Self::Repo => "este repositório",
-            Self::Global => "global",
-        }
-    }
-}
-
 /// O que o formulário pede ao app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptDialogAction {
@@ -58,8 +47,6 @@ pub enum ScriptDialogAction {
     Campo(Campo),
     /// Escolhe o tipo.
     Tipo(TipoScript),
-    /// Escolhe o escopo.
-    Escopo(EscopoDoModal),
     /// Salva (↵).
     Salvar,
     /// Fecha sem salvar.
@@ -75,14 +62,10 @@ pub struct ScriptDialogProps<'a> {
     pub comando: &'a str,
     /// Tipo escolhido.
     pub tipo: TipoScript,
-    /// Escopo escolhido.
-    pub escopo: EscopoDoModal,
     /// Campo com foco.
     pub campo: Campo,
     /// Erro da última tentativa (campo vazio, arquivo ilegível).
     pub erro: Option<&'a str>,
-    /// Mostra os chips de escopo (o gerenciador é sempre local).
-    pub mostrar_escopo: bool,
     /// Rótulo do botão de confirmar ("adicionar" ou "salvar").
     pub confirmar: &'a str,
 }
@@ -140,18 +123,6 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
         ));
     }
 
-    let mut escopos: Vec<AnyElement> = Vec::new();
-    for escopo in [EscopoDoModal::Repo, EscopoDoModal::Global] {
-        escopos.push(chip(
-            &palette,
-            format!("script-escopo-{}", escopo.rotulo().replace(' ', "-")),
-            escopo.rotulo(),
-            props.escopo == escopo,
-            ScriptDialogAction::Escopo(escopo),
-            &on_action,
-        ));
-    }
-
     div()
         .flex()
         .flex_col()
@@ -194,11 +165,6 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
             &on_action,
         ))
         .child(grupo(&palette, "tipo", tipos))
-        .children(
-            props
-                .mostrar_escopo
-                .then(|| grupo(&palette, "onde fica", escopos)),
-        )
         .children(props.erro.map(|erro| {
             div()
                 .text_xs()

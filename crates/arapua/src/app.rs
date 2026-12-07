@@ -278,6 +278,21 @@ struct FormDoScript {
     erro: Option<String>,
 }
 
+/// Overlay do gerenciador com a lista relida e o formulário pedido.
+fn overlay_gerenciador(
+    escopo: EscopoDoModal,
+    itens: Vec<core_state::Script>,
+    form: Option<FormDoScript>,
+    voltar_as_settings: bool,
+) -> Overlay {
+    Overlay::GerenciarScripts {
+        escopo,
+        itens,
+        form,
+        voltar_as_settings,
+    }
+}
+
 /// Um item do catálogo da palette e o que ele executa.
 #[derive(Debug, Clone)]
 struct ItemDaPaleta {
@@ -403,10 +418,14 @@ enum Overlay {
     },
     /// Modal de gerenciar os scripts do repositório (lista + formulário).
     GerenciarScripts {
-        /// Scripts lidos do `.arapua/scripts.json`.
+        /// Arquivo gerenciado: do repositório ou o global.
+        escopo: EscopoDoModal,
+        /// Scripts lidos do arquivo.
         itens: Vec<core_state::Script>,
         /// Formulário aberto (editar ou adicionar); `None` = lista.
         form: Option<FormDoScript>,
+        /// Fechar volta para Configurações → scripts (foi de lá que abriu).
+        voltar_as_settings: bool,
     },
     /// Modal de adicionar comando.
     NovoScript {
@@ -416,8 +435,6 @@ enum Overlay {
         comando: String,
         /// Tipo escolhido.
         tipo: core_state::TipoScript,
-        /// Escopo escolhido.
-        escopo: EscopoDoModal,
         /// Campo com foco.
         campo: CampoDoScript,
         /// Erro da última tentativa.
@@ -793,7 +810,8 @@ impl Root {
                 }
             }
             Ok("novo-comando") => root.abrir_novo_script(cx),
-            Ok("gerenciar") => root.abrir_gerenciador_de_scripts(cx),
+            Ok("gerenciar") => root.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx),
+            Ok("gerenciar-globais") => root.abrir_gerenciador_global(cx),
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
             Ok("linha") => root.demo_card = Some("linha"),
             Ok("repo") => root.demo_card = Some("repo"),
@@ -2226,28 +2244,45 @@ impl Root {
     /// Trata uma tecla enquanto uma camada modal está aberta.
     /// Teclado do formulário dentro do gerenciador (Esc volta para a lista).
     fn gerenciar_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
-        let Some(Overlay::GerenciarScripts { itens, form }) = self.overlay.clone() else {
+        let Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form,
+            voltar_as_settings,
+        }) = self.overlay.clone()
+        else {
             return;
         };
         let Some(mut atual) = form else {
             return;
         };
 
+        let reabrir = |form: Option<FormDoScript>| Overlay::GerenciarScripts {
+            escopo,
+            itens: itens.clone(),
+            form,
+            voltar_as_settings,
+        };
+
         match keystroke.key.as_str() {
             "escape" => {
-                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                self.overlay = Some(reabrir(None));
                 cx.notify();
             }
-            "enter" => self.form_do_gerenciador(ScriptDialogAction::Salvar, itens, Some(atual), cx),
+            "enter" => self.form_do_gerenciador(
+                ScriptDialogAction::Salvar,
+                escopo,
+                itens,
+                Some(atual),
+                voltar_as_settings,
+                cx,
+            ),
             "tab" => {
                 atual.campo = match atual.campo {
                     CampoDoScript::Nome => CampoDoScript::Comando,
                     CampoDoScript::Comando => CampoDoScript::Nome,
                 };
-                self.overlay = Some(Overlay::GerenciarScripts {
-                    itens,
-                    form: Some(atual),
-                });
+                self.overlay = Some(reabrir(Some(atual)));
                 cx.notify();
             }
             "backspace" => {
@@ -2259,10 +2294,7 @@ impl Root {
                         atual.comando.pop();
                     }
                 }
-                self.overlay = Some(Overlay::GerenciarScripts {
-                    itens,
-                    form: Some(atual),
-                });
+                self.overlay = Some(reabrir(Some(atual)));
                 cx.notify();
             }
             _ => {
@@ -2271,10 +2303,7 @@ impl Root {
                         CampoDoScript::Nome => atual.nome.push_str(&typed),
                         CampoDoScript::Comando => atual.comando.push_str(&typed),
                     }
-                    self.overlay = Some(Overlay::GerenciarScripts {
-                        itens,
-                        form: Some(atual),
-                    });
+                    self.overlay = Some(reabrir(Some(atual)));
                     cx.notify();
                 }
             }
@@ -2626,29 +2655,19 @@ impl Root {
         self.rodar_script(&efetivo.script.id, cx);
     }
 
-    /// Clique direito no `Run`: abre a lista de comandos (local/global) abaixo do botão.
-    ///
-    /// O cartão é posicionado no quadro seguinte, quando a largura da janela é conhecida (o botão
-    /// não sabe onde está, e o canto direito depende dela).
+    /// Clique direito no `Run`: abre a lista de comandos abaixo do botão, carregada do repositório
+    /// da worktree em foco (não do último projeto aberto).
     fn abrir_menu_de_scripts(&mut self, cx: &mut Context<Self>) {
+        // O estado é do repositório da worktree na tela; relê para o caso de o arquivo ter mudado
+        // por fora desde a última seleção.
+        self.recarregar_scripts(cx);
+
         if self.state.scripts.is_empty() {
             self.abrir_novo_script(cx);
             return;
         }
 
         self.pedido_menu_de_scripts = true;
-        cx.notify();
-    }
-
-    /// Abre o modal de gerenciar os scripts do repositório (lista do `.arapua/scripts.json`).
-    fn abrir_gerenciador_de_scripts(&mut self, cx: &mut Context<Self>) {
-        let itens = self
-            .raiz_do_repo_selecionado()
-            .and_then(|raiz| persistence::scripts::carregar(&raiz))
-            .map(|lido| lido.scripts)
-            .unwrap_or_default();
-
-        self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
         cx.notify();
     }
 
@@ -2669,13 +2688,12 @@ impl Root {
         });
     }
 
-    /// Abre o modal de adicionar comando.
+    /// Abre o modal de adicionar comando (sempre do repositório: global só em Configurações).
     fn abrir_novo_script(&mut self, cx: &mut Context<Self>) {
         self.overlay = Some(Overlay::NovoScript {
             nome: String::new(),
             comando: String::new(),
             tipo: core_state::TipoScript::Run,
-            escopo: EscopoDoModal::Repo,
             campo: CampoDoScript::Nome,
             erro: None,
         });
@@ -2696,9 +2714,59 @@ impl Root {
             ScriptMenuAction::Rodar(id) => self.rodar_script(&id, cx),
             ScriptMenuAction::Parar(aba) => self.parar_script(aba, cx),
             ScriptMenuAction::Adicionar => self.abrir_novo_script(cx),
-            ScriptMenuAction::Gerenciar => self.abrir_gerenciador_de_scripts(cx),
+            ScriptMenuAction::Gerenciar => {
+                self.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx)
+            }
             ScriptMenuAction::Close => cx.notify(),
         }
+    }
+
+    /// Caminho do `scripts.json` de um escopo.
+    fn caminho_de_scripts(&self, escopo: EscopoDoModal) -> Option<PathBuf> {
+        match escopo {
+            EscopoDoModal::Repo => self
+                .raiz_do_repo_selecionado()
+                .map(|raiz| persistence::scripts::caminho_do_repo(&raiz)),
+            EscopoDoModal::Global => persistence::scripts::caminho_global(),
+        }
+    }
+
+    /// Scripts de um arquivo (do repositório ou o global).
+    fn scripts_do_escopo(&self, escopo: EscopoDoModal) -> Vec<core_state::Script> {
+        match escopo {
+            EscopoDoModal::Repo => self
+                .raiz_do_repo_selecionado()
+                .and_then(|raiz| persistence::scripts::carregar(&raiz))
+                .map(|lido| lido.scripts),
+            EscopoDoModal::Global => {
+                persistence::scripts::carregar_globais().map(|lido| lido.scripts)
+            }
+        }
+        .unwrap_or_default()
+    }
+
+    /// Abre o modal de gerenciar os comandos de um arquivo (o do repositório ou o global).
+    fn abrir_gerenciador_de_scripts(&mut self, escopo: EscopoDoModal, cx: &mut Context<Self>) {
+        let itens = self.scripts_do_escopo(escopo);
+        self.overlay = Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form: None,
+            voltar_as_settings: false,
+        });
+        cx.notify();
+    }
+
+    /// Abre o gerenciador a partir de Configurações → scripts (fechar volta para lá).
+    fn abrir_gerenciador_global(&mut self, cx: &mut Context<Self>) {
+        let itens = self.scripts_do_escopo(EscopoDoModal::Global);
+        self.overlay = Some(Overlay::GerenciarScripts {
+            escopo: EscopoDoModal::Global,
+            itens,
+            form: None,
+            voltar_as_settings: true,
+        });
+        cx.notify();
     }
 
     /// O que o modal de gerenciar scripts pediu.
@@ -2709,17 +2777,32 @@ impl Root {
     ) {
         use crate::ui::script_manager::GerenciarAction;
 
-        let Some(Overlay::GerenciarScripts { itens, form }) = self.overlay.clone() else {
+        let Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form,
+            voltar_as_settings,
+        }) = self.overlay.clone()
+        else {
             return;
         };
 
         match action {
             GerenciarAction::Fechar => {
-                self.overlay = None;
+                self.overlay = if voltar_as_settings {
+                    Some(Overlay::Settings {
+                        section: Section::Scripts,
+                        editing_path: false,
+                        capturing: None,
+                    })
+                } else {
+                    None
+                };
                 cx.notify();
             }
             GerenciarAction::Adicionar => {
                 self.overlay = Some(Overlay::GerenciarScripts {
+                    escopo,
                     itens,
                     form: Some(FormDoScript {
                         id: None,
@@ -2729,6 +2812,7 @@ impl Root {
                         campo: CampoDoScript::Nome,
                         erro: None,
                     }),
+                    voltar_as_settings,
                 });
                 cx.notify();
             }
@@ -2736,6 +2820,7 @@ impl Root {
                 let encontrado = itens.iter().find(|item| item.id == id).cloned();
                 if let Some(script) = encontrado {
                     self.overlay = Some(Overlay::GerenciarScripts {
+                        escopo,
                         itens,
                         form: Some(FormDoScript {
                             id: Some(script.id.clone()),
@@ -2745,27 +2830,25 @@ impl Root {
                             campo: CampoDoScript::Nome,
                             erro: None,
                         }),
+                        voltar_as_settings,
                     });
                 }
                 cx.notify();
             }
             GerenciarAction::Remover(id) => {
-                if let Some(raiz) = self.raiz_do_repo_selecionado() {
-                    let caminho = persistence::scripts::caminho_do_repo(&raiz);
-                    if let Err(erro) = persistence::scripts::remover(&caminho, &id) {
-                        self.state.last_error = Some(format!("scripts: {erro}"));
-                    }
+                if let Some(caminho) = self.caminho_de_scripts(escopo)
+                    && let Err(erro) = persistence::scripts::remover(&caminho, &id)
+                {
+                    self.state.last_error = Some(format!("scripts: {erro}"));
                 }
                 self.recarregar_scripts(cx);
-                let itens = self
-                    .raiz_do_repo_selecionado()
-                    .and_then(|raiz| persistence::scripts::carregar(&raiz))
-                    .map(|lido| lido.scripts)
-                    .unwrap_or_default();
-                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                let itens = self.scripts_do_escopo(escopo);
+                self.overlay = Some(overlay_gerenciador(escopo, itens, None, voltar_as_settings));
                 cx.notify();
             }
-            GerenciarAction::Formulario(acao) => self.form_do_gerenciador(acao, itens, form, cx),
+            GerenciarAction::Formulario(acao) => {
+                self.form_do_gerenciador(acao, escopo, itens, form, voltar_as_settings, cx)
+            }
         }
     }
 
@@ -2773,8 +2856,10 @@ impl Root {
     fn form_do_gerenciador(
         &mut self,
         acao: ScriptDialogAction,
+        escopo: EscopoDoModal,
         itens: Vec<core_state::Script>,
         form: Option<FormDoScript>,
+        voltar_as_settings: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(mut atual) = form else {
@@ -2784,23 +2869,28 @@ impl Root {
         match acao {
             ScriptDialogAction::Campo(alvo) => atual.campo = alvo,
             ScriptDialogAction::Tipo(tipo) => atual.tipo = tipo,
-            ScriptDialogAction::Escopo(_) => {}
             ScriptDialogAction::Cancelar => {
-                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                self.overlay = Some(Overlay::GerenciarScripts {
+                    escopo,
+                    itens,
+                    form: None,
+                    voltar_as_settings,
+                });
                 cx.notify();
                 return;
             }
             ScriptDialogAction::Salvar => {
-                let Some(raiz) = self.raiz_do_repo_selecionado() else {
-                    atual.erro = Some("nenhuma worktree selecionada".to_owned());
+                let Some(caminho) = self.caminho_de_scripts(escopo) else {
+                    atual.erro = Some("sem diretório para gravar".to_owned());
                     self.overlay = Some(Overlay::GerenciarScripts {
+                        escopo,
                         itens,
                         form: Some(atual),
+                        voltar_as_settings,
                     });
                     cx.notify();
                     return;
                 };
-                let caminho = persistence::scripts::caminho_do_repo(&raiz);
 
                 let resultado = match &atual.id {
                     Some(id) => {
@@ -2834,26 +2924,28 @@ impl Root {
                 if let Err(erro) = resultado {
                     atual.erro = Some(erro);
                     self.overlay = Some(Overlay::GerenciarScripts {
+                        escopo,
                         itens,
                         form: Some(atual),
+                        voltar_as_settings,
                     });
                     cx.notify();
                     return;
                 }
 
                 self.recarregar_scripts(cx);
-                let itens = persistence::scripts::carregar(&raiz)
-                    .map(|lido| lido.scripts)
-                    .unwrap_or_default();
-                self.overlay = Some(Overlay::GerenciarScripts { itens, form: None });
+                let itens = self.scripts_do_escopo(escopo);
+                self.overlay = Some(overlay_gerenciador(escopo, itens, None, voltar_as_settings));
                 cx.notify();
                 return;
             }
         }
 
         self.overlay = Some(Overlay::GerenciarScripts {
+            escopo,
             itens,
             form: Some(atual),
+            voltar_as_settings,
         });
         cx.notify();
     }
@@ -2874,7 +2966,6 @@ impl Root {
             nome,
             comando,
             tipo,
-            escopo,
             campo,
             ..
         }) = self.overlay.clone()
@@ -2893,16 +2984,13 @@ impl Root {
                     *tipo = novo;
                 }
             }
-            ScriptDialogAction::Escopo(novo) => {
-                if let Some(Overlay::NovoScript { escopo, .. }) = &mut self.overlay {
-                    *escopo = novo;
-                }
-            }
             ScriptDialogAction::Cancelar => {
                 self.overlay = None;
             }
             ScriptDialogAction::Salvar => {
-                let erro = self.gravar_script_novo(&nome, &comando, tipo, escopo, cx);
+                // Comando criado pelo botão é sempre do repositório (`03` §4.1): global só em
+                // Configurações → scripts.
+                let erro = self.gravar_script_novo(&nome, &comando, tipo, cx);
                 if let Some(Overlay::NovoScript { erro: atual, .. }) = &mut self.overlay {
                     *atual = erro;
                 } else if erro.is_none() {
@@ -2928,19 +3016,10 @@ impl Root {
         nome: &str,
         comando: &str,
         tipo: core_state::TipoScript,
-        escopo: EscopoDoModal,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let raiz = self.raiz_do_repo_selecionado();
-        let caminho = match escopo {
-            EscopoDoModal::Repo => match &raiz {
-                Some(raiz) => persistence::scripts::caminho_do_repo(raiz),
-                None => return Some("nenhuma worktree selecionada".to_owned()),
-            },
-            EscopoDoModal::Global => match persistence::scripts::caminho_global() {
-                Some(caminho) => caminho,
-                None => return Some("sem diretório de configuração".to_owned()),
-            },
+        let Some(caminho) = self.caminho_de_scripts(EscopoDoModal::Repo) else {
+            return Some("nenhuma worktree selecionada".to_owned());
         };
 
         // Ids já usados no arquivo alvo: colisão ganha sufixo em vez de sobrescrever.
@@ -3868,7 +3947,7 @@ impl Root {
         }
 
         match self.overlay.as_ref()? {
-            Overlay::GerenciarScripts { itens, form } => {
+            Overlay::GerenciarScripts { itens, form, .. } => {
                 let palette_tipos = *self.palette();
                 let linhas: Vec<crate::ui::script_manager::ItemDoGerenciador> = itens
                     .iter()
@@ -3884,10 +3963,8 @@ impl Root {
                     nome: &form.nome,
                     comando: &form.comando,
                     tipo: form.tipo,
-                    escopo: EscopoDoModal::Repo,
                     campo: form.campo,
                     erro: form.erro.as_deref(),
-                    mostrar_escopo: false,
                     confirmar: "salvar",
                 });
 
@@ -3940,7 +4017,6 @@ impl Root {
                 nome,
                 comando,
                 tipo,
-                escopo,
                 campo,
                 erro,
             } => {
@@ -3952,10 +4028,8 @@ impl Root {
                             nome,
                             comando,
                             tipo: *tipo,
-                            escopo: *escopo,
                             campo: *campo,
                             erro: erro.as_deref(),
-                            mostrar_escopo: true,
                             confirmar: "adicionar",
                         },
                         std::rc::Rc::new(move |action, _, cx| {
@@ -4497,6 +4571,39 @@ impl Root {
                     .notificacoes
                     .definir_limite((limite > 0).then_some(limite));
                 self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::GerenciarScriptsGlobais => self.abrir_gerenciador_global(cx),
+            SettingsAction::EditarScriptGlobal(id) => {
+                let itens = self.scripts_do_escopo(EscopoDoModal::Global);
+                let form = itens
+                    .iter()
+                    .find(|item| item.id == id)
+                    .map(|script| FormDoScript {
+                        id: Some(script.id.clone()),
+                        nome: script.nome.clone(),
+                        comando: script.comando.clone(),
+                        tipo: script.tipo,
+                        campo: CampoDoScript::Nome,
+                        erro: None,
+                    });
+                if form.is_some() {
+                    self.overlay = Some(overlay_gerenciador(
+                        EscopoDoModal::Global,
+                        itens,
+                        form,
+                        true,
+                    ));
+                }
+                cx.notify();
+            }
+            SettingsAction::RemoverScriptGlobal(id) => {
+                if let Some(caminho) = persistence::scripts::caminho_global()
+                    && let Err(erro) = persistence::scripts::remover(&caminho, &id)
+                {
+                    self.state.last_error = Some(format!("scripts: {erro}"));
+                }
+                self.recarregar_scripts(cx);
                 cx.notify();
             }
             SettingsAction::CriarScriptsExemplo => {

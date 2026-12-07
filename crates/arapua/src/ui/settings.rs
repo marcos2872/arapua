@@ -72,7 +72,7 @@ impl Section {
 }
 
 /// O que a tela pede ao app.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SettingsAction {
     /// Volta para o workspace.
     Back,
@@ -114,8 +114,14 @@ pub enum SettingsAction {
     AlternarChave(ChaveDeAgente),
     /// Troca o teto de retenção de notificações por worktree.
     Retencao(usize),
-    /// Cria o `.arapua/scripts.json` de exemplo no repositório.
+    /// Cria o `scripts.json` de exemplo.
     CriarScriptsExemplo,
+    /// Abre o gerenciador dos scripts globais.
+    GerenciarScriptsGlobais,
+    /// Edita um script global no gerenciador.
+    EditarScriptGlobal(String),
+    /// Remove um script global.
+    RemoverScriptGlobal(String),
 }
 
 /// Chaves booleanas de notificação/agente editáveis na tela.
@@ -641,8 +647,6 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
         Section::Scripts => {
             column = column.child(section_title(palette, Section::Scripts));
 
-            // Só os globais: os do repositório vivem no botão `Run` (lista do `⋯`) e no gerenciador
-            // dele — repetir aqui daria duas telas para o mesmo arquivo.
             column = column.child(row(
                 palette,
                 "scripts-globais",
@@ -683,30 +687,89 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 );
             }
 
+            // Lista editável: editar abre o formulário no gerenciador, remover tira do arquivo.
             for script in props.scripts {
+                let editar = {
+                    let on_action = on_action.clone();
+                    let id = script.id.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::EditarScriptGlobal(id.clone()), window, cx)
+                    }
+                };
+                let remover = {
+                    let on_action = on_action.clone();
+                    let id = script.id.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::RemoverScriptGlobal(id.clone()), window, cx)
+                    }
+                };
+
                 column = column.child(
                     div()
                         .id(ElementId::Name(format!("script-{}", script.id).into()))
                         .flex()
-                        .flex_col()
-                        .gap_1()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
                         .py_2()
                         .border_b_1()
                         .border_color(rgb(palette.border))
                         .child(
                             div()
-                                .text_sm()
-                                .text_color(rgb(script.cor))
-                                .child(script.nome.clone()),
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(script.cor))
+                                        .child(script.nome.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(format!("{} · {}", script.tipo, script.id)),
+                                ),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(format!("{} · {}", script.tipo, script.id)),
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(choice(
+                                    palette,
+                                    format!("script-editar-{}", script.id),
+                                    "editar",
+                                    false,
+                                    editar,
+                                ))
+                                .child(choice(
+                                    palette,
+                                    format!("script-remover-{}", script.id),
+                                    "remover",
+                                    false,
+                                    remover,
+                                )),
                         ),
                 );
             }
+
+            column = column.child(choice(
+                palette,
+                "script-adicionar",
+                "+ adicionar comando",
+                false,
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::GerenciarScriptsGlobais, window, cx)
+                    }
+                },
+            ));
         }
         Section::Agentes => {
             column = column.child(section_title(palette, Section::Agentes));

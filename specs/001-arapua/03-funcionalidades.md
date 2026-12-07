@@ -237,11 +237,14 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 - Um worktree com script rodando sobe para a seção Active e mostra um ponto colorido na
   linha.
 
-> **Neste clone (fase 7)**: o botão fica no **canto direito da barra de título**: clique esquerdo
-> roda o comando primário (o primeiro `run`; sem nenhum, abre o modal de adicionar) e clique direito
-> abre a lista com os comandos separados em `deste repositório` e `globais`, seguida de
-> `adicionar comando…` e `gerenciar scripts…`. O gerenciar abre um modal com todos os comandos
-> **locais** para editar (nome, comando, tipo) ou remover, mais o "adicionar". O **menu principal não
+> **Neste clone (fase 7)**: o botão fica no **canto direito da barra de título** e carrega os
+> comandos do repositório da **worktree em foco** (relidos ao trocar de worktree e ao abrir a lista).
+> Clique esquerdo roda o comando primário (o primeiro `run`; sem nenhum, abre o modal de adicionar) e
+> clique direito abre a lista com os comandos separados em `deste repositório` e `globais`, seguida
+> de `adicionar comando…` e `gerenciar scripts…`. O gerenciar abre um modal com todos os comandos
+> **locais** para editar (nome, comando, tipo) ou remover, mais o adicionar. Comando criado pelo
+> botão é **sempre do repositório** — o modal nem oferece escopo; global só em Configurações →
+> scripts, que é uma lista editável dos globais (editar/remover/adicionar). O **menu principal não
 > lista scripts** — a lista mora no botão, para não ter duas telas do mesmo arquivo.
 >
 > Os scripts moram em `.arapua/scripts.json` **na raiz do repositório**

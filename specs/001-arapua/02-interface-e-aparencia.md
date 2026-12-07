@@ -417,6 +417,7 @@ mostra de 1 em 1 as seções.
 | geral | tema | segmentado: escuro / claro / sistema (segue o SO) |
 | geral | fonte da interface | stepper 12–20 px: escala barra, sidebar e esta tela (o terminal tem fonte própria) |
 | geral | abrir pasta com | `padrão do sistema` (`xdg-open`) ou `comando` (ex.: `superfile`), que roda numa aba do app com o caminho como argumento |
+| scripts | arquivo global + lista | os comandos **globais** com `editar`, `remover` e `adicionar` (os do repositório se gerenciam no botão `Run`) |
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+ `verde / `- `vermelho sintéticos), um por paleta: xterm / tomorrow / solarized (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
 | terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |

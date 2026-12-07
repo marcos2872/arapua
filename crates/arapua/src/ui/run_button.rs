@@ -69,12 +69,17 @@ pub fn run_button(
                 .border_color(rgb(palette.text_muted))
         })
         .on_click(on_run)
-        .on_mouse_down(MouseButton::Right, on_menu);
+        // Um handler por botão: o GPUI guarda um por `MouseButton`, então parar a propagação e
+        // abrir a lista têm de ser a mesma closure (registrar dois `on_mouse_down(Right)` trocava
+        // o primeiro pelo segundo e o menu nunca abria).
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            on_menu(event, window, cx);
+        });
 
-    // O clique não pode virar arrasto da janela nem chegar no backdrop que fecha a lista.
+    // O clique esquerdo não pode virar arrasto da janela.
     if na_barra {
         botao = botao.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        botao = botao.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
     }
 
     botao = botao.child(match state {
