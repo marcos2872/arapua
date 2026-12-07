@@ -262,7 +262,9 @@ contagem + botão fechar; `⌘F`, `⌘G`, `⇧⌘G`, `⌘E` (usar seleção).
 Três painéis mutuamente exclusivos.
 
 > **Neste clone (fase 7)**: dois painéis — `notificações` (`Ctrl+Alt+N`) e `git` (`Ctrl+Alt+G`),
-> 320 px à direita, um de cada vez, chave `inspector` no `config.json` guarda qual estava aberto. O
+> à direita, um de cada vez. O divisor da esquerda arrasta a largura (240–720 px, padrão 320) e ela
+> é gravada em `inspector_width` com o mesmo debounce da sidebar; a chave `inspector` guarda qual
+> painel estava aberto. O
 > painel de **arquivos** não existe: lazygit e superfile cobrem. O de **PR/checks** entra com a fase
 > 8 (depende de `gh`/`glab`). O `git` mostra branch, ahead/behind, `+N/−N` do índice e da árvore e
 > conflitos, relendo numa thread a cada 3 s com o painel aberto. O de notificações tem os filtros
@@ -303,6 +305,8 @@ Três painéis mutuamente exclusivos.
 - Atualiza ao ativar o app, em varredura periódica por *mtime* das pastas expandidas, e
   por botão de atualizar (errar a leitura mostra “Tentar de novo”, não apaga a árvore).
 - Cresce para 480 px quando o usuário arrasta.
+
+> **Neste clone (fase 7)**: 240–720 px, padrão 320, gravado em `inspector_width`.
 - Funciona apenas em worktree local: repositório remoto e worktree desaparecido têm
   estado próprio (sem árvore).
 

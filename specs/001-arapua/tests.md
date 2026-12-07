@@ -124,7 +124,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 73 testes)
+## arapua (binário, 74 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -155,6 +155,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Moldura/bloco desenhados pelo app: `─` e `│` atravessam a célula inteira (é o que emenda a linha entre uma linha e a seguinte), canto fecha nas duas bordas do lado que abre, pesado é mais grosso, duplo são duas linhas, tracejado deixa fresta, bloco preenche a célula, sombreado é alfa, diagonal fica para a fonte | `ui::box_draw::tests::{horizontal_atravessa_a_celula_inteira, vertical_atravessa_a_altura_inteira, canto_toca_as_duas_bordas_do_lado_que_abre, cruz_abre_nos_quatro_lados, pesado_e_mais_grosso_que_leve, duplo_sao_dois_tracos_paralelos, tracejado_deixa_fresta, bloco_preenche_a_celula, sombreado_e_alfa_e_nao_traco, o_que_nao_e_moldura_fica_para_a_fonte}` |
 | Blink de texto (SGR 5) apaga o glifo na fase escura e não pinta o fundo | `ui::terminal_view::tests::blink_apaga_o_texto_e_nao_o_fundo` |
 | Chave `inspector` no `config.json`: default fechado, ida e volta, valor desconhecido cai no padrão | `settings::tests::inspetor_ida_e_volta_e_valor_desconhecido_cai_no_padrao` |
+| Largura do inspetor ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_do_inspetor_ida_e_volta_e_respeita_os_limites` |
 | Atalho formatado para a UI (`ctrl-alt-p` → `Ctrl+Alt+P`, setas e PageDown) | `app::tests::label_do_atalho_fica_legivel` |
 | Item de palette desabilitado carrega o motivo e não executa | `app::tests::item_desabilitado_carrega_o_motivo` |
 | Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |

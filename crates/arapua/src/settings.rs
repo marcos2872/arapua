@@ -117,6 +117,8 @@ pub struct Settings {
     pub sidebar_width: f32,
     /// Inspetor aberto à direita.
     pub inspector: InspectorPref,
+    /// Largura do inspetor, em pixels (arrastada pelo divisor).
+    pub inspector_width: f32,
     /// Diretório onde o shell abre quando não há worktree selecionada.
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
@@ -146,6 +148,7 @@ impl Default for Settings {
             app_font_size: APP_FONT_SIZE_DEFAULT,
             sidebar_width: theme::SIDEBAR_WIDTH,
             inspector: InspectorPref::default(),
+            inspector_width: theme::INSPECTOR_WIDTH,
             default_path: None,
             show_fps: false,
             automated_action_policy: control::Politica::default(),
@@ -208,6 +211,13 @@ impl Settings {
         self.app_font_size = size.clamp(APP_FONT_SIZE_MIN, APP_FONT_SIZE_MAX).round();
     }
 
+    /// Ajusta a largura do inspetor dentro do limite (o arquivo editado à mão também passa aqui).
+    pub fn set_inspector_width(&mut self, width: f32) {
+        self.inspector_width = width
+            .clamp(theme::INSPECTOR_MIN_WIDTH, theme::INSPECTOR_MAX_WIDTH)
+            .round();
+    }
+
     /// Ajusta a largura da sidebar dentro do limite (o arquivo editado à mão também passa aqui).
     pub fn set_sidebar_width(&mut self, width: f32) {
         self.sidebar_width = width
@@ -235,13 +245,14 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
             self.app_font_size,
             self.sidebar_width,
             self.inspector.name(),
+            self.inspector_width,
             self.show_fps,
             self.automated_action_policy.nome(),
             self.agent_presence_badges,
@@ -285,6 +296,10 @@ impl Settings {
             && let Some(inspector) = InspectorPref::from_name(&value)
         {
             settings.inspector = inspector;
+        }
+
+        if let Some(value) = number_of(text, "inspector_width") {
+            settings.set_inspector_width(value as f32);
         }
 
         if let Some(value) = boolean_of(text, "show_fps") {
@@ -433,6 +448,21 @@ mod tests {
 
         let torto = Settings::parse(r#"{ "inspector": "painel-magico" }"#);
         assert_eq!(torto.inspector, InspectorPref::Nenhum);
+    }
+
+    #[test]
+    fn largura_do_inspetor_ida_e_volta_e_respeita_os_limites() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.inspector_width, theme::INSPECTOR_WIDTH);
+
+        settings.set_inspector_width(480.0);
+        assert_eq!(Settings::parse(&settings.to_json()).inspector_width, 480.0);
+
+        let largo = Settings::parse(r#"{ "inspector_width": 5000 }"#);
+        assert_eq!(largo.inspector_width, theme::INSPECTOR_MAX_WIDTH);
+
+        let estreito = Settings::parse(r#"{ "inspector_width": 10 }"#);
+        assert_eq!(estreito.inspector_width, theme::INSPECTOR_MIN_WIDTH);
     }
 
     #[test]

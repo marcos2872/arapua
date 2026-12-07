@@ -159,8 +159,9 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   **desabilitado com o motivo** no subtítulo); a busca, a ordem e a recência são puras em
   `core-state::paleta` (fuzzy sem acento, atalho também casa, recência em `palette.json` com
   debounce de 2 s). Tecla com a palette aberta vai para `Root::paleta_key`, nunca para a PTY.
-- **Inspetor** (`ui/inspector.rs`): coluna de 320 px à direita, um painel por vez (`notificações` |
-  `git`), chave `inspector` no `config.json`. O resumo do git (`git-repo::resumo`, uma chamada de
+- **Inspetor** (`ui/inspector.rs`): coluna à direita com divisor arrastável (240–720 px, padrão 320;
+  `inspector_width` no `config.json`, mesmo debounce de 5 s + flush no `Drop` da sidebar), um painel
+  por vez (`notificações` | `git`), chave `inspector` guardando qual estava aberto. O resumo do git (`git-repo::resumo`, uma chamada de
   `git status --porcelain=v2` + dois `diff --numstat`) é lido **numa thread** a cada 3 s com o painel
   aberto — `git` na thread de UI derrubaria um quadro. Painel de arquivos não existe (lazygit e
   superfile cobrem); PR/checks é a fase 8.
@@ -173,7 +174,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   primeira aba da worktree criada pelo app (`setup_pendente` no laço de 8 ms, prazo de 5 s).
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
-  `font_size`, `app_font_size`, `sidebar_width`, `inspector`, `default_path`, `show_fps` e uma chave
+  `font_size`, `app_font_size`, `sidebar_width`, `inspector`, `inspector_width`, `default_path`,
+  `show_fps` e uma chave
   `shortcut.<nome>` por atalho. Sem serde de propósito: são poucas chaves e o
   parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai no default sem
   derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.

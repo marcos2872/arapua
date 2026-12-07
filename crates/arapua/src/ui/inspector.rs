@@ -104,6 +104,7 @@ pub struct GitResumo {
 /// Desenha o inspetor. Deve ser o último filho de um `flex_row`.
 pub fn inspector(
     palette: &Palette,
+    width: f32,
     painel: Painel,
     filtro: Filtro,
     notificacoes: &[NotificacaoLinha],
@@ -156,10 +157,8 @@ pub fn inspector(
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(theme::INSPECTOR_WIDTH))
+        .w(px(width))
         .h_full()
-        .border_l_1()
-        .border_color(rgb(palette.border))
         .bg(rgb(palette.surface))
         .child(
             div()

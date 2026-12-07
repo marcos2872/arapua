@@ -223,6 +223,12 @@ pub struct Root {
     recencia_due: Option<Instant>,
     /// Inspetor aberto (`None` = fechado).
     inspector: Option<Painel>,
+    /// Largura atual do inspetor (arrastável).
+    inspector_width: f32,
+    /// Arrasto do divisor do inspetor: última posição X.
+    inspector_drag: Option<gpui::Pixels>,
+    /// Quando gravar a largura arrastada do inspetor.
+    inspector_save_due: Option<Instant>,
     /// Filtros do inspetor de notificações.
     inspector_filtro: crate::ui::inspector::Filtro,
     /// Resumo do git do worktree selecionado.
@@ -483,6 +489,9 @@ impl Root {
                 InspectorPref::Notificacoes => Some(Painel::Notificacoes),
                 InspectorPref::Git => Some(Painel::Git),
             },
+            inspector_width: settings.inspector_width,
+            inspector_drag: None,
+            inspector_save_due: None,
             inspector_filtro: crate::ui::inspector::Filtro::default(),
             resumo: None,
             resumo_due: Some(Instant::now()),
@@ -731,6 +740,7 @@ impl Root {
                         root.refresh_idle(cx);
                         root.save_state_if_due();
                         root.save_sidebar_width_if_due();
+                        root.save_inspector_width_if_due();
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
@@ -1580,6 +1590,17 @@ impl Root {
     ) {
         self.last_activity = Some(std::time::Instant::now());
 
+        // Arrasto do divisor do inspetor: ele está à direita, então arrastar para a esquerda
+        // aumenta a largura.
+        if let Some(last) = self.inspector_drag {
+            let delta = f32::from(event.position.x - last);
+            self.inspector_drag = Some(event.position.x);
+            self.inspector_width = (self.inspector_width - delta)
+                .clamp(theme::INSPECTOR_MIN_WIDTH, theme::INSPECTOR_MAX_WIDTH);
+            cx.notify();
+            return;
+        }
+
         // Arrasto do divisor da sidebar.
         if let Some(last) = self.sidebar_drag {
             let delta = f32::from(event.position.x - last);
@@ -1632,6 +1653,10 @@ impl Root {
         if self.sidebar_drag.take().is_some() {
             // Uma gravação por pixel arrastado seria I/O à toa: espera a mão parar.
             self.sidebar_save_due = Some(Instant::now() + SIDEBAR_SAVE_DELAY);
+            cx.notify();
+        }
+        if self.inspector_drag.take().is_some() {
+            self.inspector_save_due = Some(Instant::now() + SIDEBAR_SAVE_DELAY);
             cx.notify();
         }
     }
@@ -1779,8 +1804,7 @@ impl Root {
         self.pending_save = true;
     }
 
-    /// Grava o estado quando o debounce vence.
-    /// Grava a largura arrastada quando o debounce vence.
+    /// Grava a largura arrastada da sidebar quando o debounce vence.
     fn save_sidebar_width_if_due(&mut self) {
         let Some(vence) = self.sidebar_save_due else {
             return;
@@ -1792,6 +1816,30 @@ impl Root {
 
         self.sidebar_save_due = None;
         self.save_sidebar_width();
+    }
+
+    /// Grava a largura arrastada do inspetor quando o debounce vence.
+    fn save_inspector_width_if_due(&mut self) {
+        let Some(vence) = self.inspector_save_due else {
+            return;
+        };
+
+        if Instant::now() < vence {
+            return;
+        }
+
+        self.inspector_save_due = None;
+        self.save_inspector_width();
+    }
+
+    /// Grava a largura do inspetor se ela mudou desde a última gravação.
+    fn save_inspector_width(&mut self) {
+        if (self.settings.inspector_width - self.inspector_width).abs() < f32::EPSILON {
+            return;
+        }
+
+        self.settings.set_inspector_width(self.inspector_width);
+        self.save_settings();
     }
 
     /// Grava a largura da sidebar se ela mudou desde a última gravação.
@@ -2958,6 +3006,7 @@ impl Drop for Root {
     fn drop(&mut self) {
         // Fechar antes do debounce vencer não pode perder a largura arrastada.
         self.save_sidebar_width();
+        self.save_inspector_width();
 
         if !self.pending_save || !self.estado_gravavel {
             return;
@@ -4007,8 +4056,25 @@ impl Root {
                 .collect();
 
             let weak = cx.weak_entity();
+            row = row.child(
+                div()
+                    .flex_none()
+                    .w(px(theme::DIVIDER))
+                    .h_full()
+                    .bg(rgb(palette.border))
+                    .cursor_col_resize()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.inspector_drag = Some(event.position.x);
+                            cx.notify();
+                        }),
+                    ),
+            );
+
             let inspetor = inspector(
                 &palette,
+                self.inspector_width,
                 painel,
                 self.inspector_filtro,
                 &linhas,

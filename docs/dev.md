@@ -9,7 +9,7 @@ Tudo o que o arapua grava no sistema, e quem lê cada arquivo:
 
 | Arquivo | Conteúdo | Lido/gravado por |
 |---|---|---|
-| `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `sidebar_width`, `inspector`, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-alt-p"`, um por linha) | `crates/arapua/src/settings.rs` |
+| `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `sidebar_width`, `inspector`, `inspector_width`, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-alt-p"`, um por linha) | `crates/arapua/src/settings.rs` |
 | `$XDG_CONFIG_HOME/arapua/palette.json` | recência da command palette (`{"recent": [...]}`, teto 40), gravada com debounce de 2 s | `crates/persistence/src/recencia.rs` |
 | `$XDG_CONFIG_HOME/arapua/scripts.json` | scripts **globais** (`{"scripts": [{ "id", "nome", "tipo", "comando" }]}`) | `crates/persistence/src/scripts.rs` |
 | `<raiz-do-repo>/.arapua/scripts.json` | scripts **do repositório** (versionável); o repo sobrepõe o global de mesmo `id` | `crates/persistence/src/scripts.rs` |

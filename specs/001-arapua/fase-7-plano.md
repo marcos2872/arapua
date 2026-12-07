@@ -44,8 +44,8 @@ Entrega num PR só, com os commits por assunto listados em §8.
 | Rodar de novo | `Root::scripts_por_aba: HashMap<TabId, ScriptEmExecucao>` decide: aba viva → `Event::SelectTab`; aba morta ou ausente → `Event::RunScript` | FR-024: focar, não duplicar. "Viva" é `Terminal::encerrada() == None` |
 | Parar | `kill` da PTY + `Event::CloseTab` | É o que o botão `×` já faz; "parar" só dá nome à ação |
 | `setup` | disparado pelo `Root` logo depois de criar a worktree, via `Event::RunSetup` | A criação é I/O (`Command::CreateWorktree`); quem sabe que criou é o `Root`. O evento mantém o `update` puro e testável |
-| Inspetor | painel à direita, **largura fixa** de 320 px, um de cada vez (`notificações` \| `git`) | `02` §4 pede três painéis mutuamente exclusivos; o arrasto até 480 px entra com o painel de arquivos (não existe ainda) |
-| Estado do inspetor | `settings.inspector`: `nenhum` \| `notificacoes` \| `git` | Persistir evita reabrir a cada sessão, e é uma chave só (padrão `nenhum`) |
+| Inspetor | painel à direita, **arrastável** (240–720 px, padrão 320), um de cada vez (`notificações` \| `git`) | `02` §4 pede três painéis mutuamente exclusivos e o divisor é o mesmo gesto da sidebar: sem ele, uma notificação longa não cabe |
+| Estado do inspetor | `settings.inspector`: `nenhum` \| `notificacoes` \| `git`; a largura vai em `settings.inspector_width` | Persistir evita reabrir (e reajustar) a cada sessão; a largura usa o mesmo debounce de 5 s + flush no `Drop` da sidebar |
 | Resumo do git | `git status --porcelain=v2 --branch -z` numa chamada | Um processo em vez de quatro (`rev-list`, dois `diff`, `status`); `-z` sobrevive a caminho com acento/espaço. `05` §1 manda o binário git ser a fonte de verdade |
 | Atualização do resumo | ao trocar de worktree, ao abrir o painel e a cada 3 s **enquanto aberto** | Um `git` a cada 3 s só com o painel na tela; fechado, zero |
 | Durante o `pump` | a paleta e o inspetor não tocam a PTY | São overlays/painéis sem foco de teclado do terminal; o `overlay_key` já existe para o caso da paleta |
@@ -374,6 +374,7 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 | `items` com `Evento` no-op para item desabilitado | `Acao::Nada` | item desabilitado nunca despacha; um evento de mentira podia executar por engano |
 | Hint do menu com o chord cru (`ctrl-alt-,`) | `keymap::label` (`Ctrl+Alt+,`) | mesma forma da palette |
 | Nada previa rodar script sem teclado | `ARAPUA_UI_DEMO_SCRIPT_ABERTA=1` roda o `run` no boot | é o que prova a aba e as variáveis por screenshot |
+| Inspetor com largura fixa de 320 px | arrastável pelo divisor da esquerda (240–720), gravado em `inspector_width` | pedido do usuário: a notificação longa não cabia. Mesmo gesto, debounce e flush da sidebar |
 
 ## 9. Desvios em relação à spec (registrados)
 
@@ -385,7 +386,6 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 | `ARAPUA_FILE_PATH`, `ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_EXIT` | fora | consequência dos tipos acima |
 | `⇧⌘P` / `⌘P` da palette | `Ctrl+Alt+P` / `Ctrl+Alt+K` | Wayland não reporta `Shift` no chord; `Ctrl+P`/`Ctrl+K` são do shell |
 | Comandos do Ghostty como item da palette (`02` §5) | fora | não há Ghostty embutido: os "comandos do terminal" somos nós |
-| Inspetor arrastável até 480 px | 320 px fixos | o arrasto vem com o painel de arquivos |
 | CLI `arapua worktree script …` (`03` §10.1) | fora | o subcomando `worktree` ainda não existe no CLI (fase 5 entregou `tab`/`pane`); entra com a fase 8 |
 | Seções `worktrees`, `updates`, `forges`, `repo <id>` dos Ajustes (FR-047) | fora | dependem de features que não existem (forges) ou de tela que não foi pedida |
 | Itens "abrir PR", "merge", "copiar logs de CI" | fora | catálogo só lista o que executa (fase 8 traz os itens) |
