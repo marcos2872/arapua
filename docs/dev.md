@@ -93,6 +93,7 @@ Variáveis de desenvolvimento:
 ARAPUA_UI_DEMO=1 make dev                 # mostra worktree/branch de mentira na barra
 ARAPUA_REPO=/caminho/do/repo make dev     # abre repositórios no boot (separados por ':')
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar para inspecionar
+ARAPUA_UI_DEMO_DIALOG=nova ARAPUA_REPO=... make dev # idem, no diálogo de criar worktree (lista de bases)
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
 ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts
                                           # abre a camada de UI para screenshot

@@ -126,6 +126,54 @@ pub fn default_branch(path: &Path) -> Result<String, Error> {
         .to_owned())
 }
 
+/// Branches que servem de base para uma worktree nova: locais e remotas (a padrão primeiro).
+///
+/// Nada de nome fixo: o que o git tem é o que aparece. Remota que repete uma branch local sai da
+/// lista (`origin/main` com `main` local), mas a que só existe no remoto fica com o nome inteiro
+/// (`origin/sandbox` é ref válida; `sandbox` não) e o symref `<remoto>/HEAD` não entra.
+pub fn branches(path: &Path) -> Result<Vec<String>, Error> {
+    let locais = git(
+        path,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )?;
+    let remotas = git(
+        path,
+        &["for-each-ref", "--format=%(refname:short)", "refs/remotes"],
+    )?;
+
+    let mut nomes: Vec<String> = refs(&locais).map(str::to_owned).collect();
+
+    for remota in refs(&remotas) {
+        let Some((_remoto, nome)) = remota.split_once('/') else {
+            continue;
+        };
+        if nome == "HEAD" || nomes.iter().any(|local| local == nome) {
+            continue;
+        }
+        nomes.push(remota.to_owned());
+    }
+
+    // A branch padrão é a base mais provável: vai no topo da lista.
+    if let Ok(padrao) = default_branch(path)
+        && let Some(posicao) = nomes
+            .iter()
+            .position(|nome| nome == &padrao || nome.ends_with(&format!("/{padrao}")))
+    {
+        let padrao = nomes.remove(posicao);
+        nomes.insert(0, padrao);
+    }
+
+    Ok(nomes)
+}
+
+/// Nomes das refs da saída de `for-each-ref`, sem linhas vazias.
+fn refs(saida: &str) -> impl Iterator<Item = &str> {
+    saida
+        .lines()
+        .map(str::trim)
+        .filter(|linha| !linha.is_empty())
+}
+
 /// Cria uma worktree nova numa branch nova, a partir de `base`.
 pub fn create_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Result<(), Error> {
     git(
@@ -321,6 +369,50 @@ mod tests {
     fn branch_padrao_e_a_branch_atual_sem_remoto() {
         let dir = repo();
         assert_eq!(default_branch(dir.path()).expect("branch padrão"), "main");
+    }
+
+    #[test]
+    fn branches_locais_com_a_padrao_no_topo() {
+        let dir = repo();
+        git(dir.path(), &["branch", "develop"]);
+        git(dir.path(), &["branch", "homolog"]);
+
+        let nomes = branches(dir.path()).expect("branches");
+
+        assert_eq!(nomes, ["main", "develop", "homolog"]);
+    }
+
+    #[test]
+    fn branches_remotas_sem_repetir_a_local_e_sem_head() {
+        let dir = repo();
+        let remoto = tempfile::tempdir().expect("tempdir");
+        git(remoto.path(), &["init", "-q", "--bare", "-b", "main"]);
+        git(
+            dir.path(),
+            &[
+                "remote",
+                "add",
+                "origin",
+                remoto.path().to_str().expect("utf-8"),
+            ],
+        );
+        git(
+            dir.path(),
+            &["push", "-q", "origin", "main", "main:sandbox"],
+        );
+        git(dir.path(), &["fetch", "-q", "origin"]);
+        git(dir.path(), &["remote", "set-head", "origin", "main"]);
+
+        let nomes = branches(dir.path()).expect("branches");
+
+        // `main` local cobre `origin/main`; `sandbox` só existe no remoto e mantém o prefixo
+        // (é o nome que o git resolve como base).
+        assert_eq!(nomes, ["main", "origin/sandbox"]);
+
+        // O nome escolhido serve de base de verdade (não só de rótulo).
+        let alvo = dir.path().join("do-remoto");
+        create_worktree(dir.path(), &alvo, "do-remoto", &nomes[1]).expect("worktree da remota");
+        assert!(alvo.exists());
     }
 
     #[test]

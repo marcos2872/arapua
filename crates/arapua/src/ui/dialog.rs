@@ -1,14 +1,13 @@
 //! Diálogo modal de confirmação.
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, rgba,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, rgba,
 };
 
 use crate::theme::{self, Palette};
 
 /// Conteúdo do diálogo.
-#[derive(Debug, Clone)]
 pub struct DialogProps {
     /// Título curto.
     pub title: SharedString,
@@ -16,6 +15,8 @@ pub struct DialogProps {
     pub message: SharedString,
     /// Rótulo do botão de confirmar.
     pub confirm_label: SharedString,
+    /// Corpo extra (lista de escolha), desenhado entre a mensagem e os botões.
+    pub body: Option<AnyElement>,
 }
 
 impl DialogProps {
@@ -25,6 +26,7 @@ impl DialogProps {
             title: title.to_owned().into(),
             message: message.to_owned().into(),
             confirm_label: confirm_label.to_owned().into(),
+            body: None,
         }
     }
 }
@@ -69,6 +71,7 @@ pub fn dialog(
                         .text_color(rgb(palette.text_muted))
                         .child(props.message),
                 )
+                .children(props.body)
                 .child(
                     div()
                         .flex()
@@ -86,6 +89,63 @@ pub fn dialog(
                         )),
                 ),
         )
+}
+
+/// Coluna rolável para agrupar linhas de escolha ([`opcao`]) no corpo do diálogo.
+pub fn lista(palette: &Palette, key: &'static str) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(format!("dialog-lista-{key}").into()))
+        .flex()
+        .flex_col()
+        .max_h(px(theme::DIALOG_LIST_HEIGHT))
+        .overflow_y_scroll()
+        .border_1()
+        .border_color(rgb(palette.border))
+        .rounded(px(theme::RADIUS_SM))
+}
+
+/// Uma linha de escolha única: a selecionada fica com o fundo de destaque.
+pub fn opcao(
+    palette: &Palette,
+    key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = *palette;
+    let key: SharedString = key.into();
+    let label: SharedString = label.into();
+
+    div()
+        .id(ElementId::Name(format!("dialog-opcao-{key}").into()))
+        .flex()
+        .items_center()
+        .h(px(24.0))
+        .px_2()
+        .flex_none()
+        .text_xs()
+        .truncate()
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .bg(rgb(if selected {
+            palette.accent
+        } else {
+            palette.surface
+        }))
+        .text_color(rgb(if selected {
+            palette.background
+        } else {
+            palette.text
+        }))
+        .hover(move |style| {
+            if selected {
+                style.opacity(0.9)
+            } else {
+                style.bg(rgb(palette.surface_hover))
+            }
+        })
+        .on_click(on_click)
+        .child(label)
 }
 
 fn text_button(

@@ -56,7 +56,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Badge: um registro por agente com o estado mais urgente (não empilha por aba) | `agente::tests::badge_do_agente_nao_empilha_por_aba` |
 | Notify rico leva o agente (marca na lista) e título vazio cai no nome do agente | `agente::tests::notify_rico_decodifica_titulo_e_corpo` |
 
-## git-repo (8 testes, `crates/git-repo/src/lib.rs`)
+## git-repo (10 testes, `crates/git-repo/src/lib.rs`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -65,6 +65,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Worktree adicional aparece com nome e branch | `worktrees_inclui_worktree_adicional` |
 | Criar e remover worktree (ida e volta) | `cria_e_remove_worktree` |
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
+| Bases da worktree: locais com a padrão no topo | `branches_locais_com_a_padrao_no_topo` |
+| Bases da worktree: remota só entra sem local homônima e nunca o `<remoto>/HEAD` | `branches_remotas_sem_repetir_a_local_e_sem_head` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
 ## terminal (55 testes, `crates/terminal/src/`)
