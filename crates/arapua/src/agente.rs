@@ -347,14 +347,22 @@ const ALVOS_CODEX: [Alvo; 4] = [
     },
 ];
 
-/// Uma integração: nome, mecanismo e onde ela mora.
+/// Uma integração: nome, mecanismo, onde ela mora e onde o binário do agente costuma estar.
 #[derive(Debug, Clone)]
 struct Integracao {
     nome: &'static str,
     mecanismo: Mecanismo,
     arquivo: PathBuf,
     alvos: &'static [Alvo],
+    /// Nomes/caminhos do binário: o primeiro é procurado no `PATH`, o resto relativo ao home.
+    binarios: &'static [&'static str],
 }
+
+/// Onde cada agente costuma instalar o próprio binário (além do `PATH`).
+const BINARIOS_CLAUDE: [&str; 2] = ["claude", ".claude/local/claude"];
+const BINARIOS_CODEX: [&str; 2] = ["codex", ".codex/bin/codex"];
+const BINARIOS_OPENCODE: [&str; 2] = ["opencode", ".opencode/bin/opencode"];
+const BINARIOS_PI: [&str; 2] = ["pi", ".pi/agent/bin/pi"];
 
 /// Caminho do script emissor (`$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh`).
 fn script() -> Option<PathBuf> {
@@ -378,13 +386,27 @@ fn config_root(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join(".config"))
 }
 
-/// O binário do agente está no `PATH`? (é o que separa "instalado na máquina" de "só a config")
+/// O binário do agente está no `PATH`?
 fn no_path(binario: &str, path: Option<&std::ffi::OsStr>) -> bool {
     let Some(path) = path else {
         return false;
     };
 
     std::env::split_paths(path).any(|dir| dir.join(binario).is_file())
+}
+
+/// O agente existe nesta máquina: no `PATH` ou no lugar onde ele se instala
+/// (`~/.opencode/bin/opencode` não entra no `PATH` de ninguém).
+fn agente_presente(integracao: &Integracao, home: &Path, path: Option<&std::ffi::OsStr>) -> bool {
+    let (nome, proprios) = integracao
+        .binarios
+        .split_first()
+        .expect("toda integração tem pelo menos o nome do binário");
+
+    no_path(nome, path)
+        || proprios
+            .iter()
+            .any(|relativo| home.join(relativo).is_file())
 }
 
 /// As quatro integrações, com os caminhos resolvidos.
@@ -398,18 +420,21 @@ fn integracoes(home: &Path, config: &Path) -> Vec<Integracao> {
             mecanismo: Mecanismo::Hooks,
             arquivo: home.join(".claude").join("settings.json"),
             alvos: &ALVOS_CLAUDE,
+            binarios: &BINARIOS_CLAUDE,
         },
         Integracao {
             nome: "codex",
             mecanismo: Mecanismo::Hooks,
             arquivo: home.join(".codex").join("hooks.json"),
             alvos: &ALVOS_CODEX,
+            binarios: &BINARIOS_CODEX,
         },
         Integracao {
             nome: "opencode",
             mecanismo: Mecanismo::Modulo(PLUGIN_OPENCODE),
             arquivo: opencode_plugins(&config).join("arapua.ts"),
             alvos: &[],
+            binarios: &BINARIOS_OPENCODE,
         },
         Integracao {
             nome: "pi",
@@ -420,6 +445,7 @@ fn integracoes(home: &Path, config: &Path) -> Vec<Integracao> {
                 .join("extensions")
                 .join("arapua.ts"),
             alvos: &[],
+            binarios: &BINARIOS_PI,
         },
     ]
 }
@@ -533,7 +559,7 @@ pub fn situacoes_de(home: &Path, config: &Path, path: Option<&std::ffi::OsStr>) 
             mecanismo: integracao.mecanismo.rotulo(),
             // Só o binário no `PATH` conta: a pasta de config pode existir só porque *nós*
             // gravamos a integração ali, e aí o agente pareceria instalado sem estar.
-            presente: no_path(integracao.nome, path),
+            presente: agente_presente(&integracao, home, path),
             estado: estado(&integracao, &script),
         })
         .collect()
@@ -635,14 +661,22 @@ pub fn cli(args: &[String]) -> i32 {
 
     let resultado = match subcomando {
         "list" => {
+            let path = std::env::var_os("PATH");
+
             for integracao in &escolhidas {
                 println!(
-                    "{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}",
                     integracao.nome,
                     nome_do_estado(estado(integracao, &script)),
+                    if agente_presente(integracao, &home, path.as_deref()) {
+                        "na-maquina"
+                    } else {
+                        "fora-da-maquina"
+                    },
                     integracao.arquivo.display()
                 );
             }
+
             Ok(())
         }
         "install" => instalar_script(&script).and_then(|()| {
@@ -739,6 +773,16 @@ mod tests {
         let home = temp.path();
         let config = home.join(".config");
 
+        // OpenCode fora do PATH: o binário fica em `~/.opencode/bin`.
+        let proprio = home.join(".opencode").join("bin");
+        std::fs::create_dir_all(&proprio).expect("dir");
+        std::fs::write(proprio.join("opencode"), "").expect("binário");
+
+        // OpenCode fora do PATH: o binário fica em `~/.opencode/bin`.
+        let proprio = home.join(".opencode").join("bin");
+        std::fs::create_dir_all(&proprio).expect("dir");
+        std::fs::write(proprio.join("opencode"), "").expect("binário");
+
         // Claude e Pi: binário no PATH. Claude também com o nosso comando instalado.
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).expect("dir");
@@ -769,16 +813,24 @@ mod tests {
 
         assert!(de("pi").presente, "binário no PATH conta como presente");
         assert!(!de("pi").instalado());
-        // O instalador cria a pasta do OpenCode; presença não pode vir de existir uma pasta.
-        std::fs::create_dir_all(config.join("opencode").join("plugins")).expect("dir");
-        assert!(
-            !de("opencode").presente,
-            "pasta criada por nós não é agente instalado"
-        );
 
-        assert!(!de("codex").presente);
-        assert!(!de("opencode").presente);
+        // `~/.opencode/bin/opencode` não está no `PATH`: o caminho próprio do agente conta.
+        assert!(
+            de("opencode").presente,
+            "binário em ~/.opencode/bin/opencode conta como presente"
+        );
         assert_eq!(de("opencode").mecanismo, "plugin");
+
+        // Nada além da pasta que o nosso instalador cria: nenhum agente está na máquina.
+        assert!(!de("codex").presente);
+        let sem_binario = home.join("outra");
+        std::fs::create_dir_all(sem_binario.join(".config").join("opencode").join("plugins"))
+            .expect("dir");
+        let vazio = situacoes_de(&sem_binario, &sem_binario.join(".config"), None);
+        assert!(
+            !vazio.iter().any(|situacao| situacao.presente),
+            "pasta de config criada por nós não é agente instalado"
+        );
     }
 
     #[test]

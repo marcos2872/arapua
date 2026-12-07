@@ -210,11 +210,15 @@ O badge e a notificação vêm de `OSC 3008`/`OSC 7501` no stream da aba — nad
 o hook do agente, instalado por agente:
 
 ```sh
-./target/debug/arapua agents list                # agente, estado, arquivo (TSV)
+./target/debug/arapua agents list                # agente, estado, na-máquina?, arquivo (TSV)
 ./target/debug/arapua agents install              # instala os quatro (claude, codex, opencode, pi)
 ./target/debug/arapua agents install claude       # só um
 ./target/debug/arapua agents remove claude        # tira só o que é nosso
 ```
+
+Presença na máquina = binário no `PATH` **ou** no lugar onde o agente se instala
+(`~/.opencode/bin/opencode`, `~/.claude/local/claude`, …). Pasta de config não conta: quem a cria
+também é o nosso instalador.
 
 | Agente | Arquivo | Mecanismo |
 |---|---|---|
