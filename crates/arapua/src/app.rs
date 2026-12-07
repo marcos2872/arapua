@@ -45,7 +45,7 @@ use crate::{
     ui::{
         about::{AboutProps, about},
         agent_badge,
-        dialog::{DialogProps, dialog},
+        dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         icon_button::{icon_button, icon_button_tinted, icon_button_with_hint},
         menu::{MenuAction, menu},
@@ -243,8 +243,15 @@ enum Dialog {
         name: String,
         is_git: bool,
     },
-    /// Nome da branch da worktree nova (campo de texto).
-    NewWorktree { repository: RepoId, name: String },
+    /// Nome da branch da worktree nova e a base escolhida (campo de texto).
+    NewWorktree {
+        repository: RepoId,
+        name: String,
+        /// Branches locais e remotas do repositório (a padrão primeiro).
+        bases: Vec<String>,
+        /// Índice da base escolhida em `bases`.
+        base: usize,
+    },
 }
 
 impl Root {
@@ -379,17 +386,33 @@ impl Root {
         }
         root.routes_saved = caminhos_dos_repositorios(&root.state);
 
-        // Preview de UI: abre o diálogo de apagar na primeira worktree.
-        if std::env::var_os("ARAPUA_UI_DEMO_DIALOG").is_some()
-            && let Some(id) = root
-                .state
-                .repositories
-                .iter()
-                .flat_map(|repo| repo.worktrees.iter())
-                .map(|worktree| worktree.id)
-                .next()
-        {
-            root.ask_delete(id, cx);
+        // Preview de UI: abre o diálogo de apagar na primeira worktree (`nova` abre o de criar
+        // worktree, com a lista de bases).
+        match std::env::var("ARAPUA_UI_DEMO_DIALOG").as_deref() {
+            Ok("nova") => {
+                if let Some(repo) = root
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.kind == RepoKind::Git)
+                    .map(|repo| repo.id)
+                {
+                    root.create_worktree(repo, cx);
+                }
+            }
+            Ok(_) => {
+                if let Some(id) = root
+                    .state
+                    .repositories
+                    .iter()
+                    .flat_map(|repo| repo.worktrees.iter())
+                    .map(|worktree| worktree.id)
+                    .next()
+                {
+                    root.ask_delete(id, cx);
+                }
+            }
+            Err(_) => {}
         }
 
         // Depuração: abre terminal em toda aba (inclusive oculta) para ver a hibernação agir sem
@@ -1773,6 +1796,16 @@ impl Root {
                 Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
                 None => {}
             },
+            // Seta cima/baixo troca a base da worktree nova (o nome da branch vem do teclado).
+            "up" | "down" => {
+                let passo = if keystroke.key == "up" { -1 } else { 1 };
+                if let Some(Dialog::NewWorktree { bases, base, .. }) = self.confirm_dialog_mut()
+                    && !bases.is_empty()
+                {
+                    *base = (*base as i64 + passo).rem_euclid(bases.len() as i64) as usize;
+                    cx.notify();
+                }
+            }
             "backspace" => {
                 if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
                     name.pop();
@@ -2121,13 +2154,50 @@ impl Root {
                     .into_any_element(),
                 )
             }
-            Dialog::NewWorktree { name, .. } => {
+            Dialog::NewWorktree {
+                name, bases, base, ..
+            } => {
                 let message = format!("branch: {name}▏");
+                let escolhida = bases.get(*base).map_or("HEAD", String::as_str);
+
+                let mut props = DialogProps::new("nova worktree", &message, "Criar");
+                props.body = Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!("base: {escolhida} (↑↓ escolhe)")),
+                        )
+                        .child(bases.iter().enumerate().fold(
+                            lista(palette, "nova-worktree"),
+                            |coluna, (indice, nome)| {
+                                coluna.child(opcao(
+                                    palette,
+                                    format!("nova-worktree-{indice}"),
+                                    nome.clone(),
+                                    indice == *base,
+                                    cx.listener(move |this, _, _, cx| {
+                                        if let Some(Dialog::NewWorktree { base, .. }) =
+                                            this.confirm_dialog_mut()
+                                        {
+                                            *base = indice;
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                            },
+                        ))
+                        .into_any_element(),
+                );
 
                 Some(
                     dialog(
                         palette,
-                        DialogProps::new("nova worktree", &message, "Criar"),
+                        props,
                         cx.listener(|this, _, _, cx| this.confirm_new_worktree(cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
                     )
@@ -2169,11 +2239,22 @@ impl Root {
     }
 
     fn confirm_new_worktree(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::NewWorktree { repository, name }) = self.confirm_dialog() else {
+        let Some(Dialog::NewWorktree {
+            repository,
+            name,
+            bases,
+            base,
+        }) = self.confirm_dialog()
+        else {
             return;
         };
 
         let name = name.trim().to_owned();
+        // Sem branch nenhuma (repositório sem commit) o git resolve `HEAD` sozinho.
+        let base = bases
+            .get(base)
+            .cloned()
+            .unwrap_or_else(|| "HEAD".to_owned());
         self.overlay = None;
 
         if name.is_empty() {
@@ -2182,7 +2263,7 @@ impl Root {
             return;
         }
 
-        self.create_worktree_named(repository, name, cx);
+        self.create_worktree_named(repository, name, base, cx);
     }
 
     fn confirm_remove_repository(&mut self, id: RepoId, cx: &mut Context<Self>) {
@@ -2512,34 +2593,39 @@ impl Root {
         self.dispatch(Event::DeleteWorktree(id), cx);
     }
 
-    /// Abre o diálogo de nova worktree, com nome sugerido no formato `<adjetivo>-<animal>`.
+    /// Abre o diálogo de nova worktree, com nome sugerido no formato `<adjetivo>-<animal>`
+    /// e a base escolhida numa lista das branches do repositório (`03` §2.1).
     fn create_worktree(&mut self, repository: RepoId, cx: &mut Context<Self>) {
-        if !self
+        let Some(repo) = self
             .state
             .repositories
             .iter()
-            .any(|repo| repo.id == repository)
-        {
+            .find(|repo| repo.id == repository)
+        else {
             return;
-        }
+        };
 
         // O nome sugerido vem do modo rápido (`03` §2.1); o usuário edita antes de criar.
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+        let bases = git_repo::branches(&repo.path).unwrap_or_default();
 
         self.confirm(Dialog::NewWorktree {
             repository,
             name: core_state::worktree_name(seed),
+            bases,
+            base: 0,
         });
         cx.notify();
     }
 
-    /// Cria a worktree com o nome já escolhido.
+    /// Cria a worktree com o nome e a base já escolhidos.
     fn create_worktree_named(
         &mut self,
         repository: RepoId,
         branch: String,
+        base: String,
         cx: &mut Context<Self>,
     ) {
         let Some(repo) = self
@@ -2551,7 +2637,6 @@ impl Root {
             return;
         };
 
-        let base = git_repo::default_branch(&repo.path).unwrap_or_else(|_| "HEAD".to_owned());
         let directory = branch.replace('/', "-");
         let path = worktrees_base_directory().join(&repo.name).join(directory);
 

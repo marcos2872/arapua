@@ -27,7 +27,9 @@ verde.
 - [x] **T104** `Event`/`Command` de repositório e worktree no `core-state`
 - [~] **T105** Criar worktree (rápido e com prompt) + linha de progresso
   (modo rápido pronto: `<adjetivo>-<animal>`, base = branch padrão, em `~/.arapua/repos/<repo>/`;
-  prompt de branch e linha de progresso por estágios pendentes)
+  o diálogo já escolhe a base numa lista de branches locais + remotas do repositório — a padrão no
+  topo, `↑`/`↓` ou clique; faltam validação de duplicidade em tempo real, upstream, fetch, destino
+  e a linha de progresso por estágios)
 - [x] **T106** Pin, arquivar, deletar com confirmação
 
 ## Fase 3 — Superfície de terminal
