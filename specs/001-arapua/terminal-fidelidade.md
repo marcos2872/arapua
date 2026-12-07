@@ -49,7 +49,9 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
    **pixel inteiro** — o `EncoderSize` só aceita `u32` e a célula medida é fracionária (8,5 ×
    18,2), então sem arredondar o clique derivava ~1 coluna a cada 16 (coluna 100 chegava como 107).
    **Shift não repassa**: arrasto e roda voltam a ser seleção e histórico locais, como no Ghostty.
-   OSC 52 liga no clipboard do sistema.
+   Com o app pedindo mouse, o ponteiro sobre a grade é a **seta** (o que está lá é UI dele); sem
+   mouse é **I-beam**, porque a interação da grade passa a ser selecionar texto. OSC 52 liga no
+   clipboard do sistema.
 
 ## Estado
 

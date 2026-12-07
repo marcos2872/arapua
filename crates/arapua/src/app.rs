@@ -3408,7 +3408,7 @@ impl Root {
             }
         });
 
-        let content = match pane.selected {
+        let (content, mouse_do_app) = match pane.selected {
             Some(tab) => {
                 let cell = self.cell;
                 let font_size = self.font_size;
@@ -3426,28 +3426,47 @@ impl Root {
                             }
                         });
 
-                match self.terminal_for(tab).map(terminal::Terminal::grid) {
-                    Some(grid) => terminal_view(
-                        &palette, grid, font_size, cell, focused, blink_on, selection,
-                    )
-                    .into_any_element(),
-                    None => pane_message(&palette, "não foi possível abrir o terminal")
+                match self.terminal_for(tab) {
+                    Some(terminal) => (
+                        terminal_view(
+                            &palette,
+                            terminal.grid(),
+                            font_size,
+                            cell,
+                            focused,
+                            blink_on,
+                            selection,
+                        )
                         .into_any_element(),
+                        terminal.mouse_tracking(),
+                    ),
+                    None => (
+                        pane_message(&palette, "não foi possível abrir o terminal")
+                            .into_any_element(),
+                        false,
+                    ),
                 }
             }
-            None => pane_message(&palette, "painel vazio").into_any_element(),
+            None => (
+                pane_message(&palette, "painel vazio").into_any_element(),
+                false,
+            ),
         };
 
         let bounds_map = self.pane_bounds.clone();
         let measured = pane_id.get();
-        div()
+        let mut pane = div()
             .flex()
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .bg(rgb(palette.terminal_bg))
-            .cursor_text()
-            .on_mouse_down(gpui::MouseButton::Left, focus)
+            .bg(rgb(palette.terminal_bg));
+        // O app da aba pediu mouse (`?1000h`…)? Então o que está na grade é UI dele: ponteiro de
+        // seta, e seleção de texto vira Shift. Sem mouse, a interação da grade é selecionar.
+        if !mouse_do_app {
+            pane = pane.cursor_text();
+        }
+        pane.on_mouse_down(gpui::MouseButton::Left, focus)
             .on_mouse_move(drag)
             .on_mouse_up(
                 gpui::MouseButton::Left,
