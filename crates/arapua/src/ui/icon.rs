@@ -79,14 +79,15 @@ impl IconName {
 
     /// Marca do agente pelo id público (`claude`, `codex`, `opencode`, `pi`).
     ///
-    /// Agente desconhecido não ganha marca inventada: a lista cai no chip com a inicial.
+    /// Aceita os apelidos que os hooks usam (`claude-code`, `claude_code`) e não inventa marca
+    /// para agente desconhecido: a lista cai no chip com a inicial.
     #[must_use]
     pub fn do_agente(nome: &str) -> Option<Self> {
         Some(match nome {
-            "claude" => Self::Claude,
-            "codex" => Self::Codex,
-            "opencode" => Self::OpenCode,
-            "pi" => Self::Pi,
+            "claude" | "claude-code" | "claude_code" => Self::Claude,
+            "codex" | "openai-codex" => Self::Codex,
+            "opencode" | "open-code" => Self::OpenCode,
+            "pi" | "pi-coding-agent" => Self::Pi,
             _ => return None,
         })
     }

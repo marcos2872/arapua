@@ -935,16 +935,16 @@ impl Root {
             );
         }
 
-        for (titulo, corpo) in [
-            ("precisa de permissão para rodar", "npm test"),
-            ("test falhou", "3 testes quebrados"),
+        for (agente, corpo) in [
+            ("pi", "arrumei o teste do parser"),
+            ("claude-code", "3 testes quebrados"),
         ] {
             self.dispatch(
-                Event::Notificar {
+                Event::NotificacaoRica {
                     tab,
-                    titulo: titulo.to_owned(),
+                    agente: agente.to_owned(),
+                    titulo: String::new(),
                     corpo: corpo.to_owned(),
-                    fonte: Fonte::Rico,
                     silenciar: false,
                     agora,
                 },
