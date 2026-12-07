@@ -261,6 +261,13 @@ contagem + botão fechar; `⌘F`, `⌘G`, `⇧⌘G`, `⌘E` (usar seleção).
 
 Três painéis mutuamente exclusivos.
 
+> **Neste clone (fase 7)**: dois painéis — `notificações` (`Ctrl+Alt+N`) e `git` (`Ctrl+Alt+G`),
+> 320 px à direita, um de cada vez, chave `inspector` no `config.json` guarda qual estava aberto. O
+> painel de **arquivos** não existe: lazygit e superfile cobrem. O de **PR/checks** entra com a fase
+> 8 (depende de `gh`/`glab`). O `git` mostra branch, ahead/behind, `+N/−N` do índice e da árvore e
+> conflitos, relendo numa thread a cada 3 s com o painel aberto. O de notificações tem os filtros
+> (`este worktree`, `não lidas`), marcar lida/remover por linha e "marcar todas".
+
 ### 4.1 Git / Pull request
 
 - Header: `Pull Request` (ou `Merge Request`) + link "Open in Browser ↗".
@@ -336,6 +343,13 @@ Overlay centrado sobre a janela (não é janela separada), com painel translúci
   - (debug) disparar toasts de teste.
 - Teclado: ↑/↓ navega, ↵ executa, Esc fecha; abre com `⇧⌘P` ("Command Palette") ou
   `⌘P` ("Go to Worktree", que abre já filtrado por worktrees).
+
+> **Neste clone (fase 7)**: `Ctrl+Alt+P` abre a palette (Wayland não reporta `Shift` no chord) e
+> `Ctrl+Alt+K` abre já filtrada por worktree. O catálogo é gerado do estado da tela: só o que existe
+> hoje, item sem contexto **desabilitado com o motivo** no subtítulo. A recência fica em
+> `palette.json` e a lista mostra 9 itens por vez (filtra enquanto digita, sem rolagem). Fuzzy é
+> sem acento e casa com o atalho (`ctrl+alt+r` acha o split); "comandos do Ghostty" ficam de fora —
+> os comandos do terminal são os nossos.
 
 ## 6. Menu bar do sistema (macOS)
 

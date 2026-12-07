@@ -54,8 +54,10 @@ ARAPUA_UI_DEMO=1 make dev                 # worktree/branch de mentira na barra 
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspeção
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
 ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo  # camada de UI para screenshot
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo|paleta|inspetor|notificacoes
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, `ativas`, popover)
+ARAPUA_UI_DEMO_SCRIPTS=1 make dev         # cria .arapua/scripts.json de exemplo no repo aberto
+ARAPUA_UI_DEMO_SCRIPT_ABERTA=1 make dev   # roda o script `run` sem teclado (aba + ARAPUA_SCRIPT_*)
 ```
 
 Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo o patch do
@@ -152,9 +154,26 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   célula (a linha é 1,4× a fonte), então desenhar de fonte deixava a vertical com fresta entre uma
   linha e a seguinte — moldura de TUI tracejada. Diagonal `╱╲╳` fica na fonte. Fonte e fallback
   estão em `theme.rs` (`JetBrainsMono Nerd Font`, instalada pelo `make fonte`).
+- **Command palette** (`overlay` + `ui/palette.rs`): `Ctrl+Alt+P` abre, `Ctrl+Alt+K` abre filtrada
+  por worktree. O catálogo é montado no `Root::itens_da_paleta` (só o que existe, item sem contexto
+  **desabilitado com o motivo** no subtítulo); a busca, a ordem e a recência são puras em
+  `core-state::paleta` (fuzzy sem acento, atalho também casa, recência em `palette.json` com
+  debounce de 2 s). Tecla com a palette aberta vai para `Root::paleta_key`, nunca para a PTY.
+- **Inspetor** (`ui/inspector.rs`): coluna de 320 px à direita, um painel por vez (`notificações` |
+  `git`), chave `inspector` no `config.json`. O resumo do git (`git-repo::resumo`, uma chamada de
+  `git status --porcelain=v2` + dois `diff --numstat`) é lido **numa thread** a cada 3 s com o painel
+  aberto — `git` na thread de UI derrubaria um quadro. Painel de arquivos não existe (lazygit e
+  superfile cobrem); PR/checks é a fase 8.
+- **Scripts** (`core-state::script` + `persistence::scripts`): `.arapua/scripts.json` na **raiz do
+  repositório** (não por worktree) + global em `$XDG_CONFIG_HOME/arapua/scripts.json`; repo
+  sobrepõe o global de mesmo `id`. Cada script roda em `$SHELL -c` numa PTY própria
+  (`Terminal::spawn_comando`), sem `zmx` e sem hibernação, com `ARAPUA_SCRIPT_ID/KIND/SCOPE/NAME` +
+  as `ARAPUA_*` da sessão. `Root::scripts_por_aba` (+ `scripts_encerrados`) é o que faz "rodar de
+  novo" focar em vez de duplicar; "parar" mata a PTY e fecha a aba. O `setup` roda sozinho na
+  primeira aba da worktree criada pelo app (`setup_pendente` no laço de 8 ms, prazo de 5 s).
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
-  `font_size`, `app_font_size`, `sidebar_width`, `default_path`, `show_fps` e uma chave
+  `font_size`, `app_font_size`, `sidebar_width`, `inspector`, `default_path`, `show_fps` e uma chave
   `shortcut.<nome>` por atalho. Sem serde de propósito: são poucas chaves e o
   parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai no default sem
   derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.
@@ -202,7 +221,7 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   prontos e callbacks; nada de I/O nem de leitura direta do `State`.
 - **Ação de teclado**: declarar em `actions.rs` (macro `actions!`), registrar o atalho em
   `Shortcut::ALL` (`keymap.rs`: nome estável, rótulo, chord padrão, binding) e tratar o `on_action`
-  no `Root`. Chord que resolve em `keymap::resolve` não vaza para o shell — trocar a lista de
+  no `Root`. `keymap::label` é a forma que a UI mostra (`Ctrl+Alt+P`, `Ctrl+Alt+→`). Chord que resolve em `keymap::resolve` não vaza para o shell — trocar a lista de
   atalhos não exige mexer em `app.rs`. Chord precisa de Ctrl **e** Alt (o padrão é sempre
   `Ctrl+Alt+…`, três teclas: não rouba `Ctrl+T`/`Ctrl+D` do shell); conflito é recusado com o nome
   do dono.

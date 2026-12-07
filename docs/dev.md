@@ -9,7 +9,10 @@ Tudo o que o arapua grava no sistema, e quem lê cada arquivo:
 
 | Arquivo | Conteúdo | Lido/gravado por |
 |---|---|---|
-| `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-t"`, um por linha) | `crates/arapua/src/settings.rs` |
+| `$XDG_CONFIG_HOME/arapua/config.json` (ou `~/.config/arapua/config.json`) | tema, tema do terminal, fonte da interface e do terminal, `sidebar_width`, `inspector`, `default_path`, `show_fps` e **os atalhos** (`"shortcut.<nome>": "ctrl-alt-p"`, um por linha) | `crates/arapua/src/settings.rs` |
+| `$XDG_CONFIG_HOME/arapua/palette.json` | recência da command palette (`{"recent": [...]}`, teto 40), gravada com debounce de 2 s | `crates/persistence/src/recencia.rs` |
+| `$XDG_CONFIG_HOME/arapua/scripts.json` | scripts **globais** (`{"scripts": [{ "id", "nome", "tipo", "comando" }]}`) | `crates/persistence/src/scripts.rs` |
+| `<raiz-do-repo>/.arapua/scripts.json` | scripts **do repositório** (versionável); o repo sobrepõe o global de mesmo `id` | `crates/persistence/src/scripts.rs` |
 | `$XDG_CONFIG_HOME/arapua/routes.json` (ou `~/.config/arapua/routes.json`) | repositórios abertos (`{"local": ["/caminho", …]}`), reabertos no boot | `crates/persistence/src/rotas.rs` |
 | `$XDG_STATE_HOME/arapua/state.json` (ou `~/.local/state/arapua/state.json`) | layout de cada worktree (splits, painéis, abas, títulos, foco) e a worktree selecionada | `crates/persistence/src/estado.rs` |
 | `$XDG_RUNTIME_DIR/arapua/pid-<pid>` (aqui `/run/user/1000/arapua/`) | socket de controle externo do app vivo (CLI e `arapua://`); o `Drop` apaga, socket de processo morto é limpo no boot | `crates/control/src/socket.rs` |
@@ -104,9 +107,11 @@ ARAPUA_REPO=/caminho/do/repo make dev     # abre repositórios no boot (separado
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar para inspecionar
 ARAPUA_UI_DEMO_DIALOG=nova ARAPUA_REPO=... make dev # idem, no diálogo de criar worktree (lista de bases)
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo|paleta|inspetor|notificacoes
                                           # abre a camada de UI para screenshot
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badges, popover)
+ARAPUA_UI_DEMO_SCRIPTS=1 make dev         # .arapua/scripts.json de exemplo no repositório aberto
+ARAPUA_UI_DEMO_SCRIPT_ABERTA=1 make dev   # roda o script `run` (aba `build` com as ARAPUA_SCRIPT_*)
 ARAPUA_PROFILE=1 make dev                 # imprime o tempo de cada quadro no stderr
 ```
 
