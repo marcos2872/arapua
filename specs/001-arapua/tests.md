@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (77 testes, `crates/core-state/src/`)
+## core-state (79 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -48,7 +48,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Notificações: carrinho do `OSC 9` × notify rico (0,5 s nos dois sentidos), ConEmu não é notificação | `notificacoes::tests::{osc9_espera_meio_segundo_antes_de_disparar, notify_rico_descarta_o_osc9_do_mesmo_evento, depois_do_rico_o_osc9_fica_calado_por_meio_segundo, osc9_em_formato_conemu_nao_e_notificacao}` |
 | Notificações: retenção por worktree (poda e ilimitado), lido/não lido, mais recente não lida | `notificacoes::tests::{retencao_poda_a_worktree_e_poupa_as_outras, ilimitado_nao_poda, lidas_e_nao_lidas_por_worktree, ultima_nao_lida_e_a_mais_recente}` |
 | Notificações: fechar aba/worktree tira do histórico, intervalo de 3 s do `7501`, texto sanitizado | `notificacoes::tests::{fechar_aba_e_apagar_worktree_tiram_do_historico, osc7501_tem_intervalo_de_tres_segundos, texto_de_fora_e_sanitizado_e_truncado}` |
+| Notificações: entrar na aba (clique, ciclo de abas) marca o que ela notificou como lido | `event::tests::entrar_na_aba_marca_o_que_ela_notificou_como_lido` |
 | Notificações: entrar na superfície marca as dela como lidas (idempotente) | `notificacoes::tests::entrar_na_superficie_marca_as_delas_como_lidas` |
+| Notificações: não lidas por agente na worktree e na aba (sino não acende marca) | `notificacoes::tests::nao_lidas_por_agente_na_worktree_e_na_aba` |
 | Badge: um registro por agente com o estado mais urgente (não empilha por aba) | `agente::tests::badge_do_agente_nao_empilha_por_aba` |
 | Notify rico leva o agente (marca na lista) e título vazio cai no nome do agente | `agente::tests::notify_rico_decodifica_titulo_e_corpo` |
 
@@ -201,7 +203,7 @@ de nomes longos, abrir/fechar worktree de verdade no git.
   tecla + modificadores (2 testes) e a sequência de bytes é coberta em `screen` (6 testes).
 - Pintura da grade (`ui/terminal_view.rs`) depende de `Window` + `TextSystem`: a posição de cada
   trecho é `coluna × largura` (sem avanço natural do texto), validada por screenshot.
-- A UI de presença (badge na linha e na aba, seção `ativas`, popover) depende de janela: validada
+- A UI de presença (badge na linha e na aba, popover) depende de janela: validada
   por screenshot com `ARAPUA_UI_DEMO_AGENTES=1`.
 - A seção `agentes` dos Ajustes (instalar/desinstalar/recarregar) depende de janela e de clique:
   validada por screenshot com `ARAPUA_UI_DEMO_OVERLAY=agentes`; o que o botão chama é o mesmo

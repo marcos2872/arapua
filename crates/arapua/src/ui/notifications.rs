@@ -1,4 +1,5 @@
-//! Notificações: o ponto de não lida na linha da sidebar e o popover com a lista.
+//! Notificações: o ponto de não lida (só para notificação sem agente, que não tem marca para
+//! colorir) e o popover com a lista.
 //!
 //! O popover é um cartão ancorado à esquerda com camada transparente atrás — mesmo desenho do menu
 //! (`ui::menu`): clicar fora fecha. `specs/001-arapua/02-interface-e-aparencia.md` §2.3.

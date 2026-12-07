@@ -113,10 +113,29 @@ impl Notificacoes {
     /// Total de não lidas (`worktree` `None` = todas).
     #[must_use]
     pub fn nao_lidas(&self, worktree: Option<WorktreeId>) -> usize {
+        self.contar(|item| ja_filtrada(item, worktree))
+    }
+
+    /// Conta as não lidas que casam com o filtro.
+    fn contar(&self, filtro: impl Fn(&Notificacao) -> bool) -> usize {
         self.itens
             .iter()
-            .filter(|item| !item.lida && ja_filtrada(item, worktree))
+            .filter(|item| !item.lida && filtro(item))
             .count()
+    }
+
+    /// Não lidas de um agente nesta worktree (o aviso que acende a marca dele).
+    #[must_use]
+    pub fn nao_lidas_do_agente(&self, worktree: WorktreeId, agente: &str) -> usize {
+        self.contar(|item| {
+            item.worktree == Some(worktree) && item.agente.as_deref() == Some(agente)
+        })
+    }
+
+    /// Não lidas de um agente nesta aba.
+    #[must_use]
+    pub fn nao_lidas_da_aba(&self, tab: TabId, agente: &str) -> usize {
+        self.contar(|item| item.tab == tab && item.agente.as_deref() == Some(agente))
     }
 
     /// Notificações de uma worktree, da mais nova para a mais antiga.
@@ -433,6 +452,42 @@ mod tests {
         assert_eq!(notificacoes.nao_lidas(None), 1);
         assert_eq!(notificacoes.marcar_lidas(None), 1);
         assert_eq!(notificacoes.nao_lidas(None), 0);
+    }
+
+    #[test]
+    fn nao_lidas_por_agente_na_worktree_e_na_aba() {
+        let mut notificacoes = Notificacoes::default();
+        let agora = Instant::now();
+
+        notificacoes.inserir(
+            tab(1),
+            Some(worktree(1)),
+            Some("pi"),
+            "a",
+            "",
+            Fonte::Rico,
+            agora,
+        );
+        notificacoes.inserir(
+            tab(2),
+            Some(worktree(1)),
+            Some("claude-code"),
+            "b",
+            "",
+            Fonte::Rico,
+            agora,
+        );
+        // Sem agente: sino não acende marca nenhuma.
+        notificacoes.inserir(tab(1), Some(worktree(1)), None, "c", "", Fonte::Sino, agora);
+
+        assert_eq!(notificacoes.nao_lidas_do_agente(worktree(1), "pi"), 1);
+        assert_eq!(notificacoes.nao_lidas_do_agente(worktree(1), "codex"), 0);
+        assert_eq!(notificacoes.nao_lidas_do_agente(worktree(2), "pi"), 0);
+        assert_eq!(notificacoes.nao_lidas_da_aba(tab(2), "claude-code"), 1);
+        assert_eq!(notificacoes.nao_lidas_da_aba(tab(1), "claude-code"), 0);
+
+        notificacoes.marcar_lida_de_aba(tab(1));
+        assert_eq!(notificacoes.nao_lidas_do_agente(worktree(1), "pi"), 0);
     }
 
     #[test]

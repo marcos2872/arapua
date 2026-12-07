@@ -369,13 +369,16 @@ então o payload é seguro para o `printf` e para o parser.
   antigas caem.
 - "Silenciar para a superfície ativa": se a superfície que emitiu está focada e visível,
   não notifica nem toca som.
-- Badge na linha (ponto laranja, com popover no hover) e contador no ícone da menu bar.
+- Badge na linha: a marca do agente colorida pelo estado, inclusive não lida (o clique
+  abre o popover); contador no ícone da menu bar.
 - `jumpToLatestUnread` (`⇧⌘U`): vai para a notificação não lida mais recente,
   selecionando worktree/aba/superfície; se a superfície não existe mais, avisa e mantém
   a seleção.
 - Som: 14 sons de sistema + 1 som próprio ("arapua Classic") + "nunca".
 - Notificação de sistema (opcional): clicar nela segue o mesmo caminho de um deeplink.
-- Estado lido/não lido por notificação; "marcar todas como lidas" com contagem.
+- Estado lido/não lido por notificação; "marcar todas como lidas" com contagem. Entrar na
+  superfície (trocar de aba, ciclar abas, focar o painel, trazer a worktree para a tela) já marca
+  as notificações dela como lidas — a marca do agente volta à cor de presença.
 - "Mover worktree notificado para o topo": opcional.
 - Notificação gerada por aba **hibernada** é normal: quem a extrai do stream é o leitor
   passivo (`05` § 2.3), não o renderizador.

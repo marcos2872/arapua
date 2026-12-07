@@ -265,6 +265,8 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                         .flat_map(|tab_it| tab_it.agents.iter_mut()),
                 );
             }
+
+            entrar_na_superficie(state, tab);
         }
         Event::SplitPane(target, axis) => {
             let pane_id = state.new_pane_id();
@@ -276,8 +278,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             }
         }
         Event::FocusPane(pane) => {
-            if state.layout.pane(pane).is_some() {
+            if let Some(painel) = state.layout.pane(pane) {
                 state.focused = Some(pane);
+                if let Some(tab) = painel.selected {
+                    entrar_na_superficie(state, tab);
+                }
             }
         }
         Event::OpenRepository { path, kind } => {
@@ -445,7 +450,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                     .filter_map(|pane| pane.selected)
                     .collect();
                 for tab in visiveis {
-                    state.notificacoes.marcar_lida_de_aba(tab);
+                    entrar_na_superficie(state, tab);
                 }
             }
         }
@@ -515,6 +520,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         }
         Event::CycleTab(direction) => {
             let focused = state.focused;
+            let mut escolhida = None;
             if let Some(pane) = focused.and_then(|id| state.layout.pane_mut(id))
                 && pane.tabs.len() > 1
             {
@@ -524,6 +530,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                     Direction::Previous => (current + pane.tabs.len() - 1) % pane.tabs.len(),
                 };
                 pane.selected = Some(pane.tabs[next].id);
+                escolhida = pane.selected;
+            }
+
+            if let Some(tab) = escolhida {
+                entrar_na_superficie(state, tab);
             }
         }
         Event::CycleFocus(direction) => {
@@ -535,6 +546,9 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 && let Some(next) = state.layout.cycle_pane(from, direction)
             {
                 state.focused = Some(next);
+                if let Some(tab) = state.layout.pane(next).and_then(|pane| pane.selected) {
+                    entrar_na_superficie(state, tab);
+                }
             }
         }
         Event::PresencaDeAgente {
@@ -746,6 +760,14 @@ fn tab_mut(state: &mut State, id: TabId) -> Option<&mut Tab> {
     }
 
     None
+}
+
+/// A superfície foi para a tela (aba escolhida, painel focado, worktree selecionada): o que ela
+/// notificou já foi visto, então a marca dela volta à cor de presença.
+///
+/// Não basta a worktree estar selecionada: trocar de aba também é entrar na superfície (FR-026).
+fn entrar_na_superficie(state: &mut State, tab: TabId) {
+    state.notificacoes.marcar_lida_de_aba(tab);
 }
 
 /// Percorre todas as abas de um layout, inclusive as de painel vazio.
@@ -1312,6 +1334,46 @@ mod tests {
 
         update(&mut state, Event::SelectWorktree(segunda));
         assert_eq!(state.layout.pane(pane_segunda).unwrap().tabs.len(), 3);
+    }
+
+    #[test]
+    fn entrar_na_aba_marca_o_que_ela_notificou_como_lido() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        let pi = state.layout.pane(pane).unwrap().tabs[0].id;
+        update(&mut state, Event::NewTab(pane));
+        let shell = state.layout.pane(pane).unwrap().tabs[1].id;
+
+        // O `pi` notifica enquanto o usuário está na outra aba.
+        update(&mut state, Event::SelectTab(shell));
+        notificar(
+            &mut state,
+            pi,
+            Some("pi"),
+            "terminei",
+            "",
+            Fonte::Rico,
+            Instant::now(),
+        );
+        assert_eq!(state.notificacoes.nao_lidas(None), 1);
+
+        // Entrar na aba do `pi` é ler: o aviso cai sem tocar na sidebar.
+        update(&mut state, Event::SelectTab(pi));
+        assert_eq!(state.notificacoes.nao_lidas(None), 0);
+
+        // O mesmo vale para trocar de aba pelo teclado e para o painel focado.
+        notificar(
+            &mut state,
+            shell,
+            Some("pi"),
+            "de novo",
+            "",
+            Fonte::Rico,
+            Instant::now(),
+        );
+        assert_eq!(state.notificacoes.nao_lidas(None), 1);
+        update(&mut state, Event::CycleTab(Direction::Next));
+        assert_eq!(state.notificacoes.nao_lidas(None), 0);
     }
 
     #[test]

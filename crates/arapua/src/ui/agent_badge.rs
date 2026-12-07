@@ -2,10 +2,11 @@
 //!
 //! Não há asset de marca por agente (e não vale desenhar marca de terceiro): o que carrega
 //! informação é o **estado**, então a inicial + a cor dizem tudo num espaço de 14 px.
-//! `specs/001-arapua/02-interface-e-aparencia.md` §2.3 e §3.2.
+//! Toda notificação é aviso do próprio agente, então ela também vira **cor do chip** (não há
+//! ponto separado na linha). `specs/001-arapua/02-interface-e-aparencia.md` §2.3 e §3.2.
 
 use gpui::{
-    ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, px, rgb,
 };
 
@@ -19,13 +20,14 @@ use crate::{
     },
 };
 
-/// Cor do estado (só da paleta).
+/// Cor do estado. Erro vence tudo; notificação não lida vence a presença (é o que pede ação).
 #[must_use]
-pub fn cor(palette: &Palette, presenca: Presenca) -> u32 {
+pub fn cor(palette: &Palette, presenca: Presenca, nao_lida: bool) -> u32 {
     match presenca {
+        Presenca::Erro => palette.danger,
+        _ if nao_lida => palette.info,
         Presenca::Trabalhando => palette.accent,
         Presenca::Aguardando => palette.warning,
-        Presenca::Erro => palette.danger,
         Presenca::Ocioso => palette.text_muted,
         Presenca::Compactando => palette.text_muted,
     }
@@ -44,12 +46,14 @@ pub fn rotulo(presenca: Presenca) -> &'static str {
 }
 
 /// Marca de um agente. `chave` compõe o id do elemento (precisa ser única na tela).
+/// `nao_lida` acende o chip na cor de aviso novo; quem monta a linha liga o clique.
 pub fn marca(
     palette: &Palette,
     chave: impl Into<SharedString>,
     agente: &Agente,
-) -> impl IntoElement {
-    let cor = rgb(cor(palette, agente.estado));
+    nao_lida: bool,
+) -> Stateful<Div> {
+    let cor = rgb(cor(palette, agente.estado, nao_lida));
     let inicial = agente
         .id
         .chars()
@@ -57,7 +61,7 @@ pub fn marca(
         .filter(|_| !agente.id.is_empty())
         .map(|letra| SharedString::from(letra.to_uppercase().to_string()));
     let chave = chave.into();
-    let dica = format!(
+    let mut dica = format!(
         "{} · {}",
         if agente.id.is_empty() {
             "programa"
@@ -66,6 +70,9 @@ pub fn marca(
         },
         rotulo(agente.estado)
     );
+    if nao_lida {
+        dica.push_str(" · não lida");
+    }
 
     let chip = div()
         .id(ElementId::Name(

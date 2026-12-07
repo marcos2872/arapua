@@ -23,9 +23,9 @@ use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, Styled,
-    Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
+    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, WeakEntity, Window,
+    WindowAppearance, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb, size,
 };
 
 mod controle;
@@ -2606,17 +2606,6 @@ impl Root {
                 .push(sidebar::empty_state(&palette, "nenhuma worktree ainda").into_any_element());
         }
 
-        // Hoisting global do que precisa de você (agente aguardando/erro ou não lida): a linha
-        // aparece aqui **e** na seção do repositório (`02` §2.1).
-        let ativas = self.worktrees_ativas();
-        if !ativas.is_empty() {
-            sections.push(sidebar::bucket_label(&palette, "ativas").into_any_element());
-
-            for (repository, worktree) in ativas {
-                sections.push(self.worktree_row(&palette, repository, worktree, "ativas", cx));
-            }
-        }
-
         for repository in &self.state.repositories {
             let repo_id = repository.id;
 
@@ -2666,7 +2655,7 @@ impl Root {
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    sections.push(self.worktree_row(&palette, repository, worktree, "repo", cx));
+                    sections.push(self.worktree_row(&palette, repository, worktree, cx));
                 }
             }
         }
@@ -2680,26 +2669,23 @@ impl Root {
         .into_any_element()
     }
 
-    /// Linha de worktree com badges de agente e ponto de não lida.
-    ///
-    /// O id do elemento leva a seção: a mesma worktree pode estar em `ativas` e no repositório.
+    /// Linha de worktree com as marcas dos agentes.
     fn worktree_row(
         &self,
         palette: &Palette,
         repository: &Repository,
         worktree: &Worktree,
-        secao: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = worktree.id;
         let pinned = worktree.pinned;
         let archived = worktree.archived;
         let selected = self.state.selected_worktree == Some(id);
+        let chave = id.get().to_string();
 
         let mut actions: Vec<AnyElement> = Vec::new();
 
         if self.settings.agent_presence_badges {
-            let chave = format!("{secao}-{}", id.get());
             // Um badge por agente (o mesmo agente em duas abas não vira dois chips).
             let agentes: Vec<&core_state::agente::Agente> = self
                 .layout_da_worktree(id)
@@ -2717,18 +2703,30 @@ impl Root {
                 })
                 .unwrap_or_default();
 
-            for agente in agentes {
-                actions.push(agent_badge::marca(palette, chave.clone(), agente).into_any_element());
+            // A marca carrega o aviso da notificação (cor de não lida) e abre o popover dela:
+            // não existe ponto separado na linha (`02` §2.3).
+            for agente in &agentes {
+                let nao_lidas = self.state.notificacoes.nao_lidas_do_agente(id, &agente.id);
+                actions.push(
+                    agent_badge::marca(palette, chave.clone(), agente, nao_lidas > 0)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.notificacoes_popover =
+                                (this.notificacoes_popover != Some(id)).then_some(id);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
             }
         }
 
+        // Notificação sem agente (sino, `OSC 9`, status de programa) não tem marca para colorir.
+        // shortcut: com agente na linha ela fica só no sino, até o sino virar o alvo dela.
         let nao_lidas = self.state.notificacoes.nao_lidas(Some(id));
-        if nao_lidas > 0 {
-            let chave = format!("{secao}-{}", id.get());
+        if nao_lidas > 0 && !self.settings.agent_presence_badges {
             actions.push(
                 notificacoes_ui::ponto(
                     palette,
-                    chave,
+                    chave.clone(),
                     nao_lidas,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.notificacoes_popover =
@@ -2743,7 +2741,7 @@ impl Root {
         actions.push(
             icon_button_tinted(
                 palette,
-                gpui::ElementId::Name(format!("worktree-pin-{secao}-{}", id.get()).into()),
+                gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
                 IconName::Pin,
                 rgb(if pinned {
                     palette.accent
@@ -2767,7 +2765,7 @@ impl Root {
         actions.push(
             icon_button(
                 palette,
-                gpui::ElementId::Name(format!("worktree-archive-{secao}-{}", id.get()).into()),
+                gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
                 archive_icon,
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(
@@ -2785,7 +2783,7 @@ impl Root {
         actions.push(
             icon_button(
                 palette,
-                gpui::ElementId::Name(format!("worktree-delete-{secao}-{}", id.get()).into()),
+                gpui::ElementId::Name(format!("worktree-delete-{}", id.get()).into()),
                 IconName::Trash,
                 cx.listener(move |this, _, _, cx| this.ask_delete(id, cx)),
             )
@@ -2805,7 +2803,7 @@ impl Root {
 
         sidebar::row(
             palette,
-            format!("worktree-row-{secao}-{}", id.get()),
+            format!("worktree-row-{}", id.get()),
             worktree.name.clone(),
             detail,
             selected,
@@ -2824,37 +2822,6 @@ impl Root {
         }
 
         self.state.layouts.get(&id)
-    }
-
-    /// Worktrees que precisam de atenção, na ordem dos repositórios.
-    fn worktrees_ativas(&self) -> Vec<(&Repository, &Worktree)> {
-        self.state
-            .repositories
-            .iter()
-            .flat_map(|repository| {
-                repository
-                    .worktrees
-                    .iter()
-                    .filter(|worktree| self.precisa_de_voce(worktree.id))
-                    .map(move |worktree| (repository, worktree))
-            })
-            .collect()
-    }
-
-    /// Agente aguardando/erro não visto ou notificação não lida nesta worktree.
-    fn precisa_de_voce(&self, worktree: WorktreeId) -> bool {
-        if self.state.notificacoes.nao_lidas(Some(worktree)) > 0 {
-            return true;
-        }
-
-        self.layout_da_worktree(worktree).is_some_and(|layout| {
-            layout
-                .panes()
-                .into_iter()
-                .flat_map(|pane| pane.tabs.iter())
-                .flat_map(|tab| tab.agents.iter())
-                .any(core_state::agente::Agente::precisa_de_atencao)
-        })
     }
 
     /// Abre o seletor de diretórios e adiciona o que for escolhido.
@@ -2972,10 +2939,13 @@ impl Root {
                                 .iter()
                                 .take(3)
                                 .map(|agente| {
+                                    let nao_lidas =
+                                        self.state.notificacoes.nao_lidas_da_aba(id, &agente.id);
                                     agent_badge::marca(
                                         &palette,
                                         format!("aba-{}", id.get()),
                                         agente,
+                                        nao_lidas > 0,
                                     )
                                 })
                                 .collect::<Vec<_>>(),
