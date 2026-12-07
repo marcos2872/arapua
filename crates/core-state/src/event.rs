@@ -483,7 +483,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             } else {
                 let mut layout = restauracao.layout;
                 layout.normalizar();
-                para_cada_aba(&mut layout, &mut |tab| agente::sanear(&mut tab.agents));
+                layout.sanear_agentes();
                 let maior = layout.maior_id();
                 let foco = restauracao
                     .foco

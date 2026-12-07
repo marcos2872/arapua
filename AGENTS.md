@@ -159,7 +159,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   responde na mesma conexão. Um pedido que não cabe numa URL não cabe no CLI.
 - **Agentes e notificações (fase 6)**: presença vem do stream (`OSC 3008`/`OSC 7501`) lido pelo
   mesmo scanner da aba dormente; o modelo mora em `core-state::agente` (por aba, `Tab.agents` no
-  `state.json`, gravado no flush do quit) e as notificações em `core-state::notificacoes` (memória do
+  `state.json`, gravado no flush do quit — e, na volta, **registro sem `pid` é descartado**: sem pid
+  não há sweep, e o badge ficaria fantasma para sempre) e as notificações em `core-state::notificacoes` (memória do
   processo: quatro fontes, carrinho de 0,5 s entre `OSC 9` e notify rico, retenção por worktree,
   lido/não lido). `Root::sinal` é a única tradução `sessions::Evento` → `Event`, usada pela aba viva
   e pela dormente. Badge, seção `ativas` e popover ficam em `ui/agent_badge` e `ui/notifications`.

@@ -349,11 +349,19 @@ pub fn varrer(agentes: &mut Vec<Agente>, vivo: impl Fn(u32) -> bool) {
         .retain(|registro| registro.pids.is_empty() || registro.pids.iter().any(|pid| vivo(*pid)));
 }
 
-/// Descarta registros inválidos vindos do disco (`04` §5.8).
+/// Descarta registros inválidos vindos do disco (`04` §5.8) e os que não dá para verificar.
+///
+/// Registro sem `pid` não passa pelo sweep de liveness: restaurado do `state.json` ele pintaria um
+/// badge fantasma para sempre (FR-030 manda restaurar **depois** de verificar). O preço é perder o
+/// badge de agente por SSH no relançamento — ele volta no próximo sinal do agente.
 pub fn sanear(agentes: &mut Vec<Agente>) {
-    agentes.retain(|registro| match registro.origem {
-        Origem::Osc3008 => id_valido(&registro.id),
-        Origem::Osc7501 => registro.id.is_empty(),
+    agentes.retain(|registro| {
+        let valido = match registro.origem {
+            Origem::Osc3008 => id_valido(&registro.id),
+            Origem::Osc7501 => registro.id.is_empty(),
+        };
+
+        valido && !registro.pids.is_empty()
     });
 }
 
@@ -657,15 +665,24 @@ mod tests {
 
     #[test]
     fn registro_invalido_do_disco_e_descartado() {
+        let com_pid = |id: &str, origem: Origem| {
+            let mut agente = Agente::novo(id, Presenca::Ocioso, origem);
+            agente.pids = vec![42];
+            agente
+        };
+
         let mut agentes = vec![
-            Agente::novo("", Presenca::Ocioso, Origem::Osc3008),
-            Agente::novo("claude-code", Presenca::Ocioso, Origem::Osc3008),
-            Agente::novo(ID_PROGRAMA, Presenca::Aguardando, Origem::Osc7501),
+            com_pid("", Origem::Osc3008),
+            com_pid("claude-code", Origem::Osc3008),
+            com_pid(ID_PROGRAMA, Origem::Osc7501),
+            // Sem pid não dá para verificar: sai, senão vira badge fantasma.
+            Agente::novo("pi", Presenca::Ocioso, Origem::Osc3008),
         ];
 
         sanear(&mut agentes);
 
-        assert_eq!(agentes.len(), 2);
+        let ids: Vec<&str> = agentes.iter().map(|agente| agente.id.as_str()).collect();
+        assert_eq!(ids, vec!["claude-code", ""]);
     }
 
     #[test]

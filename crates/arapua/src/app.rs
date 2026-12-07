@@ -194,6 +194,10 @@ pub struct Root {
     varredura: Option<std::sync::mpsc::Receiver<Vec<u32>>>,
     /// Agentes nesta máquina e o estado de cada integração (tela de Ajustes).
     agentes: Vec<AgentRow>,
+    /// A janela estava ativa no quadro anterior (voltar o foco revalida a presença).
+    janela_ativa: bool,
+    /// Presença da demo: não vai para o `state.json`.
+    demo_agentes: bool,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -306,6 +310,8 @@ impl Root {
             ultima_varredura: None,
             varredura: None,
             agentes: linhas_de_agentes(),
+            janela_ativa: true,
+            demo_agentes: false,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -343,6 +349,11 @@ impl Root {
         }
         let mut restauracao = estado;
         restauracao.root = None;
+        // Layout de worktree que só aparece depois do git volta precisa passar pelo mesmo crivo:
+        // um registro sem `pid` restaurado seria badge fantasma para sempre.
+        for gravado in restauracao.worktrees.values_mut() {
+            gravado.layout.sanear_agentes();
+        }
         root.restauracao = Some(restauracao);
 
         // `ARAPUA_REPO` (atalho de dev) e `routes.json` (repositórios da última sessão).
@@ -469,6 +480,7 @@ impl Root {
 
         // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
         if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
+            root.demo_agentes = true;
             root.semear_demo_de_agentes(cx);
         }
 
@@ -850,12 +862,13 @@ impl Root {
         {
             return;
         }
-        self.ultima_varredura = Some(agora);
-
         let pids = self.pids_de_agentes();
+        // Sem pid não há o que verificar: a rodada não é consumida, tenta de novo no próximo quadro
+        // (senão um badge restaurado ficaria 30 s na tela depois do boot).
         if pids.is_empty() || self.varredura.is_some() {
             return;
         }
+        self.ultima_varredura = Some(agora);
 
         // No boot o `/proc` é lido fora da thread de UI; o tick seguinte são poucos `stat`.
         if primeira {
@@ -1574,6 +1587,17 @@ impl Root {
         }
 
         estado.worktrees = worktrees;
+
+        // Agente de mentira não vira badge fantasma no próximo boot.
+        if self.demo_agentes {
+            for gravado in estado.worktrees.values_mut() {
+                gravado.layout.limpar_agentes();
+            }
+            if let Some(raiz) = &mut estado.root {
+                raiz.layout.limpar_agentes();
+            }
+        }
+
         estado
     }
 
@@ -1853,6 +1877,13 @@ impl Render for Root {
         // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
         self.cell = cell_metrics(window, self.font_size);
         self.appearance = window.appearance();
+
+        // Voltou o foco: os agentes podem ter morrido enquanto a janela estava atrás.
+        let ativa = window.is_window_active();
+        if ativa && !self.janela_ativa {
+            self.ultima_varredura = None;
+        }
+        self.janela_ativa = ativa;
         // A UI inteira é dimensionada em `rem` (text_sm, text_xs…): uma linha muda a escala.
         window.set_rem_size(px(self.settings.app_font_size));
         let palette = *self.palette();

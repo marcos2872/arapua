@@ -285,6 +285,39 @@ impl Layout {
             .find(|pane| pane.tabs.iter().any(|tab| tab.id == id))
     }
 
+    /// Descarta os registros de agente que não dá para verificar (`agente::sanear`).
+    ///
+    /// Layout gravado de worktree que não abriu no boot é regravado como veio; sem isso um badge
+    /// fantasma sem `pid` sobrevive para sempre no arquivo.
+    pub fn sanear_agentes(&mut self) {
+        match self {
+            Self::Pane(pane) => {
+                for tab in &mut pane.tabs {
+                    crate::agente::sanear(&mut tab.agents);
+                }
+            }
+            Self::Split(split) => {
+                split.first.sanear_agentes();
+                split.second.sanear_agentes();
+            }
+        }
+    }
+
+    /// Tira a presença de agente de todas as abas (o snapshot da demo não vai para o disco).
+    pub fn limpar_agentes(&mut self) {
+        match self {
+            Self::Pane(pane) => {
+                for tab in &mut pane.tabs {
+                    tab.agents.clear();
+                }
+            }
+            Self::Split(split) => {
+                split.first.limpar_agentes();
+                split.second.limpar_agentes();
+            }
+        }
+    }
+
     /// Troca a folha `target` por um split com uma folha nova à direita/abaixo.
     ///
     /// Devolve `true` se o painel existia.
