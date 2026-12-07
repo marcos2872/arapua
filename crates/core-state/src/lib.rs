@@ -15,7 +15,9 @@ mod id;
 mod layout;
 mod names;
 pub mod notificacoes;
+pub mod paleta;
 mod repo;
+pub mod script;
 
 pub use event::{Event, update};
 pub use id::{PaneId, RepoId, TabId, WorktreeId};
@@ -23,6 +25,7 @@ pub use layout::{Axis, Direction, Layout, Pane, Restauracao, Split, Tab};
 pub use names::worktree_name;
 pub use notificacoes::{Notificacao, Notificacoes};
 pub use repo::{Bucket, RepoKind, Repository, Worktree, WorktreeEntry};
+pub use script::{Efetivo, Escopo, Script, TipoScript};
 
 /// Estado completo do app.
 #[derive(Debug, Clone, Default)]
@@ -41,6 +44,8 @@ pub struct State {
     pub last_error: Option<String>,
     /// Notificações do processo (não vão para o disco).
     pub notificacoes: Notificacoes,
+    /// Scripts efetivos do repositório da worktree ativa (repo + globais).
+    pub scripts: Vec<Efetivo>,
     next_id: u64,
 }
 
@@ -175,6 +180,24 @@ pub enum Command {
     },
     /// Gravar o estado dos layouts (`state.json`), pedido por toda mutação de layout.
     SaveState,
+    /// Ler os scripts efetivos do repositório (repo + globais) e devolver `ScriptsLoaded`.
+    LoadScripts {
+        /// Repositório consultado.
+        repository: RepoId,
+        /// Raiz do repositório (onde mora `.arapua/scripts.json`).
+        raiz: std::path::PathBuf,
+    },
+    /// Gravar a recência da palette (`palette.json`), com o debounce de quem chama.
+    SaveRecencia,
+    /// Rodar um script numa aba própria (`03` §4.2).
+    RunScript {
+        /// Aba criada (o chamador sobe a PTY nela).
+        tab: TabId,
+        /// Script a rodar.
+        script: Script,
+        /// Onde ele foi definido.
+        escopo: Escopo,
+    },
     /// Remover uma worktree (`git worktree remove` e, opcionalmente, a branch).
     RemoveWorktree {
         /// Raiz do repositório.
