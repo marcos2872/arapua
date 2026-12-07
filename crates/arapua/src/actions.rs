@@ -8,21 +8,21 @@ use gpui::actions;
 actions!(
     arapua,
     [
-        /// Nova aba no painel focado.
+        /// Nova aba no painel focado (Ctrl+Alt+T).
         NewTab,
-        /// Fecha a aba selecionada.
+        /// Fecha a aba selecionada (Ctrl+Alt+W).
         CloseTab,
-        /// Divide o painel à direita.
+        /// Divide o painel à direita (Ctrl+Alt+R).
         SplitRight,
-        /// Divide o painel abaixo.
+        /// Divide o painel abaixo (Ctrl+Alt+B).
         SplitDown,
-        /// Próxima aba do painel focado.
+        /// Próxima aba do painel focado (Ctrl+Alt+PageDown).
         NextTab,
-        /// Aba anterior do painel focado.
+        /// Aba anterior do painel focado (Ctrl+Alt+PageUp).
         PreviousTab,
-        /// Próximo painel.
+        /// Próximo painel (Ctrl+Alt+→).
         NextPane,
-        /// Painel anterior.
+        /// Painel anterior (Ctrl+Alt+←).
         PreviousPane,
         /// Engorda o painel na horizontal (Ctrl+Alt+]).
         GrowWidth,
@@ -32,11 +32,11 @@ actions!(
         GrowHeight,
         /// Encolhe o painel na vertical (Ctrl+Alt+-).
         ShrinkHeight,
-        /// Aumenta a fonte do terminal (Ctrl+=).
+        /// Aumenta a fonte do terminal (Ctrl+Alt+I).
         ZoomIn,
-        /// Diminui a fonte do terminal (Ctrl+-).
+        /// Diminui a fonte do terminal (Ctrl+Alt+O).
         ZoomOut,
-        /// Abre a tela de Configurações (Ctrl+,).
+        /// Abre a tela de Configurações (Ctrl+Alt+,).
         OpenSettings,
         /// Copia a seleção do terminal (Ctrl+Alt+C).
         CopySelection,

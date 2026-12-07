@@ -197,8 +197,9 @@ terminal; trocar a worktree selecionada troca o layout ativo.
 - **Ação de teclado**: declarar em `actions.rs` (macro `actions!`), registrar o atalho em
   `Shortcut::ALL` (`keymap.rs`: nome estável, rótulo, chord padrão, binding) e tratar o `on_action`
   no `Root`. Chord que resolve em `keymap::resolve` não vaza para o shell — trocar a lista de
-  atalhos não exige mexer em `app.rs`. Chord precisa de Ctrl ou Alt; conflito é recusado com o
-  nome do dono.
+  atalhos não exige mexer em `app.rs`. Chord precisa de Ctrl **e** Alt (o padrão é sempre
+  `Ctrl+Alt+…`, três teclas: não rouba `Ctrl+T`/`Ctrl+D` do shell); conflito é recusado com o nome
+  do dono.
 - **Captura de atalho**: `start_capture` zera os bindings (`clear_key_bindings`) porque o keymap do
   GPUI dispara **antes** do `on_key_down` — sem isso a combinação apertada executaria a ação. Todo
   caminho de saída (commit, Esc, reset, fechar a tela) passa por `end_capture`, que reaplica.
