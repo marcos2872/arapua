@@ -332,24 +332,27 @@ mod tests {
         terminal.write(b"printf '\\033]3008;start=claude-code;event=busy;pid=42\\007'\n");
         terminal.write(b"printf '\\033]7501;blocked\\007'\n");
 
+        // O shell também fala no stream (título, diretório): guarda só os dois canais do teste.
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut eventos = Vec::new();
-        while Instant::now() < deadline {
+        let mut presenca = None;
+        let mut status = None;
+        while Instant::now() < deadline && (presenca.is_none() || status.is_none()) {
             terminal.pump();
-            eventos.extend(terminal.take_eventos());
-            if eventos.len() >= 2 {
-                break;
+            for evento in terminal.take_eventos() {
+                match evento {
+                    sessions::Evento::Presenca(corpo) => presenca = Some(corpo),
+                    sessions::Evento::Status(corpo) => status = Some(corpo),
+                    _ => {}
+                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
 
         assert_eq!(
-            eventos,
-            vec![
-                sessions::Evento::Presenca("start=claude-code;event=busy;pid=42".into()),
-                sessions::Evento::Status("blocked".into()),
-            ]
+            presenca.as_deref(),
+            Some("start=claude-code;event=busy;pid=42")
         );
+        assert_eq!(status.as_deref(), Some("blocked"));
     }
 
     #[test]
