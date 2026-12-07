@@ -11,7 +11,9 @@ O app separa **três categorias** de estado persistido, e essa separação é de
 > **Estado no clone (fase 4)**: `config.json` e `routes.json` em `$XDG_CONFIG_HOME/arapua`,
 > `state.json` em `$XDG_STATE_HOME/arapua` com `schemaVersion: 2` e a árvore de layout como tipo do
 > domínio (`crates/persistence/src/estado.rs`, plano em [fase-4-plano.md](fase-4-plano.md)).
-> `repos.json`/`agents.json`, curadoria de sidebar e env `ARAPUA_*` das sessões ainda não existem.
+> `repos.json`, curadoria de sidebar e env `ARAPUA_*` das sessões ainda não existem. `agents.json`
+> já é gravado pelo instalador (`arapua agents`), que também escreve o script do hook em
+> `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh`.
 
 ## 1. Layout de arquivos
 

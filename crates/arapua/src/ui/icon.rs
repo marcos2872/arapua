@@ -39,6 +39,14 @@ pub enum IconName {
     Archive,
     /// Apagar.
     Trash,
+    /// Marca do Claude.
+    Claude,
+    /// Marca do Codex.
+    Codex,
+    /// Marca do OpenCode.
+    OpenCode,
+    /// Marca do Pi.
+    Pi,
 }
 
 impl IconName {
@@ -62,7 +70,26 @@ impl IconName {
             IconName::Pin => "icons/pin.svg",
             IconName::Archive => "icons/archive.svg",
             IconName::Trash => "icons/trash.svg",
+            IconName::Claude => "icons/agent-claude.svg",
+            IconName::Codex => "icons/agent-codex.svg",
+            IconName::OpenCode => "icons/agent-opencode.svg",
+            IconName::Pi => "icons/agent-pi.svg",
         }
+    }
+
+    /// Marca do agente pelo id público (`claude`, `codex`, `opencode`, `pi`).
+    ///
+    /// Aceita os apelidos que os hooks usam (`claude-code`, `claude_code`) e não inventa marca
+    /// para agente desconhecido: a lista cai no chip com a inicial.
+    #[must_use]
+    pub fn do_agente(nome: &str) -> Option<Self> {
+        Some(match nome {
+            "claude" | "claude-code" | "claude_code" => Self::Claude,
+            "codex" | "openai-codex" => Self::Codex,
+            "opencode" | "open-code" => Self::OpenCode,
+            "pi" | "pi-coding-agent" => Self::Pi,
+            _ => return None,
+        })
     }
 }
 
@@ -76,4 +103,29 @@ pub fn icon(name: IconName, size: f32, color: Rgba) -> impl IntoElement {
         .size(px(size))
         .text_color(color)
         .path(name.path())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IconName;
+    use gpui::AssetSource as _;
+
+    #[test]
+    fn marca_de_cada_agente_tem_asset() {
+        let assets = crate::assets::Assets;
+
+        for nome in ["claude", "codex", "opencode", "pi"] {
+            let icone = IconName::do_agente(nome).unwrap_or_else(|| panic!("{nome} sem marca"));
+            assert!(
+                assets.load(icone.path()).expect("listar").is_some(),
+                "{nome}: {} não está embutido",
+                icone.path()
+            );
+        }
+
+        assert!(
+            IconName::do_agente("hermes").is_none(),
+            "sem marca inventada"
+        );
+    }
 }

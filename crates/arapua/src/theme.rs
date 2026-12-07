@@ -35,6 +35,8 @@ pub struct Palette {
     pub warning: u32,
     /// Confirmação (log de sucesso, fps na meta).
     pub success: u32,
+    /// Aviso novo não lido (marca do agente com notificação pendente).
+    pub info: u32,
 }
 
 impl Palette {
@@ -54,6 +56,7 @@ impl Palette {
         danger: 0xE5484D,
         warning: 0xE5A50A,
         success: 0x46A758,
+        info: 0x4C8DFF,
     };
 
     /// Tema claro, com o âmbar escurecido para manter contraste no texto.
@@ -72,6 +75,7 @@ impl Palette {
         danger: 0xC42A2F,
         warning: 0x9A6A00,
         success: 0x2E7D42,
+        info: 0x1E5FBF,
     };
 }
 
@@ -118,6 +122,8 @@ pub const TERMINAL_LINE_RATIO: f32 = 1.4;
 pub const SIDEBAR_WIDTH: f32 = 260.0;
 /// Padding interno do terminal, em pixels (usado no desenho e no cálculo de colunas).
 pub const TERMINAL_PADDING: f32 = 8.0;
+/// Diâmetro da marca de agente e do ponto de não lida.
+pub const AGENT_BADGE_SIZE: f32 = 14.0;
 /// Largura mínima da sidebar.
 pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
 /// Largura máxima da sidebar.

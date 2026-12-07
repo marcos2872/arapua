@@ -95,18 +95,18 @@ Regras para o porte:
 ### 2.1 Estrutura de seções (ordem de renderização)
 
 1. **Pinned** (global, "hoist"): todas as linhas fixadas de todos os repositórios.
-2. **Active** (global, "hoist"): linhas que precisam de você (agente/notificação/script).
-3. **Seções de repositório** — uma por repositório git, na ordem manual (drag) ou
+2. **Seções de repositório** — uma por repositório git, na ordem manual (drag) ou
    alfabética (View → Sort).
-4. **Seções de pasta** — uma por repositório-pasta (linha única).
-5. **Repositórios com falha** — com cor de erro e ações (tentar de novo / remover).
-6. **Repositórios bloqueados pelo ambiente** — git quebrado (ex.: licença não aceita):
+3. **Seções de pasta** — uma por repositório-pasta (linha única).
+4. **Repositórios com falha** — com cor de erro e ações (tentar de novo / remover).
+5. **Repositórios bloqueados pelo ambiente** — git quebrado (ex.: licença não aceita):
    linha de aviso, não removível; o card inferior carrega o remédio.
-7. **Placeholder** (lista vazia).
+6. **Placeholder** (lista vazia).
 
-As seções 1 e 2 podem ser desligadas individualmente (`Group Pinned Rows`,
-`Group Active Rows` no menu View). Quando desligadas, as linhas permanecem na seção do
-seu repositório.
+A seção 1 pode ser desligada (`Group Pinned Rows` no menu View); desligada, as linhas
+fixadas permanecem na seção do seu repositório. **Não existe seção "ativas"**: a linha
+nunca é duplicada, e o que precisa de você aparece na própria linha (marca do agente,
+badge de script).
 
 ### 2.2 Header de repositório
 
@@ -138,12 +138,18 @@ seu repositório.
   `feature/tools/a`).
 - **Subtítulo**: nome do worktree; nas seções globais, `repo · host · trilha`
   (com o repo pintado na cor do repo).
-- **Badges (direita)**: grupo de avatares de agentes (até 3, com sobreposição),
-  pontos coloridos de scripts rodando, ponto laranja de notificação não lida,
-  contagem/hint de atalho `⌃n` para os 9 primeiros.
-- O ponto de não lida é também um **alvo de hover**: passar o mouse abre um popover com
-  as notificações não lidas daquela linha (abre no hover e fecha com atraso, para não
-  piscar; o clique alterna). Cada item tem os mesmos comandos do inspetor.
+- **Badges (direita)**: marcas dos agentes (até 3, uma por agente, com sobreposição),
+  pontos coloridos de scripts rodando, contagem/hint de atalho `⌃n` para os 9 primeiros.
+  **Não há ponto de não lida separado**: a notificação acende a marca do agente que a
+  emitiu.
+- **Cor da marca**: erro (vermelho) vence tudo; notificação não lida (azul) vence a
+  presença; senão trabalhando (âmbar), aguardando você (amarelo), ocioso/compactando
+  (cinza). O `OSC 7501` chega sem id de agente e não tem marca para colorir: só nesse caso
+  a linha mostra o ponto de não lida.
+- A marca é também o **alvo do popover**: o clique alterna o popover com as notificações
+  daquela worktree. Cada item tem os mesmos comandos do inspetor.
+- Entrar na superfície (trocar de aba, focar o painel) marca as notificações dela como lidas: o
+  azul de não lida volta à cor de presença sem precisar clicar na linha da sidebar.
 - Pontos de script com **mais de uma cor** ciclam entre as cores dos scripts rodando (com
   “reduzir movimento” ligado, viram um ponto estático).
 - **Indentação**: 14 px por nível de aninhamento de branch.
@@ -216,7 +222,8 @@ Cada card é dispensável e o "dispensado em" é persistido.
 - Progresso reportado pelo programa (`OSC 9;4`) pinta o indicador da aba: azul (indeterminado
   ou determinado), vermelho em erro, laranja em pausa; sem progresso, usa o tint ou
   `secondary`.
-- O badge do agente é o mesmo glifo da sidebar (marca do agente + estado).
+- O badge do agente é o mesmo glifo da sidebar (marca do agente + estado, com a cor de
+  não lida).
 - O `×` só aparece no hover/selecionada.
 - Cor de tint opcional (scripts, lifecycles).
 

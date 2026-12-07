@@ -25,6 +25,10 @@ pub struct Terminal {
     screen: Screen,
     /// Clipboard pedido pelo app (OSC 52), à espera da UI.
     clipboard: Option<String>,
+    /// Varredura dos escapes que não dependem de tela (sino, `OSC 9`, `3008`, `7501`, `133`).
+    scanner: sessions::osc::Scanner,
+    /// O que o scanner viu e a UI ainda não consumiu.
+    eventos: Vec<sessions::osc::Evento>,
 }
 
 impl Terminal {
@@ -34,6 +38,8 @@ impl Terminal {
             session: Session::spawn(cols, rows, cwd)?,
             screen: Screen::new(cols, rows)?,
             clipboard: None,
+            scanner: sessions::osc::Scanner::new(),
+            eventos: Vec::new(),
         })
     }
 
@@ -53,6 +59,8 @@ impl Terminal {
             session: Session::spawn_with(cols, rows, cwd, prefixo, envs)?,
             screen: Screen::new(cols, rows)?,
             clipboard: None,
+            scanner: sessions::osc::Scanner::new(),
+            eventos: Vec::new(),
         })
     }
 
@@ -164,6 +172,9 @@ impl Terminal {
                 break;
             };
             budget = budget.saturating_sub(bytes.len());
+            // Os mesmos bytes vão para o emulador e para o scanner: o `ghostty-vt` consome
+            // `3008`/`7501` sem expor o payload (`Event` só tem título, notificação e progresso).
+            self.eventos.extend(self.scanner.alimentar(&bytes));
             self.screen.feed(&bytes);
 
             // Resposta de query (DA, OSC 10/11, kitty, CPR) volta na hora para a PTY: é o que
@@ -190,6 +201,13 @@ impl Terminal {
     /// Título reportado pelo programa (OSC 0/2), se houver.
     pub fn title(&self) -> Option<String> {
         self.screen.title()
+    }
+
+    /// Drena o que o scanner viu: sino, `OSC 9`, `3008`, `7501` e `133`.
+    ///
+    /// Título e diretório não passam por aqui — quem cuida deles é o emulador.
+    pub fn take_eventos(&mut self) -> Vec<sessions::osc::Evento> {
+        std::mem::take(&mut self.eventos)
     }
 
     /// Mata o shell.
@@ -306,6 +324,35 @@ mod tests {
 
         // Sem comando novo, nada chega da PTY.
         assert!(!terminal.pump());
+    }
+
+    #[test]
+    fn scanner_ve_presenca_e_status_no_stream_vivo() {
+        let mut terminal = Terminal::spawn(80, 24, None).expect("abrir terminal");
+        terminal.write(b"printf '\\033]3008;start=claude-code;event=busy;pid=42\\007'\n");
+        terminal.write(b"printf '\\033]7501;blocked\\007'\n");
+
+        // O shell também fala no stream (título, diretório): guarda só os dois canais do teste.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut presenca = None;
+        let mut status = None;
+        while Instant::now() < deadline && (presenca.is_none() || status.is_none()) {
+            terminal.pump();
+            for evento in terminal.take_eventos() {
+                match evento {
+                    sessions::Evento::Presenca(corpo) => presenca = Some(corpo),
+                    sessions::Evento::Status(corpo) => status = Some(corpo),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        assert_eq!(
+            presenca.as_deref(),
+            Some("start=claude-code;event=busy;pid=42")
+        );
+        assert_eq!(status.as_deref(), Some("blocked"));
     }
 
     #[test]

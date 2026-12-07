@@ -100,12 +100,12 @@ zmx: ## instala o zmx empacotado em ~/.local/share/arapua/bin (sessões persiste
 
 deps: zmx ## confere as dependências de sistema do GPUI e o Zig do libghostty-vt
 	@missing=""; \
-	for p in wayland-client xkbcommon vulkan x11 fontconfig freetype2; do \
+	for p in wayland-client xkbcommon xkbcommon-x11 vulkan x11 fontconfig freetype2; do \
 		pkg-config --exists $$p || missing="$$missing $$p"; \
 	done; \
 	if ! zig version 2>/dev/null | grep -q '^0.17'; then \
 		printf 'zig 0.17.x não encontrado no PATH (a crate ghostty-vt compila o libghostty-vt).\n'; \
-		printf 'nesta máquina: ~/.local/opt/zig-x86_64-linux-0.17.1/zig, ligado em ~/.local/bin/zig\n'; \
+		printf 'baixe o tarball em https://ziglang.org/download/ e ligue `zig` no PATH\n'; \
 		exit 1; \
 	fi; \
 	if [ -z "$$missing" ]; then \

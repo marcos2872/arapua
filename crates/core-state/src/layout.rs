@@ -4,7 +4,10 @@
 //! lista de abas e a sua aba selecionada — não existe "lista de abas do worktree"
 //! (`specs/001-arapua/01-conceitos-e-arquitetura.md` §4).
 
-use crate::id::{PaneId, TabId, WorktreeId};
+use crate::{
+    agente::Agente,
+    id::{PaneId, TabId, WorktreeId},
+};
 use serde::{Deserialize, Serialize};
 
 /// Direção de um split.
@@ -37,6 +40,10 @@ pub struct Tab {
     /// Título exibido (custom > reportado > automático, ver `01` §4).
     #[serde(default)]
     pub title: String,
+    /// Agentes presentes nesta superfície, para o badge sobreviver ao relançamento
+    /// (`04` §2.3; eles só emitem `session_start` uma vez por processo).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<Agente>,
 }
 
 impl Tab {
@@ -45,6 +52,7 @@ impl Tab {
         Self {
             id,
             title: title.into(),
+            agents: Vec::new(),
         }
     }
 }
@@ -275,6 +283,39 @@ impl Layout {
         self.panes()
             .into_iter()
             .find(|pane| pane.tabs.iter().any(|tab| tab.id == id))
+    }
+
+    /// Descarta os registros de agente que não dá para verificar (`agente::sanear`).
+    ///
+    /// Layout gravado de worktree que não abriu no boot é regravado como veio; sem isso um badge
+    /// fantasma sem `pid` sobrevive para sempre no arquivo.
+    pub fn sanear_agentes(&mut self) {
+        match self {
+            Self::Pane(pane) => {
+                for tab in &mut pane.tabs {
+                    crate::agente::sanear(&mut tab.agents);
+                }
+            }
+            Self::Split(split) => {
+                split.first.sanear_agentes();
+                split.second.sanear_agentes();
+            }
+        }
+    }
+
+    /// Tira a presença de agente de todas as abas (o snapshot da demo não vai para o disco).
+    pub fn limpar_agentes(&mut self) {
+        match self {
+            Self::Pane(pane) => {
+                for tab in &mut pane.tabs {
+                    tab.agents.clear();
+                }
+            }
+            Self::Split(split) => {
+                split.first.limpar_agentes();
+                split.second.limpar_agentes();
+            }
+        }
     }
 
     /// Troca a folha `target` por um split com uma folha nova à direita/abaixo.

@@ -9,16 +9,19 @@
 
 use std::collections::HashMap;
 
+pub mod agente;
 mod event;
 mod id;
 mod layout;
 mod names;
+pub mod notificacoes;
 mod repo;
 
 pub use event::{Event, update};
 pub use id::{PaneId, RepoId, TabId, WorktreeId};
 pub use layout::{Axis, Direction, Layout, Pane, Restauracao, Split, Tab};
 pub use names::worktree_name;
+pub use notificacoes::{Notificacao, Notificacoes};
 pub use repo::{Bucket, RepoKind, Repository, Worktree, WorktreeEntry};
 
 /// Estado completo do app.
@@ -36,6 +39,8 @@ pub struct State {
     pub selected_worktree: Option<WorktreeId>,
     /// Último erro de integração, mostrado na barra de status.
     pub last_error: Option<String>,
+    /// Notificações do processo (não vão para o disco).
+    pub notificacoes: Notificacoes,
     next_id: u64,
 }
 
@@ -76,6 +81,27 @@ impl State {
             .iter_mut()
             .flat_map(|repo| repo.worktrees.iter_mut())
             .find(|worktree| worktree.id == id)
+    }
+
+    /// Worktree dona de uma aba (a ativa ou uma guardada).
+    #[must_use]
+    pub fn worktree_of_tab(&self, tab: TabId) -> Option<WorktreeId> {
+        if self.layout.pane_of_tab(tab).is_some() {
+            return self.selected_worktree;
+        }
+
+        self.layouts
+            .iter()
+            .find(|(_, layout)| layout.pane_of_tab(tab).is_some())
+            .map(|(worktree, _)| *worktree)
+    }
+
+    /// A aba ainda existe em algum layout.
+    #[must_use]
+    pub fn tem_aba(&self, tab: TabId) -> bool {
+        std::iter::once(&self.layout)
+            .chain(self.layouts.values())
+            .any(|layout| layout.pane_of_tab(tab).is_some())
     }
 
     /// Worktree e repositório dono, imutáveis.

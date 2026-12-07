@@ -5,8 +5,11 @@
 //! o `update` devolve `Command`s que o `Root` encaminha.
 
 use core_state::{
-    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, Restauracao,
-    State, TabId, WorktreeEntry, WorktreeId, update,
+    Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, Repository,
+    Restauracao, State, TabId, Worktree, WorktreeEntry, WorktreeId,
+    agente::{self, Presenca, Sinal},
+    notificacoes::Fonte,
+    update,
 };
 use std::{
     cell::RefCell,
@@ -20,9 +23,9 @@ use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, Styled,
-    Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
+    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, WeakEntity, Window,
+    WindowAppearance, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb, size,
 };
 
 mod controle;
@@ -30,9 +33,9 @@ mod controle;
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
-        CloseTab, CopySelection, GrowHeight, GrowWidth, NewTab, NextPane, NextTab, OpenSettings,
-        PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown,
-        SplitRight, ZoomIn, ZoomOut,
+        CloseTab, CopySelection, GrowHeight, GrowWidth, JumpToLatestUnread, NewTab, NextPane,
+        NextTab, OpenSettings, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight,
+        ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
@@ -41,11 +44,13 @@ use crate::{
     theme::{self, Palette},
     ui::{
         about::{AboutProps, about},
+        agent_badge,
         dialog::{DialogProps, dialog},
         icon::IconName,
         icon_button::{icon_button, icon_button_tinted, icon_button_with_hint},
         menu::{MenuAction, menu},
-        settings::{Section, SettingsAction, SettingsProps, settings_screen},
+        notifications as notificacoes_ui,
+        settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::status_bar,
         tab::tab,
@@ -84,6 +89,8 @@ const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
 const BLINK_INTERVAL_MS: u64 = 530;
 /// Teto de eventos de roda por gesto (um arrasto rápido não inunda o app).
 const MAX_WHEEL_STEPS: isize = 12;
+/// De quanto em quanto o sweep de liveness relê o `/proc` (FR-029).
+const LIVENESS_TICK: Duration = Duration::from_secs(30);
 
 /// View raiz da janela principal.
 pub struct Root {
@@ -179,6 +186,18 @@ pub struct Root {
     window: Option<gpui::AnyWindowHandle>,
     /// Deeplink recebido no boot (link aberto com o app fechado).
     pending_deeplink: Option<String>,
+    /// Worktree do popover de notificações aberto.
+    notificacoes_popover: Option<WorktreeId>,
+    /// Última varredura de liveness (o `/proc` não é lido a cada quadro).
+    ultima_varredura: Option<Instant>,
+    /// Sweep de boot rodando numa thread.
+    varredura: Option<std::sync::mpsc::Receiver<Vec<u32>>>,
+    /// Agentes nesta máquina e o estado de cada integração (tela de Ajustes).
+    agentes: Vec<AgentRow>,
+    /// A janela estava ativa no quadro anterior (voltar o foco revalida a presença).
+    janela_ativa: bool,
+    /// Presença da demo: não vai para o `state.json`.
+    demo_agentes: bool,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -233,6 +252,9 @@ impl Root {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (settings, warning) = Settings::load();
         let mut state = State::new();
+        state
+            .notificacoes
+            .definir_limite(settings.retention_limit());
         if let Some(warning) = warning {
             state.last_error = Some(warning);
         }
@@ -284,6 +306,12 @@ impl Root {
             control: None,
             window: None,
             pending_deeplink: controle::deeplink_pendente(),
+            notificacoes_popover: None,
+            ultima_varredura: None,
+            varredura: None,
+            agentes: linhas_de_agentes(),
+            janela_ativa: true,
+            demo_agentes: false,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -321,6 +349,11 @@ impl Root {
         }
         let mut restauracao = estado;
         restauracao.root = None;
+        // Layout de worktree que só aparece depois do git volta precisa passar pelo mesmo crivo:
+        // um registro sem `pid` restaurado seria badge fantasma para sempre.
+        for gravado in restauracao.worktrees.values_mut() {
+            gravado.layout.sanear_agentes();
+        }
         root.restauracao = Some(restauracao);
 
         // `ARAPUA_REPO` (atalho de dev) e `routes.json` (repositórios da última sessão).
@@ -428,6 +461,13 @@ impl Root {
                     capturing: None,
                 });
             }
+            Ok("agentes") => {
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Agentes,
+                    editing_path: false,
+                    capturing: None,
+                })
+            }
             Ok("terminal") => {
                 root.overlay = Some(Overlay::Settings {
                     section: Section::Terminal,
@@ -436,6 +476,12 @@ impl Root {
                 })
             }
             _ => {}
+        }
+
+        // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
+        if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
+            root.demo_agentes = true;
+            root.semear_demo_de_agentes(cx);
         }
 
         // Lê o que os shells escreveram e redesenha quando muda algo.
@@ -459,7 +505,9 @@ impl Root {
                         root.hibernate_if_due(cx);
                         let leu = root.drain_watchers(cx);
                         root.atender_controle(cx);
-                        if root.pump_terminals() || leu {
+                        root.liberar_notificacoes(cx);
+                        root.varrer_agentes(cx);
+                        if root.pump_terminals(cx) || leu {
                             cx.notify();
                         }
                     })
@@ -635,12 +683,22 @@ impl Root {
         }
     }
 
-    fn pump_terminals(&mut self) -> bool {
+    fn pump_terminals(&mut self, cx: &mut Context<Self>) -> bool {
         let inicio = std::time::Instant::now();
+        let mut eventos = Vec::new();
         let mudou = self
             .terminals
-            .values_mut()
-            .map(terminal::Terminal::pump)
+            .iter_mut()
+            .map(|(tab, terminal)| {
+                let mudou = terminal.pump();
+                eventos.extend(
+                    terminal
+                        .take_eventos()
+                        .into_iter()
+                        .map(|evento| (*tab, evento)),
+                );
+                mudou
+            })
             .fold(false, |changed, tick| changed | tick);
         self.t_pump = inicio.elapsed().as_secs_f32() * 1000.0;
 
@@ -648,7 +706,266 @@ impl Root {
         if mudou {
             self.last_activity = Some(std::time::Instant::now());
         }
+
+        for (tab, evento) in eventos {
+            self.sinal(TabId::from_raw(tab), evento, cx);
+        }
+
         mudou
+    }
+
+    /// Traduz o que o scanner viu num `Event` — o mesmo caminho para aba viva e aba dormente.
+    fn sinal(&mut self, tab: TabId, evento: sessions::Evento, cx: &mut Context<Self>) {
+        let agora = Instant::now();
+
+        match evento {
+            sessions::Evento::Titulo(titulo) => {
+                self.dispatch(Event::SetTabTitle { tab, title: titulo }, cx);
+            }
+            sessions::Evento::Diretorio(_) => {}
+            sessions::Evento::Sino => {
+                let silenciar = self.silenciar(tab);
+                self.dispatch(
+                    Event::Notificar {
+                        tab,
+                        titulo: "terminal apitou".to_owned(),
+                        corpo: String::new(),
+                        fonte: Fonte::Sino,
+                        silenciar,
+                        agora,
+                    },
+                    cx,
+                );
+            }
+            sessions::Evento::Notificacao(texto) => {
+                let silenciar = self.silenciar(tab);
+                self.dispatch(
+                    Event::Osc9 {
+                        tab,
+                        texto,
+                        silenciar,
+                        agora,
+                    },
+                    cx,
+                );
+            }
+            sessions::Evento::Presenca(corpo) => {
+                let Some(sinal) = agente::interpretar_3008(&corpo) else {
+                    return;
+                };
+
+                match sinal {
+                    Sinal::Notificacao {
+                        agente,
+                        titulo,
+                        corpo,
+                    } => {
+                        if !self.settings.rich_agent_notifications {
+                            return;
+                        }
+                        let silenciar = self.silenciar(tab);
+                        self.dispatch(
+                            Event::NotificacaoRica {
+                                tab,
+                                agente,
+                                titulo,
+                                corpo,
+                                silenciar,
+                                agora,
+                            },
+                            cx,
+                        );
+                    }
+                    Sinal::Presenca {
+                        agente,
+                        evento,
+                        pid,
+                        fim,
+                    } => {
+                        self.dispatch(
+                            Event::PresencaDeAgente {
+                                tab,
+                                agente,
+                                evento,
+                                pid,
+                                fim,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }
+            sessions::Evento::Status(corpo) => {
+                let Some(status) = agente::interpretar_7501(&corpo) else {
+                    return;
+                };
+                let silenciar = self.silenciar(tab);
+                self.dispatch(
+                    Event::StatusDePrograma {
+                        tab,
+                        status,
+                        silenciar,
+                    },
+                    cx,
+                );
+            }
+            sessions::Evento::FimDeComando(_) => {
+                self.dispatch(Event::AvisoDeComando { tab }, cx);
+            }
+        }
+    }
+
+    /// A notificação desta superfície deve ficar calada? (FR-033)
+    fn silenciar(&self, tab: TabId) -> bool {
+        if !self.settings.in_app_notifications {
+            return true;
+        }
+
+        self.settings.mute_notifications_for_active_surface && self.superficie_ativa(tab)
+    }
+
+    /// A superfície está focada e visível (sem camada modal por cima).
+    fn superficie_ativa(&self, tab: TabId) -> bool {
+        self.overlay.is_none() && self.focused_tab() == Some(tab)
+    }
+
+    /// Libera os `OSC 9` que terminaram de esperar o notify rico.
+    fn liberar_notificacoes(&mut self, cx: &mut Context<Self>) {
+        let agora = Instant::now();
+        if self
+            .state
+            .notificacoes
+            .proximo_vencimento()
+            .is_some_and(|vence| vence <= agora)
+        {
+            self.dispatch(Event::LiberarPendentes { agora }, cx);
+        }
+    }
+
+    /// Sweep de liveness: no boot numa thread (FR-030), depois a cada [`LIVENESS_TICK`].
+    fn varrer_agentes(&mut self, cx: &mut Context<Self>) {
+        // O que a thread do boot devolveu entra aqui, no laço de 8 ms.
+        if let Some(varredura) = &self.varredura
+            && let Ok(vivos) = varredura.try_recv()
+        {
+            self.varredura = None;
+            self.dispatch(Event::AgentesVivos { vivos }, cx);
+            return;
+        }
+
+        let agora = Instant::now();
+        let primeira = self.ultima_varredura.is_none();
+        if !primeira
+            && self
+                .ultima_varredura
+                .is_some_and(|quando| agora.duration_since(quando) < LIVENESS_TICK)
+        {
+            return;
+        }
+        let pids = self.pids_de_agentes();
+        // Sem pid não há o que verificar: a rodada não é consumida, tenta de novo no próximo quadro
+        // (senão um badge restaurado ficaria 30 s na tela depois do boot).
+        if pids.is_empty() || self.varredura.is_some() {
+            return;
+        }
+        self.ultima_varredura = Some(agora);
+
+        // No boot o `/proc` é lido fora da thread de UI; o tick seguinte são poucos `stat`.
+        if primeira {
+            let (envio, recepcao) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                envio.send(vivos_entre(&pids)).ok();
+            });
+            self.varredura = Some(recepcao);
+            return;
+        }
+
+        self.dispatch(
+            Event::AgentesVivos {
+                vivos: vivos_entre(&pids),
+            },
+            cx,
+        );
+    }
+
+    /// Todos os pids de agente conhecidos (ativos e guardados).
+    fn pids_de_agentes(&self) -> Vec<u32> {
+        let mut pids: Vec<u32> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(|layout| layout.panes().into_iter().flat_map(|pane| pane.tabs.iter()))
+            .flat_map(|tab| tab.agents.iter())
+            .flat_map(|agente| agente.pids.iter().copied())
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        pids
+    }
+
+    /// Três agentes e duas não lidas de mentira (screenshot sem agente real).
+    fn semear_demo_de_agentes(&mut self, cx: &mut Context<Self>) {
+        let Some(worktree) = self.state.selected_worktree else {
+            return;
+        };
+        let Some(pane) = self.state.layout.panes().first().map(|pane| pane.id) else {
+            return;
+        };
+
+        // Sem aba na tela não há onde pendurar o badge: abre uma.
+        if self
+            .state
+            .layout
+            .pane(pane)
+            .and_then(|pane| pane.selected)
+            .is_none()
+        {
+            self.dispatch(Event::NewTab(pane), cx);
+        }
+
+        let Some(tab) = self.state.layout.pane(pane).and_then(|pane| pane.selected) else {
+            return;
+        };
+        let _ = worktree;
+
+        let agora = Instant::now();
+        for (id, estado) in [
+            ("claude-code", Presenca::Trabalhando),
+            ("codex", Presenca::Aguardando),
+            ("pi", Presenca::Erro),
+        ] {
+            self.dispatch(
+                Event::PresencaDeAgente {
+                    tab,
+                    agente: id.to_owned(),
+                    evento: match estado {
+                        Presenca::Trabalhando => agente::EventoPresenca::Busy,
+                        Presenca::Aguardando => agente::EventoPresenca::AwaitingInput,
+                        _ => agente::EventoPresenca::Error,
+                    },
+                    pid: None,
+                    fim: false,
+                },
+                cx,
+            );
+        }
+
+        for (agente, corpo) in [
+            ("pi", "arrumei o teste do parser"),
+            ("claude-code", "3 testes quebrados"),
+        ] {
+            self.dispatch(
+                Event::NotificacaoRica {
+                    tab,
+                    agente: agente.to_owned(),
+                    titulo: String::new(),
+                    corpo: corpo.to_owned(),
+                    silenciar: false,
+                    agora,
+                },
+                cx,
+            );
+        }
+
+        self.notificacoes_popover = Some(worktree);
     }
 
     /// Atualiza o contexto da barra de título com a worktree selecionada.
@@ -856,7 +1173,7 @@ impl Root {
         cx.notify();
     }
 
-    /// Título, sino e notificação das abas hibernadas.
+    /// Título, sino, presença e notificação das abas hibernadas — o mesmo caminho da aba viva.
     fn drain_watchers(&mut self, cx: &mut Context<Self>) -> bool {
         let mut eventos = Vec::new();
         for (tab, watcher) in &self.watchers {
@@ -865,31 +1182,9 @@ impl Root {
             }
         }
 
-        let mut leu = false;
+        let leu = !eventos.is_empty();
         for (tab, evento) in eventos {
-            match evento {
-                sessions::Evento::Titulo(titulo) => {
-                    self.dispatch(
-                        Event::SetTabTitle {
-                            tab: TabId::from_raw(tab),
-                            title: titulo,
-                        },
-                        cx,
-                    );
-                    leu = true;
-                }
-                sessions::Evento::Notificacao(mensagem) => {
-                    crate::log_info!("aba {tab} notificou: {mensagem}");
-                    leu = true;
-                }
-                sessions::Evento::Sino => {
-                    crate::log_info!("aba {tab} apitou");
-                    leu = true;
-                }
-                sessions::Evento::Diretorio(_)
-                | sessions::Evento::Presenca(_)
-                | sessions::Evento::FimDeComando(_) => {}
-            }
+            self.sinal(TabId::from_raw(tab), evento, cx);
         }
 
         leu
@@ -1292,6 +1587,17 @@ impl Root {
         }
 
         estado.worktrees = worktrees;
+
+        // Agente de mentira não vira badge fantasma no próximo boot.
+        if self.demo_agentes {
+            for gravado in estado.worktrees.values_mut() {
+                gravado.layout.limpar_agentes();
+            }
+            if let Some(raiz) = &mut estado.root {
+                raiz.layout.limpar_agentes();
+            }
+        }
+
         estado
     }
 
@@ -1538,6 +1844,16 @@ impl Root {
     fn on_previous_pane(&mut self, _: &PreviousPane, _: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Event::CycleFocus(Direction::Previous), cx);
     }
+
+    fn on_jump_to_latest_unread(
+        &mut self,
+        _: &JumpToLatestUnread,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.notificacoes_popover = None;
+        self.dispatch(Event::IrParaNaoLida, cx);
+    }
 }
 
 impl Drop for Root {
@@ -1561,6 +1877,13 @@ impl Render for Root {
         // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
         self.cell = cell_metrics(window, self.font_size);
         self.appearance = window.appearance();
+
+        // Voltou o foco: os agentes podem ter morrido enquanto a janela estava atrás.
+        let ativa = window.is_window_active();
+        if ativa && !self.janela_ativa {
+            self.ultima_varredura = None;
+        }
+        self.janela_ativa = ativa;
         // A UI inteira é dimensionada em `rem` (text_sm, text_xs…): uma linha muda a escala.
         window.set_rem_size(px(self.settings.app_font_size));
         let palette = *self.palette();
@@ -1603,6 +1926,7 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_zoom_out))
             .on_action(cx.listener(Self::on_copy_selection))
             .on_action(cx.listener(Self::on_paste_clipboard))
+            .on_action(cx.listener(Self::on_jump_to_latest_unread))
             .child(title_bar(
                 &palette,
                 props,
@@ -1668,6 +1992,12 @@ impl Root {
     fn overlay_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let palette = *self.palette();
 
+        if self.overlay.is_none()
+            && let Some(worktree) = self.notificacoes_popover
+        {
+            return self.notificacoes_popover_element(worktree, &palette, cx);
+        }
+
         match self.overlay.as_ref()? {
             Overlay::Menu => {
                 let weak = cx.weak_entity();
@@ -1707,6 +2037,69 @@ impl Root {
             Overlay::Settings { .. } => None,
             Overlay::Confirm(dialog) => self.confirm_element(dialog, &palette, cx),
         }
+    }
+
+    /// Popover com as notificações de uma worktree (`02` §2.3).
+    fn notificacoes_popover_element(
+        &self,
+        worktree: WorktreeId,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let itens: Vec<notificacoes_ui::Item> = self
+            .state
+            .notificacoes
+            .da_worktree(worktree)
+            .into_iter()
+            .map(|item| notificacoes_ui::Item {
+                id: item.id,
+                agente: item.agente.clone(),
+                titulo: item.titulo.clone(),
+                corpo: item.corpo.clone(),
+                quando: hora_relativa(item.quando),
+                lida: item.lida,
+            })
+            .collect();
+
+        let nao_lidas = self.state.notificacoes.nao_lidas(Some(worktree));
+        let fraco = cx.weak_entity();
+
+        Some(
+            notificacoes_ui::popover(
+                palette,
+                self.sidebar_width,
+                &itens,
+                nao_lidas,
+                {
+                    let fraco = fraco.clone();
+                    move |id, _, cx| {
+                        fraco
+                            .update(cx, |root, cx| {
+                                root.notificacoes_popover = None;
+                                root.dispatch(Event::AbrirNotificacao(id), cx);
+                            })
+                            .ok();
+                    }
+                },
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.dispatch(
+                        Event::MarcarNotificacoesLidas {
+                            worktree: Some(worktree),
+                        },
+                        cx,
+                    );
+                }),
+                move |_, cx| {
+                    fraco
+                        .update(cx, |root, cx| {
+                            root.notificacoes_popover = None;
+                            cx.notify();
+                        })
+                        .ok();
+                },
+            )
+            .into_any_element(),
+        )
     }
 
     /// Cartão de confirmação (apagar worktree, remover repositório, nome da branch).
@@ -1998,7 +2391,32 @@ impl Root {
                 self.save_settings();
                 self.end_capture(cx);
             }
+            SettingsAction::InstalarAgente(nome) => {
+                if let Err(erro) = crate::agente::instalar_agente(nome) {
+                    self.state.last_error = Some(erro);
+                } else {
+                    crate::log_info!("integração do {nome} instalada");
+                }
+                self.recarregar_agentes(cx);
+            }
+            SettingsAction::RemoverAgente(nome) => {
+                if let Err(erro) = crate::agente::remover_agente(nome) {
+                    self.state.last_error = Some(erro);
+                } else {
+                    crate::log_info!("integração do {nome} removida");
+                }
+                self.recarregar_agentes(cx);
+            }
+            SettingsAction::RecarregarAgentes => {
+                self.recarregar_agentes(cx);
+            }
         }
+    }
+
+    /// Relê o disco: quais agentes existem e o que já está instalado.
+    fn recarregar_agentes(&mut self, cx: &mut Context<Self>) {
+        self.agentes = linhas_de_agentes();
+        cx.notify();
     }
 
     /// A tela de Configurações com o estado atual.
@@ -2030,6 +2448,7 @@ impl Root {
                 log_scroll: &self.log_scroll,
                 shortcuts: &self.settings.shortcuts,
                 capturing,
+                agentes: &self.agentes,
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -2236,90 +2655,7 @@ impl Root {
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    let id = worktree.id;
-                    let pinned = worktree.pinned;
-                    let archived = worktree.archived;
-                    let selected = self.state.selected_worktree == Some(id);
-
-                    let pin_button = if pinned {
-                        icon_button_tinted(
-                            &palette,
-                            gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
-                            IconName::Pin,
-                            rgb(palette.accent),
-                            cx.listener(move |this, _, _, cx| {
-                                this.dispatch(Event::TogglePin(id), cx);
-                            }),
-                        )
-                    } else {
-                        icon_button(
-                            &palette,
-                            gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
-                            IconName::Pin,
-                            cx.listener(move |this, _, _, cx| {
-                                this.dispatch(Event::TogglePin(id), cx);
-                            }),
-                        )
-                    };
-
-                    // Arquivada mostra a ação contrária (desarquivar).
-                    let archive_icon = if archived {
-                        IconName::Restore
-                    } else {
-                        IconName::Archive
-                    };
-
-                    let actions = vec![
-                        pin_button.into_any_element(),
-                        icon_button(
-                            &palette,
-                            gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
-                            archive_icon,
-                            cx.listener(move |this, _, _, cx| {
-                                this.dispatch(
-                                    Event::SetArchived {
-                                        worktree: id,
-                                        archived: !archived,
-                                    },
-                                    cx,
-                                );
-                            }),
-                        )
-                        .into_any_element(),
-                        icon_button(
-                            &palette,
-                            gpui::ElementId::Name(format!("worktree-delete-{}", id.get()).into()),
-                            IconName::Trash,
-                            cx.listener(move |this, _, _, cx| this.ask_delete(id, cx)),
-                        )
-                        .into_any_element(),
-                    ];
-
-                    let detail = match repository.kind {
-                        RepoKind::Folder => "pasta".to_owned(),
-                        RepoKind::Git => worktree.detail(),
-                    };
-
-                    let detail = if archived {
-                        format!("{detail} · arquivada")
-                    } else {
-                        detail
-                    };
-
-                    sections.push(
-                        sidebar::row(
-                            &palette,
-                            id.get(),
-                            worktree.name.clone(),
-                            detail,
-                            selected,
-                            actions,
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.dispatch(Event::SelectWorktree(id), cx);
-                            }),
-                        )
-                        .into_any_element(),
-                    );
+                    sections.push(self.worktree_row(&palette, repository, worktree, cx));
                 }
             }
         }
@@ -2331,6 +2667,161 @@ impl Root {
             sections,
         )
         .into_any_element()
+    }
+
+    /// Linha de worktree com as marcas dos agentes.
+    fn worktree_row(
+        &self,
+        palette: &Palette,
+        repository: &Repository,
+        worktree: &Worktree,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = worktree.id;
+        let pinned = worktree.pinned;
+        let archived = worktree.archived;
+        let selected = self.state.selected_worktree == Some(id);
+        let chave = id.get().to_string();
+
+        let mut actions: Vec<AnyElement> = Vec::new();
+
+        if self.settings.agent_presence_badges {
+            // Um badge por agente (o mesmo agente em duas abas não vira dois chips).
+            let agentes: Vec<&core_state::agente::Agente> = self
+                .layout_da_worktree(id)
+                .map(|layout| {
+                    core_state::agente::resumo(
+                        layout
+                            .panes()
+                            .into_iter()
+                            .flat_map(|pane| pane.tabs.iter())
+                            .flat_map(|tab| tab.agents.iter()),
+                    )
+                    .into_iter()
+                    .take(3)
+                    .collect()
+                })
+                .unwrap_or_default();
+
+            // A marca carrega o aviso da notificação (cor de não lida) e abre o popover dela:
+            // não existe ponto separado na linha (`02` §2.3).
+            for agente in &agentes {
+                let nao_lidas = self.state.notificacoes.nao_lidas_do_agente(id, &agente.id);
+                actions.push(
+                    agent_badge::marca(palette, chave.clone(), agente, nao_lidas > 0)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.notificacoes_popover =
+                                (this.notificacoes_popover != Some(id)).then_some(id);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+
+        // Notificação sem agente (sino, `OSC 9`, status de programa) não tem marca para colorir.
+        // shortcut: com agente na linha ela fica só no sino, até o sino virar o alvo dela.
+        let nao_lidas = self.state.notificacoes.nao_lidas(Some(id));
+        if nao_lidas > 0 && !self.settings.agent_presence_badges {
+            actions.push(
+                notificacoes_ui::ponto(
+                    palette,
+                    chave.clone(),
+                    nao_lidas,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.notificacoes_popover =
+                            (this.notificacoes_popover != Some(id)).then_some(id);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+
+        actions.push(
+            icon_button_tinted(
+                palette,
+                gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
+                IconName::Pin,
+                rgb(if pinned {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    this.dispatch(Event::TogglePin(id), cx);
+                }),
+            )
+            .into_any_element(),
+        );
+
+        // Arquivada mostra a ação contrária (desarquivar).
+        let archive_icon = if archived {
+            IconName::Restore
+        } else {
+            IconName::Archive
+        };
+
+        actions.push(
+            icon_button(
+                palette,
+                gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
+                archive_icon,
+                cx.listener(move |this, _, _, cx| {
+                    this.dispatch(
+                        Event::SetArchived {
+                            worktree: id,
+                            archived: !archived,
+                        },
+                        cx,
+                    );
+                }),
+            )
+            .into_any_element(),
+        );
+
+        actions.push(
+            icon_button(
+                palette,
+                gpui::ElementId::Name(format!("worktree-delete-{}", id.get()).into()),
+                IconName::Trash,
+                cx.listener(move |this, _, _, cx| this.ask_delete(id, cx)),
+            )
+            .into_any_element(),
+        );
+
+        let detail = match repository.kind {
+            RepoKind::Folder => "pasta".to_owned(),
+            RepoKind::Git => worktree.detail(),
+        };
+
+        let detail = if archived {
+            format!("{detail} · arquivada")
+        } else {
+            detail
+        };
+
+        sidebar::row(
+            palette,
+            format!("worktree-row-{}", id.get()),
+            worktree.name.clone(),
+            detail,
+            selected,
+            actions,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.dispatch(Event::SelectWorktree(id), cx);
+            }),
+        )
+        .into_any_element()
+    }
+
+    /// Layout de uma worktree (a ativa mora no `State::layout`).
+    fn layout_da_worktree(&self, id: WorktreeId) -> Option<&Layout> {
+        if Some(id) == self.state.selected_worktree {
+            return Some(&self.state.layout);
+        }
+
+        self.state.layouts.get(&id)
     }
 
     /// Abre o seletor de diretórios e adiciona o que for escolhido.
@@ -2433,12 +2924,51 @@ impl Root {
         let mut tabs = Vec::new();
         for item in &pane.tabs {
             let id: TabId = item.id;
+            let selecionada = pane.selected == Some(id);
+
+            // Marca do agente da aba (o mesmo glifo da sidebar, `02` §3.2).
+            let badge =
+                (self.settings.agent_presence_badges && !item.agents.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .children(
+                            item.agents
+                                .iter()
+                                .take(3)
+                                .map(|agente| {
+                                    let nao_lidas =
+                                        self.state.notificacoes.nao_lidas_da_aba(id, &agente.id);
+                                    agent_badge::marca(
+                                        &palette,
+                                        format!("aba-{}", id.get()),
+                                        agente,
+                                        nao_lidas > 0,
+                                    )
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                        .into_any_element()
+                });
+
+            let titulo = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(SharedString::from(item.title.clone()))
+                .children(badge);
+
             tabs.push(tab(
                 &palette,
                 id.get(),
-                item.title.clone(),
+                titulo,
                 format!("fechar aba ({})", shortcuts.chord(Shortcut::CloseTab)),
-                pane.selected == Some(id),
+                selecionada,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.dispatch(Event::SelectTab(id), cx);
                 }),
@@ -3106,6 +3636,41 @@ fn proxima_gravacao(agora: Instant, primeiro: Instant) -> Instant {
 }
 
 /// Caminhos dos repositórios abertos, na ordem da sidebar.
+/// As linhas da seção `agentes` da tela de Ajustes.
+fn linhas_de_agentes() -> Vec<AgentRow> {
+    crate::agente::situacoes()
+        .into_iter()
+        .map(|situacao| AgentRow {
+            nome: situacao.nome,
+            mecanismo: situacao.mecanismo,
+            estado: situacao.estado_nome(),
+            instalado: situacao.instalado(),
+            arquivo: situacao.arquivo,
+            presente: situacao.presente,
+        })
+        .collect()
+}
+
+/// Hora relativa curta para a lista de notificações.
+fn hora_relativa(quando: Instant) -> String {
+    let segundos = quando.elapsed().as_secs();
+
+    match segundos {
+        0..=59 => "agora".to_owned(),
+        60..=3599 => format!("{} min", segundos / 60),
+        3600..=86_399 => format!("{} h", segundos / 3600),
+        _ => format!("{} d", segundos / 86_400),
+    }
+}
+
+/// Os pids da lista que ainda existem (`/proc`, sem `libc`).
+fn vivos_entre(pids: &[u32]) -> Vec<u32> {
+    pids.iter()
+        .copied()
+        .filter(|pid| control::socket::processo_vivo(*pid))
+        .collect()
+}
+
 fn caminhos_dos_repositorios(state: &State) -> Vec<PathBuf> {
     state
         .repositories

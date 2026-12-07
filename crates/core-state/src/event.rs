@@ -1,11 +1,14 @@
 //! Eventos e o `update` puro.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::{
     Command, State,
+    agente::{self, EventoPresenca, Presenca, Status},
     id::{PaneId, RepoId, TabId, WorktreeId},
-    layout::{Axis, Direction, Restauracao},
+    layout::{Axis, Direction, Layout, Restauracao, Tab},
+    notificacoes::{Fonte, Notificacao, osc9_e_conemu},
     repo::{RepoKind, Repository, Worktree, WorktreeEntry},
 };
 
@@ -87,6 +90,95 @@ pub enum Event {
     ReloadWorktrees,
     /// Tira o repositório do app (unlink). Nada acontece no disco.
     RemoveRepository(RepoId),
+    /// Presença de agente vinda do `OSC 3008` (`03` §5.2).
+    PresencaDeAgente {
+        /// Superfície que recebeu o sinal.
+        tab: TabId,
+        /// Id do agente.
+        agente: String,
+        /// Evento reportado.
+        evento: EventoPresenca,
+        /// Pid do agente, quando o hook rodou no mesmo host.
+        pid: Option<u32>,
+        /// `end=` no fio: o agente saiu.
+        fim: bool,
+    },
+    /// Status de programa vindo do `OSC 7501`.
+    StatusDePrograma {
+        /// Superfície que recebeu o sinal.
+        tab: TabId,
+        /// Estado reportado.
+        status: Status,
+        /// A superfície está focada e visível: atualiza o badge e não notifica (FR-033).
+        silenciar: bool,
+    },
+    /// `OSC 133`: o shell terminou o comando; encerra `working`/`blocked` do `7501`.
+    AvisoDeComando {
+        /// Superfície que recebeu o sinal.
+        tab: TabId,
+    },
+    /// Resultado do sweep de liveness: os pids que existem.
+    AgentesVivos {
+        /// Pids vivos do sistema.
+        vivos: Vec<u32>,
+    },
+    /// Notificação direta (sino).
+    Notificar {
+        /// Superfície que emitiu.
+        tab: TabId,
+        /// Título.
+        titulo: String,
+        /// Corpo.
+        corpo: String,
+        /// Canal.
+        fonte: Fonte,
+        /// A superfície está focada e visível: não entra no histórico (FR-033).
+        silenciar: bool,
+        /// Relógio de quem chamou.
+        agora: Instant,
+    },
+    /// `OSC 9` do programa: fica segurado esperando o notify rico do mesmo evento.
+    Osc9 {
+        /// Superfície que emitiu.
+        tab: TabId,
+        /// Texto do programa.
+        texto: String,
+        /// A superfície está focada e visível: não entra no histórico (FR-033).
+        silenciar: bool,
+        /// Relógio de quem chamou.
+        agora: Instant,
+    },
+    /// Notify rico (`OSC 3008` com `kind=notify`).
+    NotificacaoRica {
+        /// Superfície que emitiu.
+        tab: TabId,
+        /// Agente que notificou (vai como marca na lista).
+        agente: String,
+        /// Título.
+        titulo: String,
+        /// Corpo.
+        corpo: String,
+        /// A superfície está focada e visível: não entra no histórico (FR-033).
+        silenciar: bool,
+        /// Relógio de quem chamou.
+        agora: Instant,
+    },
+    /// Os `OSC 9` segurados que já venceram.
+    LiberarPendentes {
+        /// Relógio de quem chamou.
+        agora: Instant,
+    },
+    /// Marca notificações como lidas (`None` = todas).
+    MarcarNotificacoesLidas {
+        /// Worktree filtrada.
+        worktree: Option<WorktreeId>,
+    },
+    /// Tira uma notificação do histórico.
+    RemoverNotificacao(u64),
+    /// Vai para a notificação não lida mais recente (FR-034).
+    IrParaNaoLida,
+    /// Vai para a superfície de uma notificação (clique no popover).
+    AbrirNotificacao(u64),
 }
 
 /// Aplica um evento e devolve os comandos de I/O a executar.
@@ -117,6 +209,8 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             }
         }
         Event::CloseTab(tab) => {
+            state.notificacoes.remover_aba(tab);
+
             let Some(pane_id) = state
                 .layout
                 .panes()
@@ -165,7 +259,14 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             {
                 pane.selected = Some(tab);
                 state.focused = Some(pane.id);
+                agente::reconhecer(
+                    pane.tabs
+                        .iter_mut()
+                        .flat_map(|tab_it| tab_it.agents.iter_mut()),
+                );
             }
+
+            entrar_na_superficie(state, tab);
         }
         Event::SplitPane(target, axis) => {
             let pane_id = state.new_pane_id();
@@ -177,8 +278,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             }
         }
         Event::FocusPane(pane) => {
-            if state.layout.pane(pane).is_some() {
+            if let Some(painel) = state.layout.pane(pane) {
                 state.focused = Some(pane);
+                if let Some(tab) = painel.selected {
+                    entrar_na_superficie(state, tab);
+                }
             }
         }
         Event::OpenRepository { path, kind } => {
@@ -285,6 +389,8 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             state.last_error = Some(message);
         }
         Event::DeleteWorktree(id) => {
+            state.notificacoes.remover_worktree(id);
+
             let Some((root, path, branch, kind)) =
                 state.worktree_location(id).map(|(repo, worktree)| {
                     (
@@ -333,6 +439,19 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
 
             if exists {
                 state.select_worktree(id);
+                para_cada_aba(&mut state.layout, &mut |tab| {
+                    agente::reconhecer(tab.agents.iter_mut());
+                });
+                // As abas visíveis da worktree nova já estão na tela: as notificações delas também.
+                let visiveis: Vec<TabId> = state
+                    .layout
+                    .panes()
+                    .into_iter()
+                    .filter_map(|pane| pane.selected)
+                    .collect();
+                for tab in visiveis {
+                    entrar_na_superficie(state, tab);
+                }
             }
         }
         Event::SetTabTitle { tab, title } => {
@@ -369,6 +488,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             } else {
                 let mut layout = restauracao.layout;
                 layout.normalizar();
+                layout.sanear_agentes();
                 let maior = layout.maior_id();
                 let foco = restauracao
                     .foco
@@ -400,6 +520,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         }
         Event::CycleTab(direction) => {
             let focused = state.focused;
+            let mut escolhida = None;
             if let Some(pane) = focused.and_then(|id| state.layout.pane_mut(id))
                 && pane.tabs.len() > 1
             {
@@ -409,6 +530,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                     Direction::Previous => (current + pane.tabs.len() - 1) % pane.tabs.len(),
                 };
                 pane.selected = Some(pane.tabs[next].id);
+                escolhida = pane.selected;
+            }
+
+            if let Some(tab) = escolhida {
+                entrar_na_superficie(state, tab);
             }
         }
         Event::CycleFocus(direction) => {
@@ -420,6 +546,139 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 && let Some(next) = state.layout.cycle_pane(from, direction)
             {
                 state.focused = Some(next);
+                if let Some(tab) = state.layout.pane(next).and_then(|pane| pane.selected) {
+                    entrar_na_superficie(state, tab);
+                }
+            }
+        }
+        Event::PresencaDeAgente {
+            tab,
+            agente: id,
+            evento,
+            pid,
+            fim,
+        } => {
+            let sinal = agente::Sinal::Presenca {
+                agente: id,
+                evento,
+                pid,
+                fim,
+            };
+
+            if let Some(alvo) = tab_mut(state, tab) {
+                agente::aplicar(&mut alvo.agents, &sinal);
+            }
+        }
+        Event::StatusDePrograma {
+            tab,
+            status,
+            silenciar,
+        } => {
+            let Some(alvo) = tab_mut(state, tab) else {
+                return Vec::new();
+            };
+
+            let Some(estado) = agente::aplicar_status(&mut alvo.agents, status) else {
+                return Vec::new();
+            };
+
+            if silenciar {
+                return Vec::new();
+            }
+
+            let agora = Instant::now();
+            if !state.notificacoes.liberar_7501(tab, agora) {
+                return Vec::new();
+            }
+
+            let (titulo, corpo) = mensagem_do_status(estado);
+            notificar(state, tab, None, titulo, corpo, Fonte::Presenca, agora);
+        }
+        Event::AvisoDeComando { tab } => {
+            if let Some(alvo) = tab_mut(state, tab) {
+                agente::aplicar_status(&mut alvo.agents, Status::Limpar);
+            }
+        }
+        Event::AgentesVivos { vivos } => {
+            for layout in std::iter::once(&mut state.layout).chain(state.layouts.values_mut()) {
+                para_cada_aba(layout, &mut |tab| {
+                    agente::varrer(&mut tab.agents, |pid| vivos.contains(&pid));
+                });
+            }
+        }
+        Event::Notificar {
+            tab,
+            titulo,
+            corpo,
+            fonte,
+            silenciar,
+            agora,
+        } => {
+            if silenciar {
+                return Vec::new();
+            }
+
+            notificar(state, tab, None, &titulo, &corpo, fonte, agora);
+        }
+        Event::Osc9 {
+            tab,
+            texto,
+            silenciar,
+            agora,
+        } => {
+            if silenciar || texto.trim().is_empty() || osc9_e_conemu(&texto) {
+                return Vec::new();
+            }
+
+            state.notificacoes.segurar_osc9(tab, texto, agora);
+        }
+        Event::NotificacaoRica {
+            tab,
+            agente,
+            titulo,
+            corpo,
+            silenciar,
+            agora,
+        } => {
+            if !silenciar {
+                state.notificacoes.rica(tab, agora);
+                let titulo = agente::titulo_da_notificacao(&agente, &titulo);
+                notificar(
+                    state,
+                    tab,
+                    Some(&agente),
+                    &titulo,
+                    &corpo,
+                    Fonte::Rico,
+                    agora,
+                );
+            }
+        }
+        Event::LiberarPendentes { agora } => {
+            for (tab, texto) in state.notificacoes.vencidas(agora) {
+                notificar(state, tab, None, &texto, "", Fonte::Osc9, agora);
+            }
+        }
+        Event::MarcarNotificacoesLidas { worktree } => {
+            state.notificacoes.marcar_lidas(worktree);
+        }
+        Event::RemoverNotificacao(id) => {
+            state.notificacoes.remover(id);
+        }
+        Event::IrParaNaoLida => {
+            if let Some(alvo) = state.notificacoes.ultima_nao_lida().cloned() {
+                ir_para(state, &alvo);
+            }
+        }
+        Event::AbrirNotificacao(id) => {
+            if let Some(alvo) = state
+                .notificacoes
+                .itens()
+                .iter()
+                .find(|item| item.id == id)
+                .cloned()
+            {
+                ir_para(state, &alvo);
             }
         }
     }
@@ -427,8 +686,113 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
     Vec::new()
 }
 
+/// Notificação numa superfície, com a worktree resolvida na hora do evento.
+fn notificar(
+    state: &mut State,
+    tab: TabId,
+    agente: Option<&str>,
+    titulo: &str,
+    corpo: &str,
+    fonte: Fonte,
+    agora: Instant,
+) {
+    let worktree = state.worktree_of_tab(tab);
+    state
+        .notificacoes
+        .inserir(tab, worktree, agente, titulo, corpo, fonte, agora);
+}
+
+/// Título e corpo de uma notificação derivada de `OSC 7501` (`03` §6.2).
+fn mensagem_do_status(estado: Presenca) -> (&'static str, &'static str) {
+    match estado {
+        Presenca::Aguardando => ("aguardando você", "o programa está esperando uma resposta"),
+        Presenca::Erro => ("programa com erro", "o último comando falhou"),
+        _ => ("programa terminou", ""),
+    }
+}
+
+/// Seleciona a worktree e a aba de uma notificação.
+fn ir_para(state: &mut State, alvo: &Notificacao) {
+    if !state.tem_aba(alvo.tab) {
+        state.last_error = Some("a superfície daquela notificação não existe mais".to_owned());
+        return;
+    }
+
+    if let Some(worktree) = alvo.worktree {
+        state.select_worktree(worktree);
+    }
+
+    let foco = state.layout.panes().into_iter().find_map(|pane| {
+        pane.tabs
+            .iter()
+            .any(|tab| tab.id == alvo.tab)
+            .then_some(pane.id)
+    });
+
+    if let Some(pane) = foco {
+        if let Some(painel) = state.layout.pane_mut(pane) {
+            painel.selected = Some(alvo.tab);
+            for tab in &mut painel.tabs {
+                if tab.id == alvo.tab {
+                    agente::reconhecer(tab.agents.iter_mut());
+                }
+            }
+        }
+        state.focused = Some(pane);
+    }
+
+    state.notificacoes.marcar_lida(alvo.id);
+}
+
+/// Aba pelo id, em qualquer layout.
+fn tab_mut(state: &mut State, id: TabId) -> Option<&mut Tab> {
+    for layout in std::iter::once(&mut state.layout).chain(state.layouts.values_mut()) {
+        let foco = layout
+            .panes()
+            .into_iter()
+            .find_map(|pane| pane.tabs.iter().any(|tab| tab.id == id).then_some(pane.id));
+
+        if let Some(pane) = foco {
+            return layout
+                .pane_mut(pane)
+                .and_then(|pane| pane.tabs.iter_mut().find(|tab| tab.id == id));
+        }
+    }
+
+    None
+}
+
+/// A superfície foi para a tela (aba escolhida, painel focado, worktree selecionada): o que ela
+/// notificou já foi visto, então a marca dela volta à cor de presença.
+///
+/// Não basta a worktree estar selecionada: trocar de aba também é entrar na superfície (FR-026).
+fn entrar_na_superficie(state: &mut State, tab: TabId) {
+    state.notificacoes.marcar_lida_de_aba(tab);
+}
+
+/// Percorre todas as abas de um layout, inclusive as de painel vazio.
+fn para_cada_aba(layout: &mut Layout, aplicar: &mut impl FnMut(&mut Tab)) {
+    match layout {
+        Layout::Pane(pane) => {
+            for tab in &mut pane.tabs {
+                aplicar(tab);
+            }
+        }
+        Layout::Split(split) => {
+            para_cada_aba(&mut split.first, aplicar);
+            para_cada_aba(&mut split.second, aplicar);
+        }
+    }
+}
+
 /// Tira o repositório do estado e conserta a seleção.
 fn remove_repository(state: &mut State, id: RepoId) {
+    if let Some(repo) = state.repositories.iter().find(|repo| repo.id == id) {
+        for worktree in &repo.worktrees {
+            state.notificacoes.remover_worktree(worktree.id);
+        }
+    }
+
     state.repositories.retain(|repo| repo.id != id);
 
     let selection_still_valid = state
@@ -970,6 +1334,46 @@ mod tests {
 
         update(&mut state, Event::SelectWorktree(segunda));
         assert_eq!(state.layout.pane(pane_segunda).unwrap().tabs.len(), 3);
+    }
+
+    #[test]
+    fn entrar_na_aba_marca_o_que_ela_notificou_como_lido() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        let pi = state.layout.pane(pane).unwrap().tabs[0].id;
+        update(&mut state, Event::NewTab(pane));
+        let shell = state.layout.pane(pane).unwrap().tabs[1].id;
+
+        // O `pi` notifica enquanto o usuário está na outra aba.
+        update(&mut state, Event::SelectTab(shell));
+        notificar(
+            &mut state,
+            pi,
+            Some("pi"),
+            "terminei",
+            "",
+            Fonte::Rico,
+            Instant::now(),
+        );
+        assert_eq!(state.notificacoes.nao_lidas(None), 1);
+
+        // Entrar na aba do `pi` é ler: o aviso cai sem tocar na sidebar.
+        update(&mut state, Event::SelectTab(pi));
+        assert_eq!(state.notificacoes.nao_lidas(None), 0);
+
+        // O mesmo vale para trocar de aba pelo teclado e para o painel focado.
+        notificar(
+            &mut state,
+            shell,
+            Some("pi"),
+            "de novo",
+            "",
+            Fonte::Rico,
+            Instant::now(),
+        );
+        assert_eq!(state.notificacoes.nao_lidas(None), 1);
+        update(&mut state, Event::CycleTab(Direction::Next));
+        assert_eq!(state.notificacoes.nao_lidas(None), 0);
     }
 
     #[test]

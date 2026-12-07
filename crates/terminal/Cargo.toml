@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 ghostty-vt = "0.9"
 portable-pty = "0.9"
+# Os mesmos escapes que o leitor passivo lê sem renderizador (`sessions::osc`).
+sessions = { path = "../sessions" }
 
 [lints]
 workspace = true

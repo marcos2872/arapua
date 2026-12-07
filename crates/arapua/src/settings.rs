@@ -66,6 +66,8 @@ pub const APP_FONT_SIZE_MIN: f32 = 12.0;
 pub const APP_FONT_SIZE_MAX: f32 = 20.0;
 /// Tamanho padrão da fonte da interface (o `rem` do GPUI).
 pub const APP_FONT_SIZE_DEFAULT: f32 = 16.0;
+/// Retenção de notificações por worktree aceita em `notificationRetentionLimit` (`0` = ilimitado).
+pub const RETENCAO_OPCOES: [usize; 5] = [100, 200, 500, 1000, 0];
 
 /// Preferências do app.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +86,16 @@ pub struct Settings {
     pub show_fps: bool,
     /// O que ações automatizadas (CLI e deeplink) podem fazer sem perguntar (`03` §10.3).
     pub automated_action_policy: control::Politica,
+    /// Desenha marca/ponto de agente na sidebar e na aba (`03` §5.3).
+    pub agent_presence_badges: bool,
+    /// Coleta notificação in-app (`03` §6.2).
+    pub in_app_notifications: bool,
+    /// Silencia a notificação da superfície focada e visível (`03` §6.2).
+    pub mute_notifications_for_active_surface: bool,
+    /// Aceita o notify rico do `OSC 3008`.
+    pub rich_agent_notifications: bool,
+    /// Teto de notificações por worktree; `0` é ilimitado.
+    pub notification_retention: usize,
     /// Chord escolhido para cada atalho do app.
     pub shortcuts: Shortcuts,
 }
@@ -98,6 +110,11 @@ impl Default for Settings {
             default_path: None,
             show_fps: false,
             automated_action_policy: control::Politica::default(),
+            agent_presence_badges: true,
+            in_app_notifications: true,
+            mute_notifications_for_active_surface: true,
+            rich_agent_notifications: true,
+            notification_retention: 200,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -141,6 +158,12 @@ impl Settings {
         self.font_size = size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX).round();
     }
 
+    /// Retenção por worktree no formato do domínio (`None` = ilimitado).
+    #[must_use]
+    pub fn retention_limit(&self) -> Option<usize> {
+        (self.notification_retention > 0).then_some(self.notification_retention)
+    }
+
     /// Ajusta o tamanho da fonte da interface dentro do limite.
     pub fn set_app_font_size(&mut self, size: f32) {
         self.app_font_size = size.clamp(APP_FONT_SIZE_MIN, APP_FONT_SIZE_MAX).round();
@@ -166,13 +189,18 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\"\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
             self.app_font_size,
             self.show_fps,
             self.automated_action_policy.nome(),
+            self.agent_presence_badges,
+            self.in_app_notifications,
+            self.mute_notifications_for_active_surface,
+            self.rich_agent_notifications,
+            self.notification_retention,
         )
     }
 
@@ -209,6 +237,31 @@ impl Settings {
             && let Some(politica) = control::Politica::do_nome(&value)
         {
             settings.automated_action_policy = politica;
+        }
+
+        if let Some(value) = boolean_of(text, "agentPresenceBadgesEnabled") {
+            settings.agent_presence_badges = value;
+        }
+
+        if let Some(value) = boolean_of(text, "inAppNotificationsEnabled") {
+            settings.in_app_notifications = value;
+        }
+
+        if let Some(value) = boolean_of(text, "muteNotificationsForActiveSurface") {
+            settings.mute_notifications_for_active_surface = value;
+        }
+
+        if let Some(value) = boolean_of(text, "richAgentNotificationsEnabled") {
+            settings.rich_agent_notifications = value;
+        }
+
+        if let Some(value) = number_of(text, "notificationRetentionLimit") {
+            let limite = value.max(0.0) as usize;
+            settings.notification_retention = if RETENCAO_OPCOES.contains(&limite) {
+                limite
+            } else {
+                200
+            };
         }
 
         if let Some(value) = value_of(text, "default_path")
@@ -322,6 +375,7 @@ mod tests {
             show_fps: true,
             automated_action_policy: control::Politica::Never,
             shortcuts: Shortcuts::default(),
+            ..Settings::default()
         };
 
         assert_eq!(Settings::parse(&settings.to_json()), settings);
@@ -473,6 +527,35 @@ mod tests {
         assert_eq!(settings.theme, ThemePref::Dark);
         assert_eq!(settings.font_size, 16.0);
         assert_eq!(settings.app_font_size, APP_FONT_SIZE_DEFAULT);
+    }
+
+    #[test]
+    fn chaves_de_agente_e_notificacao_vao_e_voltem() {
+        let settings = Settings {
+            agent_presence_badges: false,
+            in_app_notifications: false,
+            mute_notifications_for_active_surface: false,
+            rich_agent_notifications: false,
+            notification_retention: 500,
+            ..Settings::default()
+        };
+
+        let lido = Settings::parse(&settings.to_json());
+        assert_eq!(lido, settings);
+        assert_eq!(lido.retention_limit(), Some(500));
+    }
+
+    #[test]
+    fn retencao_invalida_cai_no_padrao_e_zero_e_ilimitado() {
+        assert_eq!(
+            Settings::parse("{\"notificationRetentionLimit\": 42}").notification_retention,
+            200
+        );
+        assert_eq!(
+            Settings::parse("{\"notificationRetentionLimit\": 0}").retention_limit(),
+            None
+        );
+        assert_eq!(Settings::default().retention_limit(), Some(200));
     }
 
     #[test]

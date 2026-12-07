@@ -30,21 +30,47 @@ mão com o app fechado — a gravação é atômica (temporário + rename) e nã
 | Rust estável (≥ 1.90) | `cargo -V` | instale por [rustup](https://rustup.rs) |
 | `make` | `make -v` | atalhos do projeto |
 | Driver Vulkan (Mesa/RADV) | `ls /usr/share/vulkan/icd.d/` | **obrigatório**: sem ele o app sai com `Unable to init GPU context` |
-| Bibliotecas de desenvolvimento | `make deps` | fontconfig, freetype, wayland, xkbcommon, x11 |
+| Bibliotecas de desenvolvimento | `make deps` | fontconfig, freetype, wayland, xkbcommon, **xkbcommon-x11**, x11 |
 | Zig 0.17.x no `PATH` | `zig version` | a crate `ghostty-vt` compila o `libghostty-vt` a partir do fonte |
 
-Pacotes no Fedora (uma linha):
+Pacotes no Fedora (uma linha, pelo helper — o `sudo` desta sessão é bloqueado):
 
 ```sh
-sudo dnf install fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel \
-  libxkbcommon-x11-devel vulkan-loader-devel libX11-devel mesa-vulkan-drivers
+/usr/local/libexec/msbos-priv dnf-install fontconfig-devel freetype-devel wayland-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel vulkan-loader-devel libX11-devel mesa-vulkan-drivers
 ```
 
-**Zig**: o Fedora só empacota 0.16, então o 0.17 foi baixado do ziglang.org em
-`~/.local/opt/zig-x86_64-linux-0.17.1/` com symlink em `~/.local/bin/zig` (sem root). O primeiro
-build do `ghostty-vt` compila o `libghostty-vt` e demora alguns minutos.
+**Zig**: o Fedora só empacota 0.16, então o 0.17 vem do ziglang.org, sem root (versão e sha256 de
+cada tarball estão em <https://ziglang.org/download/index.json>):
 
-Já instalados nesta máquina em 2026-12-06 (pelo helper privilegiado do desktop):
+```sh
+cd /tmp
+curl -fsSL -O https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+sha256sum zig-x86_64-linux-0.17.1.tar.xz          # confira contra o index.json
+tar -xf zig-x86_64-linux-0.17.1.tar.xz -C ~/.local/opt
+ln -sf ~/.local/opt/zig-x86_64-linux-0.17.1/zig ~/.local/bin/zig   # ~/.local/bin está no PATH
+zig version                                       # 0.17.1
+```
+
+O primeiro build do `ghostty-vt` compila o `libghostty-vt` e demora alguns minutos. Esse diretório
+já sumiu uma vez nesta máquina: com o `libghostty-vt` ainda em cache em `target/`, o app continua
+abrindo e o problema só aparece num `cargo clean`, num build limpo ou ao mexer na crate. Se o
+`make deps` reclamar de Zig, repita o passo acima.
+
+**Instalar pacote (root)**: o `sudo` é bloqueado pelo guard desta sessão. A porta é o helper
+privilegiado do desktop, autenticado pelo polkit com a sua senha (ele aceita uma lista fechada de
+pacotes e subcomandos):
+
+```sh
+/usr/local/libexec/msbos-priv --dry-run dnf-install libxkbcommon-x11-devel   # valida o pedido
+pkexec /usr/local/libexec/msbos-priv dnf-install libxkbcommon-x11-devel
+```
+
+Chame o `pkexec` direto do shell: disparado por `niri msg action spawn` ele voltou 0 e não abriu a
+janela de autenticação.
+
+Já instalados nesta máquina em 2026-12-06 (pelo helper privilegiado do desktop;
+`libxkbcommon-x11-devel` reinstalado em 2026-12-07):
 
 - `fontconfig-devel`, `freetype-devel` — o GPUI usa `font-kit` para rasterizar glifos;
 - `libxkbcommon-x11-devel` — necessária para linkar o backend X11 (`-lxkbcommon-x11`);
@@ -70,6 +96,7 @@ ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar p
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
 ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts
                                           # abre a camada de UI para screenshot
+ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badges, popover)
 ARAPUA_PROFILE=1 make dev                 # imprime o tempo de cada quadro no stderr
 ```
 
@@ -203,6 +230,83 @@ Ação destrutiva vinda de link (apagar worktree) pede confirmação em diálogo
 { "automatedActionPolicy": "cliOnly" }   // cliOnly (padrão) | never | always
 ```
 
+## 2.4 Agentes: presença e notificações
+
+O badge e a notificação vêm de `OSC 3008`/`OSC 7501` no stream da aba — nada de socket. Quem emite é
+o hook do agente, instalado por agente:
+
+```sh
+./target/debug/arapua agents list                # agente, estado, na-máquina?, arquivo (TSV)
+./target/debug/arapua agents install              # instala os quatro (claude, codex, opencode, pi)
+./target/debug/arapua agents install claude       # só um
+./target/debug/arapua agents remove claude        # tira só o que é nosso
+```
+
+Presença na máquina = binário no `PATH` **ou** no lugar onde o agente se instala
+(`~/.opencode/bin/opencode`, `~/.claude/local/claude`, …). Pasta de config não conta: quem a cria
+também é o nosso instalador.
+
+| Agente | Arquivo | Mecanismo |
+|---|---|---|
+| Claude | `~/.claude/settings.json` | hooks por evento (JSON) |
+| Codex | `~/.codex/hooks.json` | hooks por evento (JSON); o Codex pede confiança em `/hooks` na primeira vez |
+| OpenCode | `~/.config/opencode/plugins/arapua/` (`server.ts` + `tui.ts`) | pacote de plugin V2: a **parte TUI** roda dentro da aba e emite `OSC 3008` no stdout, como o Pi |
+| Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
+
+O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com a marca de cada um,
+o estado de cada integração (`instalado`/`desatualizado`/`ausente`), um botão de
+instalar/desinstalar por linha e o botão **recarregar identificação**, que relê o `PATH` e as
+pastas de config. Agente que não existe na máquina aparece apagado, com "não encontrado nesta
+máquina" e o botão de instalar **desabilitado** — não há o que integrar. Para screenshot sem
+clique: `ARAPUA_UI_DEMO_OVERLAY=agentes make dev`.
+
+**Instalar com o agente aberto não vale para aquela sessão**: Claude, Codex, OpenCode e Pi leem
+hooks/plugin no boot. Instale, feche e reabra o agente.
+
+Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arapua-managed-hook`):
+é por ele que a instalação é podável e o `remove` não toca no que é de terceiro. O script emissor
+fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o
+tty= -p $PPID`), nunca em stdout — o agente engole stdout.
+
+O OpenCode é client/server: a **parte servidor** do plugin roda no `opencode serve --service` (daemon
+do systemd do usuário, sem terminal e sem `ARAPUA_*`) e por isso não emite nada; quem emite é a
+**parte TUI**, que roda no processo da aba e fala `OSC 3008` no stdout. Foi a única forma de acertar
+a aba: o daemon entrega os mesmos eventos a todas as instâncias (uma por diretório), e atribuir por
+diretório punha o badge do OpenCode na aba do outro agente quando os dois usavam o mesmo projeto.
+
+O script dos hooks (Claude/Codex) também tem plano B: se não achar o tty de nenhum ancestral (agente
+que roda o hook a partir de um daemon), ele chama `arapua agent report --agent <id> --event <e>
+--cwd $PWD` e o app atribui pela worktree que contém o diretório. Nesse caminho só a presença passa
+(notificação exige o tty da aba).
+
+O rastro em `/tmp/arapua-hook.log` fica **sempre** ligado (o daemon do OpenCode e o subprocesso do
+hook não herdam `ARAPUA_HOOK_DEBUG`), uma linha por evento.
+
+Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o plugin foi carregado
+e o que ele está vendo:
+
+```sh
+ARAPUA_HOOK_DEBUG=1 opencode     # ou: ARAPUA_HOOK_DEBUG=1 codex
+cat /tmp/arapua-hook.log         # opencode: setup, tty, cada evento e cada emissão
+```
+
+O `pi` não tem rastro (o canal dele é o stdout do próprio processo); se o badge não acender, confira
+`echo $ARAPUA_SURFACE_ID` na aba — sem essa variável a integração é no-op de propósito.
+
+Conferir à mão, dentro de uma aba do app:
+
+```sh
+printf '\033]3008;start=teste;event=awaiting_input\033\\' > /dev/$(ps -o tty= -p $$ | tr -d ' ')
+printf '\033]7501;blocked\007'                                  # status de programa
+```
+
+O primeiro acende a marca do agente na cor de não lida; o segundo notifica pelo canal do
+`OSC 7501`, que não tem id de agente — sem marca para colorir, a linha mostra o ponto de não lida.
+As chaves que ligam/desligam isso
+estão em `config.json` (`agentPresenceBadgesEnabled`, `inAppNotificationsEnabled`,
+`muteNotificationsForActiveSurface`, `richAgentNotificationsEnabled`,
+`notificationRetentionLimit`) e ainda não têm linha na tela de Configurações.
+
 ## 3. Qualidade antes de commitar
 
 ```sh
@@ -263,3 +367,9 @@ de `xattr 0.2.3`; essa versão usa `libc::ENOATTR`, que o `libc` ≥ 0.2.186 dei
 
 **A janela abre vazia/sem GPU em container.** Pelo mesmo motivo acima; GPUI precisa de Vulkan
 funcional com acesso ao dispositivo (`/dev/dri`).
+
+**`rust-lld: error: unable to find library -lxkbcommon-x11` (falha no link do binário).** Falta o
+`libxkbcommon-x11-devel`. É traiçoeiro porque a lib de runtime (`libxkbcommon-x11.so.0`) pode
+estar instalada e só o `.so` de link faltar — o `cargo build` das outras crates passa e só o
+binário `arapua` quebra. Instale pelo helper acima; o `make deps` confere `xkbcommon-x11` no
+`pkg-config` desde 2026-12-07 e pega isso antes do build.

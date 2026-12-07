@@ -88,6 +88,7 @@ dependencies = [
  "gpui",
  "persistence",
  "sessions",
+ "tempfile",
  "terminal",
 ]
 
@@ -5696,6 +5697,7 @@ version = "0.1.0"
 dependencies = [
  "ghostty-vt",
  "portable-pty",
+ "sessions",
 ]
 
 [[package]]

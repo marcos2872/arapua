@@ -94,10 +94,22 @@ Plano detalhado (protocolo do socket, rotas de deeplink, política e env das ses
 
 ## Fase 6 — Agentes e notificações
 
-- [ ] **T501** Scanner de OSC 3008/7501 no stream; modelo de presença
-- [ ] **T502** Badges na sidebar e na aba; sweep de liveness
-- [ ] **T503** Instaladores de hook idempotentes (Claude, Codex)
-- [ ] **T504** Notificações in-app, retenção, jump-to-unread
+Plano detalhado (gramática do `OSC 3008`/`7501`, carrinho das notificações, arquivos de hook e
+commits): [fase-6-plano.md](fase-6-plano.md).
+
+- [x] **T501** Scanner de OSC 3008/7501 no stream; modelo de presença
+  (`sessions::osc` lê `7501`; o `pump` do terminal passa os mesmos bytes pelo scanner; interpretação,
+  transições, `error` pegajoso e liveness em `core-state::agente`; `Tab.agents` no `state.json`)
+- [x] **T502** Badges na sidebar e na aba; sweep de liveness
+  (`ui/agent_badge`: chip com a inicial + cor do estado; seção `ativas` com hoisting; sweep no boot
+  numa thread + tick de 30 s sobre `/proc`)
+- [x] **T503** Instaladores idempotentes (Claude, Codex, OpenCode, Pi)
+  (`arapua agents list|install|remove`: hook JSON podável por marcador em Claude/Codex e módulo
+  TS próprio em OpenCode/Pi; script emissor em `$XDG_DATA_HOME/arapua/hooks`, marcador
+  `arapua-managed-hook`, registro em `agents.json`)
+- [x] **T504** Notificações in-app, retenção, jump-to-unread
+  (`core-state::notificacoes`: quatro fontes, carrinho do `OSC 9` de 0,5 s, retenção por worktree,
+  lido/não lido; ponto na linha + popover; `Ctrl+Alt+U`; notificações são memória do processo)
 
 ## Fase 7 — Conforto
 
@@ -105,6 +117,7 @@ Plano detalhado (protocolo do socket, rotas de deeplink, política e env das ses
 - [ ] **T602** Inspetores (git/PR, arquivos, notificações)
 - [ ] **T603** Scripts (setup, run, archive, delete) com env vars
 - [ ] **T604** Janela de Ajustes (atalhos customizáveis já entregues em T257)
+  (seção `agentes` — instalar/desinstalar/recarregar por agente — entregue junto da fase 6)
 
 ## Fase 8 — Forges
 

@@ -20,8 +20,10 @@ pub enum Evento {
     Sino,
     /// Notificação (`OSC 9`).
     Notificacao(String),
-    /// Contexto de agente (`OSC 3008`), cru: o modelo é da fase 6.
+    /// Contexto de agente (`OSC 3008`), cru: quem interpreta o metadata é o `core-state`.
     Presenca(String),
+    /// Program status (`OSC 7501`), cru: `idle`/`done`/`working`/`blocked`/`error`/`clear`.
+    Status(String),
     /// Fim de comando da integração de shell (`OSC 133`).
     FimDeComando(String),
 }
@@ -142,6 +144,7 @@ impl Scanner {
             "9" => eventos.push(Evento::Notificacao(corpo.to_owned())),
             "133" => eventos.push(Evento::FimDeComando(corpo.to_owned())),
             "3008" => eventos.push(Evento::Presenca(corpo.to_owned())),
+            "7501" => eventos.push(Evento::Status(corpo.to_owned())),
             _ => {}
         }
     }
@@ -197,12 +200,15 @@ mod tests {
     }
 
     #[test]
-    fn notificacao_presenca_e_fim_de_comando() {
+    fn notificacao_presenca_status_e_fim_de_comando() {
         assert_eq!(
-            eventos(b"\x1b]9;acabou\x07\x1b]3008;start=x;kind=agent\x07\x1b]133;C\x07"),
+            eventos(
+                b"\x1b]9;acabou\x07\x1b]3008;start=x;kind=agent\x07\x1b]7501;working\x07\x1b]133;C\x07"
+            ),
             vec![
                 Evento::Notificacao("acabou".into()),
                 Evento::Presenca("start=x;kind=agent".into()),
+                Evento::Status("working".into()),
                 Evento::FimDeComando("C".into()),
             ]
         );
