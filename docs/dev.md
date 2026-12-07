@@ -30,21 +30,47 @@ mão com o app fechado — a gravação é atômica (temporário + rename) e nã
 | Rust estável (≥ 1.90) | `cargo -V` | instale por [rustup](https://rustup.rs) |
 | `make` | `make -v` | atalhos do projeto |
 | Driver Vulkan (Mesa/RADV) | `ls /usr/share/vulkan/icd.d/` | **obrigatório**: sem ele o app sai com `Unable to init GPU context` |
-| Bibliotecas de desenvolvimento | `make deps` | fontconfig, freetype, wayland, xkbcommon, x11 |
+| Bibliotecas de desenvolvimento | `make deps` | fontconfig, freetype, wayland, xkbcommon, **xkbcommon-x11**, x11 |
 | Zig 0.17.x no `PATH` | `zig version` | a crate `ghostty-vt` compila o `libghostty-vt` a partir do fonte |
 
-Pacotes no Fedora (uma linha):
+Pacotes no Fedora (uma linha, pelo helper — o `sudo` desta sessão é bloqueado):
 
 ```sh
-sudo dnf install fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel \
-  libxkbcommon-x11-devel vulkan-loader-devel libX11-devel mesa-vulkan-drivers
+/usr/local/libexec/msbos-priv dnf-install fontconfig-devel freetype-devel wayland-devel \
+  libxkbcommon-devel libxkbcommon-x11-devel vulkan-loader-devel libX11-devel mesa-vulkan-drivers
 ```
 
-**Zig**: o Fedora só empacota 0.16, então o 0.17 foi baixado do ziglang.org em
-`~/.local/opt/zig-x86_64-linux-0.17.1/` com symlink em `~/.local/bin/zig` (sem root). O primeiro
-build do `ghostty-vt` compila o `libghostty-vt` e demora alguns minutos.
+**Zig**: o Fedora só empacota 0.16, então o 0.17 vem do ziglang.org, sem root (versão e sha256 de
+cada tarball estão em <https://ziglang.org/download/index.json>):
 
-Já instalados nesta máquina em 2026-12-06 (pelo helper privilegiado do desktop):
+```sh
+cd /tmp
+curl -fsSL -O https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+sha256sum zig-x86_64-linux-0.17.1.tar.xz          # confira contra o index.json
+tar -xf zig-x86_64-linux-0.17.1.tar.xz -C ~/.local/opt
+ln -sf ~/.local/opt/zig-x86_64-linux-0.17.1/zig ~/.local/bin/zig   # ~/.local/bin está no PATH
+zig version                                       # 0.17.1
+```
+
+O primeiro build do `ghostty-vt` compila o `libghostty-vt` e demora alguns minutos. Esse diretório
+já sumiu uma vez nesta máquina: com o `libghostty-vt` ainda em cache em `target/`, o app continua
+abrindo e o problema só aparece num `cargo clean`, num build limpo ou ao mexer na crate. Se o
+`make deps` reclamar de Zig, repita o passo acima.
+
+**Instalar pacote (root)**: o `sudo` é bloqueado pelo guard desta sessão. A porta é o helper
+privilegiado do desktop, autenticado pelo polkit com a sua senha (ele aceita uma lista fechada de
+pacotes e subcomandos):
+
+```sh
+/usr/local/libexec/msbos-priv --dry-run dnf-install libxkbcommon-x11-devel   # valida o pedido
+pkexec /usr/local/libexec/msbos-priv dnf-install libxkbcommon-x11-devel
+```
+
+Chame o `pkexec` direto do shell: disparado por `niri msg action spawn` ele voltou 0 e não abriu a
+janela de autenticação.
+
+Já instalados nesta máquina em 2026-12-06 (pelo helper privilegiado do desktop;
+`libxkbcommon-x11-devel` reinstalado em 2026-12-07):
 
 - `fontconfig-devel`, `freetype-devel` — o GPUI usa `font-kit` para rasterizar glifos;
 - `libxkbcommon-x11-devel` — necessária para linkar o backend X11 (`-lxkbcommon-x11`);
@@ -274,8 +300,9 @@ printf '\033]3008;start=teste;event=awaiting_input\033\\' > /dev/$(ps -o tty= -p
 printf '\033]7501;blocked\007'                                  # status de programa
 ```
 
-O primeiro acende o badge (e a linha sobe para a seção `ativas`); o segundo faz o mesmo pelo canal
-do `OSC 7501`, que não tem id de agente (só o ponto de estado). As chaves que ligam/desligam isso
+O primeiro acende a marca do agente na cor de não lida; o segundo notifica pelo canal do
+`OSC 7501`, que não tem id de agente — sem marca para colorir, a linha mostra o ponto de não lida.
+As chaves que ligam/desligam isso
 estão em `config.json` (`agentPresenceBadgesEnabled`, `inAppNotificationsEnabled`,
 `muteNotificationsForActiveSurface`, `richAgentNotificationsEnabled`,
 `notificationRetentionLimit`) e ainda não têm linha na tela de Configurações.
@@ -340,3 +367,9 @@ de `xattr 0.2.3`; essa versão usa `libc::ENOATTR`, que o `libc` ≥ 0.2.186 dei
 
 **A janela abre vazia/sem GPU em container.** Pelo mesmo motivo acima; GPUI precisa de Vulkan
 funcional com acesso ao dispositivo (`/dev/dri`).
+
+**`rust-lld: error: unable to find library -lxkbcommon-x11` (falha no link do binário).** Falta o
+`libxkbcommon-x11-devel`. É traiçoeiro porque a lib de runtime (`libxkbcommon-x11.so.0`) pode
+estar instalada e só o `.so` de link faltar — o `cargo build` das outras crates passa e só o
+binário `arapua` quebra. Instale pelo helper acima; o `make deps` confere `xkbcommon-x11` no
+`pkg-config` desde 2026-12-07 e pega isso antes do build.
