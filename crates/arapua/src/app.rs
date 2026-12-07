@@ -29,6 +29,7 @@ use gpui::{
 };
 
 mod controle;
+pub(crate) mod texto;
 
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
@@ -153,6 +154,9 @@ pub struct Root {
     path_draft: String,
     /// Largura da janela no último quadro (ancora o card de comandos).
     ui_width: f32,
+    /// Posição do cursor (byte) no campo de texto com foco. Um só: o foco é de um campo por vez,
+    /// e trocar de campo recoloca no fim.
+    caret: usize,
     /// Rascunho do comando do gerenciador de arquivos.
     manager_draft: String,
     /// O campo do gerenciador está em edição na tela de Configurações.
@@ -527,6 +531,7 @@ impl Root {
             cell: CellMetrics::estimate(settings.font_size),
             path_draft: String::new(),
             ui_width: 0.0,
+            caret: usize::MAX,
             manager_draft: settings.file_manager.clone().unwrap_or_default(),
             editing_manager: false,
             dragging: None,
@@ -2298,34 +2303,33 @@ impl Root {
                     CampoDoScript::Nome => CampoDoScript::Comando,
                     CampoDoScript::Comando => CampoDoScript::Nome,
                 };
+                self.caret = usize::MAX;
                 self.overlay = Some(reabrir(Some(atual)));
                 cx.notify();
             }
-            "backspace" => {
-                match atual.campo {
-                    CampoDoScript::Nome => {
-                        atual.nome.pop();
-                    }
-                    CampoDoScript::Comando => {
-                        atual.comando.pop();
-                    }
+            "left" | "right" | "home" | "end" | "backspace" => {
+                let campo = match atual.campo {
+                    CampoDoScript::Nome => &mut atual.nome,
+                    CampoDoScript::Comando => &mut atual.comando,
+                };
+                match keystroke.key.as_str() {
+                    "left" => texto::recuar(campo, &mut self.caret),
+                    "right" => texto::avancar(campo, &mut self.caret),
+                    "home" => self.caret = 0,
+                    "end" => self.caret = usize::MAX,
+                    _ => texto::apagar(campo, &mut self.caret),
                 }
                 self.overlay = Some(reabrir(Some(atual)));
                 cx.notify();
             }
             _ => {
-                if let Some(texto) = Self::colagem(keystroke, cx) {
-                    match atual.campo {
-                        CampoDoScript::Nome => atual.nome.push_str(&texto),
-                        CampoDoScript::Comando => atual.comando.push_str(&texto),
-                    }
-                    self.overlay = Some(reabrir(Some(atual)));
-                    cx.notify();
-                } else if let Some(typed) = typed_char(keystroke) {
-                    match atual.campo {
-                        CampoDoScript::Nome => atual.nome.push_str(&typed),
-                        CampoDoScript::Comando => atual.comando.push_str(&typed),
-                    }
+                let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                if let Some(entrada) = entrada {
+                    let campo = match atual.campo {
+                        CampoDoScript::Nome => &mut atual.nome,
+                        CampoDoScript::Comando => &mut atual.comando,
+                    };
+                    texto::inserir(campo, &mut self.caret, &entrada);
                     self.overlay = Some(reabrir(Some(atual)));
                     cx.notify();
                 }
@@ -2490,12 +2494,6 @@ impl Root {
         }
 
         if self.editing_manager {
-            if let Some(texto) = Self::colagem(keystroke, cx) {
-                self.manager_draft.push_str(&texto);
-                cx.notify();
-                return;
-            }
-
             match keystroke.key.as_str() {
                 "escape" | "enter" => {
                     self.editing_manager = false;
@@ -2504,13 +2502,21 @@ impl Root {
                     }
                     cx.notify();
                 }
-                "backspace" => {
-                    self.manager_draft.pop();
+                "left" | "right" | "home" | "end" | "backspace" => {
+                    let caret = &mut self.caret;
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(&self.manager_draft, caret),
+                        "right" => texto::avancar(&self.manager_draft, caret),
+                        "home" => *caret = 0,
+                        "end" => *caret = usize::MAX,
+                        _ => texto::apagar(&mut self.manager_draft, caret),
+                    }
                     cx.notify();
                 }
                 _ => {
-                    if let Some(typed) = typed_char(keystroke) {
-                        self.manager_draft.push_str(&typed);
+                    let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                    if let Some(entrada) = entrada {
+                        texto::inserir(&mut self.manager_draft, &mut self.caret, &entrada);
                         cx.notify();
                     }
                 }
@@ -2526,12 +2532,6 @@ impl Root {
                 return;
             }
 
-            if let Some(texto) = Self::colagem(keystroke, cx) {
-                self.path_draft.push_str(&texto);
-                cx.notify();
-                return;
-            }
-
             match keystroke.key.as_str() {
                 "escape" => {
                     if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
@@ -2540,13 +2540,21 @@ impl Root {
                     cx.notify();
                 }
                 "enter" => self.commit_default_path(cx),
-                "backspace" => {
-                    self.path_draft.pop();
+                "left" | "right" | "home" | "end" | "backspace" => {
+                    let caret = &mut self.caret;
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(&self.path_draft, caret),
+                        "right" => texto::avancar(&self.path_draft, caret),
+                        "home" => *caret = 0,
+                        "end" => *caret = usize::MAX,
+                        _ => texto::apagar(&mut self.path_draft, caret),
+                    }
                     cx.notify();
                 }
                 _ => {
-                    if let Some(typed) = typed_char(keystroke) {
-                        self.path_draft.push_str(&typed);
+                    let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                    if let Some(entrada) = entrada {
+                        texto::inserir(&mut self.path_draft, &mut self.caret, &entrada);
                         cx.notify();
                     }
                 }
@@ -2572,24 +2580,31 @@ impl Root {
                     cx.notify();
                 }
             }
-            "backspace" => {
+            "left" | "right" | "home" | "end" | "backspace" => {
+                let mut caret = self.caret;
                 if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
-                    name.pop();
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(name, &mut caret),
+                        "right" => texto::avancar(name, &mut caret),
+                        "home" => caret = 0,
+                        "end" => caret = usize::MAX,
+                        _ => texto::apagar(name, &mut caret),
+                    }
                     cx.notify();
                 }
+                self.caret = caret;
             }
             _ => {
-                let colado = Self::colagem(keystroke, cx);
-                let digitado = typed_char(keystroke);
-                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
-                    if let Some(texto) = colado {
-                        name.push_str(texto.replace(' ', "-").as_str());
-                        cx.notify();
-                    } else if let Some(typed) = digitado {
-                        name.push_str(&typed);
-                        cx.notify();
-                    }
+                let colado = Self::colagem(keystroke, cx).map(|texto| texto.replace(' ', "-"));
+                let entrada = colado.or_else(|| typed_char(keystroke));
+                let mut caret = self.caret;
+                if let Some(entrada) = entrada
+                    && let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut()
+                {
+                    texto::inserir(name, &mut caret, &entrada);
+                    cx.notify();
                 }
+                self.caret = caret;
             }
         }
     }
@@ -3017,6 +3032,8 @@ impl Root {
             ScriptDialogAction::Campo(alvo) => {
                 if let Some(Overlay::NovoScript { campo, .. }) = &mut self.overlay {
                     *campo = alvo;
+                    // Campo novo: o cursor vai para o fim do texto dele.
+                    self.caret = usize::MAX;
                 }
             }
             ScriptDialogAction::Tipo(novo) => {
@@ -4019,6 +4036,7 @@ impl Root {
                     erro: form.erro.as_deref(),
                     confirmar: "salvar",
                     cursor: self.blink_on,
+                    caret: self.caret,
                 });
 
                 let weak = cx.weak_entity();
@@ -4087,6 +4105,7 @@ impl Root {
                             erro: erro.as_deref(),
                             confirmar: "adicionar",
                             cursor: self.blink_on,
+                            caret: self.caret,
                         },
                         std::rc::Rc::new(move |action, _, cx| {
                             weak.update(cx, |root, cx| root.on_script_dialog_action(action, cx))
@@ -4826,6 +4845,7 @@ impl Root {
                 file_manager: &self.manager_draft,
                 editing_manager: self.editing_manager,
                 cursor: self.blink_on,
+                caret: self.caret,
                 show_fps: self.settings.show_fps,
                 log_filter: self.log_filter,
                 logs: &self.logs_snapshot(),

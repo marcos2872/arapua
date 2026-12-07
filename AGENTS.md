@@ -159,7 +159,10 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   `Root::colagem` lê a área de transferência no `Ctrl+V` e `normalizar_colagem` deixa tudo em uma
   linha (quebra de linha e tab viram espaço; senão o comando colado sai truncado). Campo novo de
   texto tem de passar por aí. O cursor do campo pisca junto do terminal (`blink_on`, 530 ms):
-  `refresh_blink` também redesenha com `Root::campo_de_texto_aberto`.
+  `refresh_blink` também redesenha com `Root::campo_de_texto_aberto`. Não é `String::push_str`:
+  `app::texto` (puro) move o cursor por **caractere** e insere/apaga na posição — os handlers usam
+  `texto::{recuar, avancar, inserir, apagar}` com `Root::caret`, um cursor só (o foco é de um campo
+  por vez; trocar de campo joga para o fim). O componente desenha `[antes][cursor][depois]`.
 - **Command palette** (`overlay` + `ui/palette.rs`): `Ctrl+Alt+P` abre, `Ctrl+Alt+K` abre filtrada
   por worktree. O catálogo é montado no `Root::itens_da_paleta` (só o que existe, item sem contexto
   **desabilitado com o motivo** no subtítulo); a busca, a ordem e a recência são puras em

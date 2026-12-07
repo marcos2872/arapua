@@ -192,6 +192,8 @@ pub struct SettingsProps<'a> {
     pub editing_manager: bool,
     /// Fase da pisca do cursor (o do terminal).
     pub cursor: bool,
+    /// Posição do cursor no campo em edição (byte).
+    pub caret: usize,
     /// Fps mostrado na barra de status.
     pub show_fps: bool,
     /// Filtro do registro aberto na aba `dev`.
@@ -509,6 +511,11 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     props.default_path,
                     props.editing_path,
                     props.cursor,
+                    if props.editing_path {
+                        props.caret
+                    } else {
+                        usize::MAX
+                    },
                     focus,
                 )
                 .into_any_element(),
@@ -560,6 +567,11 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                         props.file_manager,
                         props.editing_manager,
                         props.cursor,
+                        if props.editing_manager {
+                            props.caret
+                        } else {
+                            usize::MAX
+                        },
                         {
                             let on_action = on_action.clone();
                             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1521,6 +1533,7 @@ fn field(
     value: &str,
     editing: bool,
     cursor: bool,
+    caret: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = *palette;
@@ -1542,6 +1555,7 @@ fn field(
         .items_center()
         .h(px(28.0))
         .px_2()
+        .overflow_hidden()
         .w(px(360.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(rgb(palette.surface))
@@ -1552,27 +1566,27 @@ fn field(
         .text_color(rgb(cor))
         .cursor_pointer()
         .on_click(on_click)
-        .child(
+        .child({
+            let (antes, depois) = crate::app::texto::dividir(&texto, caret);
             div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .truncate()
+                .flex()
+                .items_center()
                 .whitespace_nowrap()
-                .child(texto),
-        )
-        // Cursor de texto do campo em edição, piscando como o do terminal.
-        .child(
-            div()
-                .flex_none()
-                .w(px(1.0))
-                .h(px(14.0))
-                .bg(rgb(if editing && cursor {
-                    palette.accent
-                } else {
-                    palette.surface
-                })),
-        )
+                .child(div().flex_none().child(antes.to_owned()))
+                // Cursor de texto do campo em edição, piscando como o do terminal.
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(rgb(if editing && cursor {
+                            palette.accent
+                        } else {
+                            palette.surface
+                        })),
+                )
+                .child(div().flex_none().child(depois.to_owned()))
+        })
 }
 
 /// Botão de ícone da tela (voltar).

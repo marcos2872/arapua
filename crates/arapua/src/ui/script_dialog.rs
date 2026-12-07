@@ -70,6 +70,8 @@ pub struct ScriptDialogProps<'a> {
     pub confirmar: &'a str,
     /// O cursor do campo com foco está na fase visível da pisca.
     pub cursor: bool,
+    /// Posição do cursor no campo com foco (byte).
+    pub caret: usize,
 }
 
 /// Desenha o modal de adicionar comando.
@@ -155,6 +157,7 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
             Campo::Nome,
             props.campo == Campo::Nome,
             props.cursor,
+            (props.campo == Campo::Nome).then_some(props.caret),
             &on_action,
         ))
         .child(campo_de_texto(
@@ -166,6 +169,7 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
             Campo::Comando,
             props.campo == Campo::Comando,
             props.cursor,
+            (props.campo == Campo::Comando).then_some(props.caret),
             &on_action,
         ))
         .child(grupo(&palette, "tipo", tipos))
@@ -240,6 +244,7 @@ fn campo_de_texto(
     alvo: Campo,
     focado: bool,
     cursor: bool,
+    caret: Option<usize>,
     on_action: &Acao,
 ) -> AnyElement {
     let palette = *palette;
@@ -262,6 +267,7 @@ fn campo_de_texto(
                 .items_center()
                 .h(px(28.0))
                 .px(px(theme::SPACE_S))
+                .overflow_hidden()
                 .rounded(px(theme::RADIUS_SM))
                 .border_1()
                 .border_color(rgb(if focado {
@@ -276,12 +282,15 @@ fn campo_de_texto(
                 })
                 // Texto longo rola para o lado em vez de vazar da caixa: comando colado costuma
                 // ser bem maior que a largura do modal.
-                .child(
+                .child({
+                    let aceso = focado && cursor;
+                    let (antes, depois) = caret.map_or((texto, ""), |caret| {
+                        crate::app::texto::dividir(texto, caret)
+                    });
+
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .truncate()
+                        .flex()
+                        .items_center()
                         .whitespace_nowrap()
                         .child(if texto.is_empty() {
                             div()
@@ -293,22 +302,21 @@ fn campo_de_texto(
                             div()
                                 .text_sm()
                                 .text_color(rgb(palette.text))
-                                .child(texto.to_owned())
+                                .child(antes.to_owned())
                                 .into_any_element()
-                        }),
-                )
-                // Cursor de texto: pisca junto com o do terminal (`BLINK_INTERVAL_MS`).
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(1.0))
-                        .h(px(14.0))
-                        .bg(rgb(if focado && cursor {
+                        })
+                        .child(div().flex_none().w(px(1.0)).h(px(14.0)).bg(rgb(if aceso {
                             palette.accent
                         } else {
                             palette.surface
-                        })),
-                ),
+                        })))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(palette.text))
+                                .child(depois.to_owned()),
+                        )
+                }),
         )
         .into_any_element()
 }

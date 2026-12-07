@@ -383,6 +383,7 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 | Ajustes → scripts só de leitura | lista **editável** dos globais (editar/remover/adicionar), com o gerenciador reaproveitado | pedido do usuário |
 | Clique direito no pill | corrigido: o `ClickEvent` do GPUI dispara para qualquer botão, então rodar/abrir lista se separam filtrando `mouse.down.button == Left` | o direito rodava o comando em vez de abrir o menu |
 | Campos de texto sem colar | `Ctrl+V` em todos eles (paleta, modal, gerenciador, caminho e gerenciador em Ajustes, nome da worktree), sempre em uma linha | os campos são `String` + teclado; sem isso, colar um comando copiado não fazia nada |
+| Campos só acrescentavam no fim | **cursor**, ←/→/Home/End, backspace e inserção na posição (`app::texto`), com o cursor piscando no meio do texto e não na borda da caixa | pedido do usuário: não dava para navegar nem corrigir o meio do comando |
 
 ## 9. Desvios em relação à spec (registrados)
 

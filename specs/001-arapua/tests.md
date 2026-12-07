@@ -159,6 +159,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Blink de texto (SGR 5) apaga o glifo na fase escura e não pinta o fundo | `ui::terminal_view::tests::blink_apaga_o_texto_e_nao_o_fundo` |
 | Chave `inspector` no `config.json`: default fechado, ida e volta, valor desconhecido cai no padrão | `settings::tests::inspetor_ida_e_volta_e_valor_desconhecido_cai_no_padrao` |
 | Colar num campo de texto deixa tudo em uma linha (quebra e tab viram espaço; vazio não cola) | `app::tests::colagem_vira_uma_linha` |
+| Cursor de campo anda por caractere (acento tem dois bytes), insere e apaga na posição, grampeia nas pontas | `app::texto::tests::{cursor_anda_por_caractere_nao_por_byte, inserir_no_meio_e_apagar_antes_do_cursor, cursor_fora_do_texto_e_grampeado}` |
 | Gerenciador de arquivos: `null` = padrão do sistema, ida e volta, vazio cai no padrão | `settings::tests::gerenciador_de_arquivos_ida_e_volta_e_vazio_e_o_padrao` |
 | Largura do inspetor ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_do_inspetor_ida_e_volta_e_respeita_os_limites` |
 | Atalho formatado para a UI (`ctrl-alt-p` → `Ctrl+Alt+P`, setas e PageDown) | `app::tests::label_do_atalho_fica_legivel` |
