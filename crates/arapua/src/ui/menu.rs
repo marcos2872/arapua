@@ -11,13 +11,13 @@ use gpui::{
 };
 
 use crate::{
-    keymap::{Shortcut, Shortcuts},
+    keymap::{self, Shortcut, Shortcuts},
     theme::{self, Palette},
     ui::icon::{IconName, icon},
 };
 
 /// O que o menu principal pede ao app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
     /// Abre o "Sobre".
     About,
@@ -25,8 +25,31 @@ pub enum MenuAction {
     Settings,
     /// Mostra ou esconde a sidebar.
     ToggleSidebar,
+    /// Abre a command palette.
+    Palette,
+    /// Abre o inspetor de notificações.
+    Notificacoes,
+    /// Mostra o diálogo de gerenciar scripts (seção `scripts` dos Ajustes).
+    GerenciarScripts,
+    /// Roda o script (id).
+    RodarScript(String),
+    /// Para o script que roda na aba (id da aba).
+    PararScript(u64),
     /// Fecha o menu sem escolher nada.
     Close,
+}
+
+/// Um script na seção de scripts do menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptNoMenu {
+    /// Id do script.
+    pub id: String,
+    /// Nome exibido.
+    pub nome: String,
+    /// Cor do tipo (do tema).
+    pub cor: u32,
+    /// Aba em que ele roda, quando está rodando.
+    pub aba: Option<u64>,
 }
 
 /// O que o card de opções de uma linha pede ao app.
@@ -60,6 +83,7 @@ pub fn menu(
     palette: &Palette,
     sidebar_visible: bool,
     shortcuts: &Shortcuts,
+    scripts: &[ScriptNoMenu],
     on_action: impl Fn(MenuAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -76,7 +100,7 @@ pub fn menu(
         IconName::Cog,
         "Configurações",
         // O atalho vem do mapa: pode ter sido trocado em Configurações.
-        Some(shortcuts.chord(Shortcut::OpenSettings)),
+        Some(keymap::label(shortcuts, Shortcut::OpenSettings).into()),
         None,
         {
             let on_action = on_action.clone();
@@ -94,7 +118,7 @@ pub fn menu(
         "sidebar",
         IconName::Worktree,
         sidebar_label,
-        sidebar_visible.then_some("✓"),
+        sidebar_visible.then(|| "✓".into()),
         None,
         {
             let on_action = on_action.clone();
@@ -102,21 +126,101 @@ pub fn menu(
         },
     );
 
+    let item_palette = item(
+        &palette,
+        "menu-palette",
+        IconName::Menu,
+        "paleta de comandos",
+        Some(keymap::label(shortcuts, Shortcut::Palette).into()),
+        None,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::Palette, window, cx)
+        },
+    );
+
+    let item_notificacoes = item(
+        &palette,
+        "menu-notificacoes",
+        IconName::Info,
+        "notificações",
+        Some(keymap::label(shortcuts, Shortcut::InspectorNotifications).into()),
+        None,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::Notificacoes, window, cx)
+        },
+    );
+
+    let mut itens: Vec<AnyElement> = vec![
+        item_about.into_any_element(),
+        item_settings.into_any_element(),
+        divider(&palette).into_any_element(),
+        item_palette.into_any_element(),
+        item_notificacoes.into_any_element(),
+        divider(&palette).into_any_element(),
+        item_sidebar.into_any_element(),
+    ];
+
+    // Scripts do repositório: a lista é reconstruída a cada abertura, então não fica obsoleta
+    // (`03` §4.3).
+    if !scripts.is_empty() {
+        itens.push(divider(&palette).into_any_element());
+        for script in scripts {
+            let rodando = script.aba.is_some();
+            let rotulo = if rodando {
+                format!("parar {}", script.nome)
+            } else {
+                format!("rodar {}", script.nome)
+            };
+            let acao = match script.aba {
+                Some(aba) => MenuAction::PararScript(aba),
+                None => MenuAction::RodarScript(script.id.clone()),
+            };
+
+            itens.push(
+                item(
+                    &palette,
+                    format!("menu-script-{}", script.id),
+                    IconName::Plus,
+                    rotulo,
+                    None,
+                    Some(script.cor),
+                    {
+                        let on_action = on_action.clone();
+                        let acao = acao.clone();
+                        move |_: &ClickEvent, window, cx| {
+                            on_action(acao.clone(), window, cx);
+                        }
+                    },
+                )
+                .into_any_element(),
+            );
+        }
+        itens.push(
+            item(
+                &palette,
+                "menu-gerenciar-scripts",
+                IconName::Cog,
+                "gerenciar scripts…",
+                None,
+                None,
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window, cx| {
+                        on_action(MenuAction::GerenciarScripts, window, cx)
+                    }
+                },
+            )
+            .into_any_element(),
+        );
+    }
+
     backdrop("menu-backdrop", {
         let on_action = on_action.clone();
         move |_: &ClickEvent, window, cx| on_action(MenuAction::Close, window, cx)
     })
-    .child(card(
-        &palette,
-        8.0,
-        theme::TITLE_BAR_HEIGHT + 4.0,
-        [
-            item_about.into_any_element(),
-            item_settings.into_any_element(),
-            divider(&palette).into_any_element(),
-            item_sidebar.into_any_element(),
-        ],
-    ))
+    .child(card(&palette, 8.0, theme::TITLE_BAR_HEIGHT + 4.0, itens))
 }
 
 /// Card com as opções de uma worktree, ancorado na altura do clique (`02` §2.3).
@@ -313,10 +417,10 @@ fn divider(palette: &Palette) -> Div {
 /// Uma linha do menu: ícone, rótulo e, opcionalmente, um atalho ou marca à direita.
 fn item(
     palette: &Palette,
-    key: &'static str,
+    key: impl Into<gpui::SharedString>,
     icon_name: IconName,
-    label: &'static str,
-    hint: Option<&str>,
+    label: impl Into<gpui::SharedString>,
+    hint: Option<gpui::SharedString>,
     color: Option<u32>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -324,8 +428,10 @@ fn item(
     // A cor do item vence para pintar a ação destrutiva; sem ela, o texto do menu.
     let cor = color.map_or_else(|| rgb(palette.text), rgb);
 
+    let key = key.into();
+    let label = label.into();
     let mut row = div()
-        .id(ElementId::Name(format!("menu-item-{key}").into()))
+        .id(ElementId::Name(key))
         .flex()
         .flex_row()
         .items_center()
@@ -346,7 +452,7 @@ fn item(
             div()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
-                .child(hint.to_owned()),
+                .child(hint),
         );
     }
 

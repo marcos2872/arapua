@@ -56,6 +56,39 @@ impl ThemePref {
     }
 }
 
+/// Qual inspetor está aberto (`02` §4): notificações ou o estado local do git.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InspectorPref {
+    /// Fechado.
+    #[default]
+    Nenhum,
+    /// Notificações.
+    Notificacoes,
+    /// Estado local do git.
+    Git,
+}
+
+impl InspectorPref {
+    /// Todas as opções, na ordem em que aparecem.
+    pub const ALL: [Self; 3] = [Self::Nenhum, Self::Notificacoes, Self::Git];
+
+    /// Nome estável no arquivo de configuração.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Nenhum => "nenhum",
+            Self::Notificacoes => "notificacoes",
+            Self::Git => "git",
+        }
+    }
+
+    /// Valor gravado na configuração.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pref| pref.name() == name)
+    }
+}
+
 /// Limite inferior do tamanho da fonte do terminal.
 pub const FONT_SIZE_MIN: f32 = 9.0;
 /// Limite superior do tamanho da fonte do terminal.
@@ -82,6 +115,8 @@ pub struct Settings {
     pub app_font_size: f32,
     /// Largura da sidebar, em pixels (arrastada pelo divisor).
     pub sidebar_width: f32,
+    /// Inspetor aberto à direita.
+    pub inspector: InspectorPref,
     /// Diretório onde o shell abre quando não há worktree selecionada.
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
@@ -110,6 +145,7 @@ impl Default for Settings {
             font_size: theme::TERMINAL_FONT_SIZE,
             app_font_size: APP_FONT_SIZE_DEFAULT,
             sidebar_width: theme::SIDEBAR_WIDTH,
+            inspector: InspectorPref::default(),
             default_path: None,
             show_fps: false,
             automated_action_policy: control::Politica::default(),
@@ -199,12 +235,13 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
             self.app_font_size,
             self.sidebar_width,
+            self.inspector.name(),
             self.show_fps,
             self.automated_action_policy.nome(),
             self.agent_presence_badges,
@@ -242,6 +279,12 @@ impl Settings {
 
         if let Some(value) = number_of(text, "sidebar_width") {
             settings.set_sidebar_width(value as f32);
+        }
+
+        if let Some(value) = value_of(text, "inspector")
+            && let Some(inspector) = InspectorPref::from_name(&value)
+        {
+            settings.inspector = inspector;
         }
 
         if let Some(value) = boolean_of(text, "show_fps") {
@@ -380,6 +423,19 @@ mod tests {
     }
 
     #[test]
+    fn inspetor_ida_e_volta_e_valor_desconhecido_cai_no_padrao() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.inspector, InspectorPref::Nenhum);
+
+        settings.inspector = InspectorPref::Git;
+        let de_volta = Settings::parse(&settings.to_json());
+        assert_eq!(de_volta.inspector, InspectorPref::Git);
+
+        let torto = Settings::parse(r#"{ "inspector": "painel-magico" }"#);
+        assert_eq!(torto.inspector, InspectorPref::Nenhum);
+    }
+
+    #[test]
     fn largura_da_sidebar_ida_e_volta_e_respeita_os_limites() {
         let settings = Settings {
             sidebar_width: 340.0,
@@ -446,12 +502,12 @@ mod tests {
     #[test]
     fn atalho_trocado_sobrevive_ao_arquivo() {
         let mut settings = Settings::default();
-        assert!(settings.shortcuts.set(Shortcut::NewTab, "ctrl-alt-n"));
+        assert!(settings.shortcuts.set(Shortcut::NewTab, "ctrl-alt-j"));
         assert!(settings.shortcuts.set(Shortcut::OpenSettings, "ctrl-alt-,"));
 
         let parsed = Settings::parse(&settings.to_json());
 
-        assert_eq!(parsed.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-n");
+        assert_eq!(parsed.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-j");
         assert_eq!(parsed.shortcuts.chord(Shortcut::OpenSettings), "ctrl-alt-,");
         assert_eq!(parsed, settings);
     }
@@ -469,10 +525,10 @@ mod tests {
     fn atalho_repetido_no_arquivo_mantem_o_primeiro() {
         // `new_tab` vem antes de `close_tab` em `Shortcut::ALL` e fica com o chord.
         let settings = Settings::parse(
-            "{\"shortcut.new_tab\": \"ctrl-alt-g\", \"shortcut.close_tab\": \"ctrl-alt-g\"}",
+            "{\"shortcut.new_tab\": \"ctrl-alt-y\", \"shortcut.close_tab\": \"ctrl-alt-y\"}",
         );
 
-        assert_eq!(settings.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-g");
+        assert_eq!(settings.shortcuts.chord(Shortcut::NewTab), "ctrl-alt-y");
         assert_eq!(settings.shortcuts.chord(Shortcut::CloseTab), "ctrl-alt-w");
     }
 

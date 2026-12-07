@@ -33,14 +33,15 @@ mod controle;
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
-        CloseTab, CopySelection, GrowHeight, GrowWidth, JumpToLatestUnread, NewTab, NextPane,
-        NextTab, OpenSettings, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight,
-        ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
+        CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
+        JumpToLatestUnread, NewTab, NextPane, NextTab, OpenSettings, Palette as PaletteAction_,
+        PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth,
+        SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
     log::{self, Filter},
-    settings::{Settings, ThemePref},
+    settings::{InspectorPref, Settings, ThemePref},
     theme::{self, Palette},
     ui::{
         about::{AboutProps, about},
@@ -48,8 +49,10 @@ use crate::{
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         icon_button::{icon_button, icon_button_with_hint},
+        inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
         menu::{LinhaAction, MenuAction, RepoAction, menu, menu_da_linha, menu_do_repo},
         notifications as notificacoes_ui,
+        palette::{Linha as LinhaDaPaleta, PaletteAction, palette as palette_ui},
         settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::status_bar,
@@ -62,6 +65,12 @@ use crate::{
 
 /// Intervalo do laço que lê as PTYs: entra direto na latência da digitação.
 const POLL_INTERVAL_MS: u64 = 8;
+/// Espera antes de gravar a recência da palette (o usuário executa vários itens seguidos).
+const RECENCIA_SAVE_DELAY: Duration = Duration::from_secs(2);
+/// Intervalo de releitura do resumo do git enquanto o inspetor está aberto.
+const RESUMO_TICK: Duration = Duration::from_secs(3);
+/// Quanto esperar a worktree nova (e a lista de scripts) antes de desistir do `setup`.
+const SETUP_PRAZO: Duration = Duration::from_secs(5);
 /// Espera o tamanho assentar antes de reflowar a tela.
 ///
 /// Reflow do emulador custa mais que um quadro com TUI cheia (medido ~26 ms com tela densa): se
@@ -204,6 +213,131 @@ pub struct Root {
     demo_agentes: bool,
     /// Card de opções da demo (`linha`/`repo`), aberto quando o git responde.
     demo_card: Option<&'static str>,
+    /// Abas de script, por id da aba: o script que ela roda.
+    scripts_por_aba: HashMap<u64, core_state::Script>,
+    /// Abas de script cujo processo já terminou (o "parar" deixa de valer).
+    scripts_encerrados: std::collections::HashSet<u64>,
+    /// Recência dos itens da palette (`palette.json`).
+    recencia: core_state::paleta::Recencia,
+    /// Quando gravar a recência (debounce).
+    recencia_due: Option<Instant>,
+    /// Inspetor aberto (`None` = fechado).
+    inspector: Option<Painel>,
+    /// Filtros do inspetor de notificações.
+    inspector_filtro: crate::ui::inspector::Filtro,
+    /// Resumo do git do worktree selecionado.
+    resumo: Option<GitResumo>,
+    /// Quando reler o resumo do git.
+    resumo_due: Option<Instant>,
+    /// O item "abrir repositório" da palette pediu o seletor de pasta (que precisa da janela).
+    pedido_abrir_repositorio: bool,
+    /// Worktree recém-criada cujo `setup` ainda não rodou, e o prazo para esperar a lista de
+    /// scripts chegar.
+    setup_pendente: Option<(PathBuf, Instant)>,
+    /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
+    /// 3 s: rodá-lo aqui derrubaria um quadro).
+    resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
+}
+
+/// Um item do catálogo da palette e o que ele executa.
+#[derive(Debug, Clone)]
+struct ItemDaPaleta {
+    /// Texto, categoria e estado do item.
+    item: core_state::paleta::Item,
+    /// O que o ↵ faz.
+    acao: Acao,
+}
+
+/// Ação de um item da palette.
+#[derive(Debug, Clone)]
+enum Acao {
+    /// Evento do domínio.
+    Evento(Event),
+    /// Abre Configurações na seção.
+    Configuracao(Section),
+    /// Alterna a sidebar.
+    Sidebar,
+    /// Mostra um inspetor.
+    Inspetor(Painel),
+    /// Roda um script da worktree ativa.
+    RodarScript(String),
+    /// Para o script da aba.
+    PararScript(u64),
+    /// Abre o diálogo de worktree nova no repositório principal.
+    NovoWorktree,
+    /// Abre a confirmação de apagar a worktree.
+    ApagarWorktree(WorktreeId),
+    /// Abre o seletor de repositório.
+    AbrirRepositorio,
+    /// Item sem contexto: nunca executa.
+    Nada,
+}
+
+/// Lê o resumo do git e converte para o que o painel desenha (roda fora da thread de UI).
+fn resumo_do_disco(path: &Path) -> GitResumo {
+    match git_repo::resumo(path) {
+        Ok(Some(resumo)) => GitResumo {
+            branch: resumo
+                .branch
+                .clone()
+                .unwrap_or_else(|| "HEAD destacado".to_owned()),
+            ahead: resumo.ahead,
+            behind: resumo.behind,
+            staged: resumo.staged,
+            unstaged: resumo.unstaged,
+            conflitos: resumo.conflitos,
+            nao_rastreados: resumo.nao_rastreados,
+            erro: None,
+        },
+        Ok(None) => GitResumo {
+            branch: "esta pasta não é um repositório git".to_owned(),
+            ..GitResumo::default()
+        },
+        Err(erro) => GitResumo {
+            branch: "falha ao ler o git".to_owned(),
+            erro: Some(erro.to_string()),
+            ..GitResumo::default()
+        },
+    }
+}
+
+/// Cor do tipo de script (`03` §4.2): verde roda, amarelo testa, vermelho publica, azul analisa,
+/// teal formata, roxo é livre.
+fn cor_do_tipo(tipo: core_state::TipoScript, palette: &Palette) -> u32 {
+    use core_state::TipoScript;
+    match tipo {
+        TipoScript::Run | TipoScript::Setup => palette.success,
+        TipoScript::Test => palette.warning,
+        TipoScript::Deploy => palette.danger,
+        TipoScript::Lint => palette.info,
+        TipoScript::Format => palette.accent,
+        TipoScript::Custom => palette.text_muted,
+    }
+}
+
+/// Monta um item do catálogo com o motivo do item desabilitado no subtítulo.
+#[allow(clippy::too_many_arguments)]
+fn item(
+    id: impl Into<String>,
+    titulo: impl Into<String>,
+    subtitulo: Option<String>,
+    atalho: Option<String>,
+    categoria: core_state::paleta::Categoria,
+    habilitada: bool,
+    motivo: &str,
+    acao: Acao,
+) -> ItemDaPaleta {
+    ItemDaPaleta {
+        item: core_state::paleta::Item {
+            id: id.into(),
+            titulo: titulo.into(),
+            subtitulo: subtitulo.or_else(|| (!habilitada).then(|| motivo.to_owned())),
+            atalho,
+            categoria,
+            habilitada,
+        },
+        acao: if habilitada { acao } else { Acao::Nada },
+    }
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -219,6 +353,15 @@ enum Overlay {
     MenuDoRepo { repository: RepoId, top: f32 },
     /// "Sobre": versão e links.
     About,
+    /// Command palette aberta.
+    Paleta {
+        /// Texto digitado.
+        consulta: String,
+        /// Índice selecionado na lista visível.
+        selecao: usize,
+        /// Restringe a uma categoria (`Ctrl+Alt+K` abre só worktrees).
+        categoria: Option<core_state::paleta::Categoria>,
+    },
     /// Tela de Configurações, no lugar do workspace.
     Settings {
         /// Seção aberta.
@@ -331,6 +474,21 @@ impl Root {
             janela_ativa: true,
             demo_agentes: false,
             demo_card: None,
+            scripts_por_aba: HashMap::new(),
+            scripts_encerrados: std::collections::HashSet::new(),
+            recencia: persistence::recencia::carregar(),
+            recencia_due: None,
+            inspector: match settings.inspector {
+                InspectorPref::Nenhum => None,
+                InspectorPref::Notificacoes => Some(Painel::Notificacoes),
+                InspectorPref::Git => Some(Painel::Git),
+            },
+            inspector_filtro: crate::ui::inspector::Filtro::default(),
+            resumo: None,
+            resumo_due: Some(Instant::now()),
+            pedido_abrir_repositorio: false,
+            setup_pendente: None,
+            resumo_thread: None,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -510,6 +668,18 @@ impl Root {
                     capturing: None,
                 })
             }
+            Ok("paleta") => {
+                root.abrir_paleta(None, cx);
+                if let Some(Overlay::Paleta { consulta, .. }) = &mut root.overlay {
+                    consulta.push_str("di");
+                }
+            }
+            Ok("inspetor") => {
+                root.inspector = Some(Painel::Git);
+                root.resumo_due = Some(Instant::now());
+                root.carregar_resumo();
+            }
+            Ok("notificacoes") => root.inspector = Some(Painel::Notificacoes),
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
             Ok("linha") => root.demo_card = Some("linha"),
             Ok("repo") => root.demo_card = Some("repo"),
@@ -517,6 +687,27 @@ impl Root {
         }
         // As worktrees podem já ter carregado acima (o git responde no boot).
         root.abrir_card_de_demo();
+
+        // Preview: scripts de exemplo na worktree aberta (o menu e a seção `scripts` os mostram).
+        if std::env::var_os("ARAPUA_UI_DEMO_SCRIPTS").is_some()
+            && let Some(raiz) = root.raiz_do_repo_selecionado()
+        {
+            let caminho = persistence::scripts::caminho_do_repo(&raiz);
+            if !caminho.exists() {
+                persistence::arquivo::escrever(&caminho, &persistence::scripts::exemplo()).ok();
+            }
+            if let Some(repo) = root.repo_selecionado() {
+                let eventos = root.run(Command::LoadScripts {
+                    repository: repo,
+                    raiz,
+                });
+                root.dispatch_many(eventos, cx);
+            }
+            // Preview: roda o script `run` sem teclado, para ver a aba e as variáveis.
+            if std::env::var_os("ARAPUA_UI_DEMO_SCRIPT_ABERTA").is_some() {
+                root.dispatch(Event::RunScript("run".to_owned()), cx);
+            }
+        }
 
         // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
         if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
@@ -548,6 +739,9 @@ impl Root {
                         root.atender_controle(cx);
                         root.liberar_notificacoes(cx);
                         root.varrer_agentes(cx);
+                        root.refresh_scripts();
+                        root.refresh_inspetor();
+                        root.atender_setup_pendente(cx);
                         if root.pump_terminals(cx) || leu {
                             cx.notify();
                         }
@@ -1728,6 +1922,42 @@ impl Root {
                 self.request_save();
                 Vec::new()
             }
+            Command::LoadScripts { repository, raiz } => {
+                let do_repo = persistence::scripts::carregar(&raiz);
+                let globais = persistence::scripts::carregar_globais();
+
+                if let Some(problema) = do_repo
+                    .as_ref()
+                    .and_then(|lido| lido.problema.clone())
+                    .or_else(|| globais.as_ref().and_then(|lido| lido.problema.clone()))
+                {
+                    self.state.last_error = Some(format!("scripts: {problema}"));
+                }
+
+                let repo = do_repo.map(|lido| lido.scripts).unwrap_or_default();
+                let globais = globais.map(|lido| lido.scripts).unwrap_or_default();
+
+                vec![Event::ScriptsLoaded {
+                    repository,
+                    scripts: core_state::script::efetivos(&repo, &globais),
+                }]
+            }
+            Command::SaveRecencia => {
+                if let Err(erro) = persistence::recencia::salvar(&self.recencia) {
+                    crate::log_warn!("recência não foi gravada: {erro}");
+                }
+                Vec::new()
+            }
+            Command::RunScript {
+                tab,
+                script,
+                escopo,
+            } => {
+                if let Err(erro) = self.abrir_script(tab, &script, escopo) {
+                    self.state.last_error = Some(format!("script não abriu: {erro}"));
+                }
+                Vec::new()
+            }
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
                     Ok(()) => vec![Event::ReloadWorktrees],
@@ -1768,6 +1998,41 @@ impl Root {
                 }]
             }
         }
+    }
+
+    /// Sobe a PTY de um script e a registra no mapa de scripts em execução.
+    fn abrir_script(
+        &mut self,
+        tab: TabId,
+        script: &core_state::Script,
+        escopo: core_state::Escopo,
+    ) -> Result<(), String> {
+        let cwd = self.worktree_directory(tab);
+        let mut ambiente = self.ambiente_da_aba(tab);
+        ambiente.push(("ARAPUA_SCRIPT_ID".to_owned(), script.id.clone()));
+        ambiente.push((
+            "ARAPUA_SCRIPT_KIND".to_owned(),
+            script.tipo.nome().to_owned(),
+        ));
+        ambiente.push(("ARAPUA_SCRIPT_SCOPE".to_owned(), escopo.nome().to_owned()));
+        ambiente.push(("ARAPUA_SCRIPT_NAME".to_owned(), script.nome.clone()));
+
+        let envs: Vec<(&str, &str)> = ambiente
+            .iter()
+            .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
+            .collect();
+
+        let mut terminal =
+            terminal::Terminal::spawn_comando(80, 24, cwd.as_deref(), &script.comando, &envs)
+                .map_err(|erro| erro.to_string())?;
+
+        let palette = *self.palette();
+        terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+        terminal.set_palette(self.settings.terminal_theme);
+        self.terminals.insert(tab.get(), terminal);
+        self.scripts_por_aba.insert(tab.get(), script.clone());
+
+        Ok(())
     }
 
     fn dispatch_many(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
@@ -1827,7 +2092,80 @@ impl Root {
     }
 
     /// Trata uma tecla enquanto uma camada modal está aberta.
+    /// Teclado da palette: ↑/↓ pulam item desabilitado, ↵ executa, Esc fecha, o resto edita a
+    /// consulta (`02` §5).
+    fn paleta_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some(Overlay::Paleta {
+            consulta,
+            selecao,
+            categoria,
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        let visiveis = self.paleta_visiveis(&consulta, categoria);
+        let itens = self.itens_da_paleta();
+        let habilitado = |indice: usize| {
+            visiveis
+                .get(indice)
+                .is_some_and(|indice| itens[*indice].item.habilitada)
+        };
+
+        match keystroke.key.as_str() {
+            "escape" => self.close_overlay(cx),
+            "enter" => self.executar_paleta(selecao, cx),
+            "up" | "down" | "pageup" | "pagedown" => {
+                let passo: i64 = match keystroke.key.as_str() {
+                    "up" => -1,
+                    "down" => 1,
+                    "pageup" => -5,
+                    _ => 5,
+                };
+                let mut alvo = selecao as i64;
+                // Avança até um item habilitado, sem dar a volta: o topo/fim é o limite.
+                for _ in 0..visiveis.len().max(1) {
+                    alvo = (alvo + passo).clamp(0, visiveis.len().saturating_sub(1) as i64);
+                    if habilitado(alvo as usize) {
+                        break;
+                    }
+                }
+                if let Some(Overlay::Paleta { selecao, .. }) = &mut self.overlay {
+                    *selecao = alvo as usize;
+                }
+                cx.notify();
+            }
+            "backspace" => {
+                if let Some(Overlay::Paleta {
+                    consulta, selecao, ..
+                }) = &mut self.overlay
+                {
+                    consulta.pop();
+                    *selecao = 0;
+                }
+                cx.notify();
+            }
+            _ => {
+                if let Some(typed) = typed_char(keystroke) {
+                    if let Some(Overlay::Paleta {
+                        consulta, selecao, ..
+                    }) = &mut self.overlay
+                    {
+                        consulta.push_str(&typed);
+                        *selecao = 0;
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     fn overlay_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Some(Overlay::Paleta { .. })) {
+            self.paleta_key(keystroke, cx);
+            return;
+        }
+
         if let Some(Overlay::Settings { capturing, .. }) = &self.overlay
             && let Some(shortcut) = *capturing
         {
@@ -1960,6 +2298,659 @@ impl Root {
         self.notificacoes_popover = None;
         self.dispatch(Event::IrParaNaoLida, cx);
     }
+
+    fn on_palette(&mut self, _: &PaletteAction_, _: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_paleta(None, cx);
+    }
+
+    fn on_palette_worktree(&mut self, _: &PaletteWorktree, _: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_paleta(Some(core_state::paleta::Categoria::Worktree), cx);
+    }
+
+    fn on_toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_visible = !self.sidebar_visible;
+        cx.notify();
+    }
+
+    fn on_inspector_notifications(
+        &mut self,
+        _: &InspectorNotifications,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.alternar_inspetor(Painel::Notificacoes, cx);
+    }
+
+    fn on_inspector_git(&mut self, _: &InspectorGit, _: &mut Window, cx: &mut Context<Self>) {
+        self.alternar_inspetor(Painel::Git, cx);
+    }
+
+    /// Abre a palette (com categoria fixa ou não).
+    fn abrir_paleta(
+        &mut self,
+        categoria: Option<core_state::paleta::Categoria>,
+        cx: &mut Context<Self>,
+    ) {
+        self.notificacoes_popover = None;
+        self.overlay = Some(Overlay::Paleta {
+            consulta: String::new(),
+            selecao: 0,
+            categoria,
+        });
+        cx.notify();
+    }
+
+    /// Abre o inspetor pedido; o mesmo atalho com ele aberto fecha.
+    fn alternar_inspetor(&mut self, painel: Painel, cx: &mut Context<Self>) {
+        self.inspector = (self.inspector != Some(painel)).then_some(painel);
+        self.settings.inspector = match self.inspector {
+            None => InspectorPref::Nenhum,
+            Some(Painel::Notificacoes) => InspectorPref::Notificacoes,
+            Some(Painel::Git) => InspectorPref::Git,
+        };
+        if self.inspector == Some(Painel::Git) {
+            self.resumo_due = Some(Instant::now());
+        }
+        self.salvar_settings();
+        cx.notify();
+    }
+
+    /// Catálogo da palette com o contexto da tela já resolvido (item sem contexto fica
+    /// desabilitado, nunca oculto — FR-040).
+    fn itens_da_paleta(&self) -> Vec<ItemDaPaleta> {
+        use core_state::paleta::Categoria;
+
+        let mut itens: Vec<ItemDaPaleta> = Vec::new();
+        let trabalho = self.state.selected_worktree.is_some();
+        let pane = self.state.focused;
+        let paineis = self.state.layout.panes().len();
+        let nao_lidas = self.state.notificacoes.nao_lidas(None);
+        let atalho = |shortcut| Some(self.chord_label(shortcut));
+
+        // Worktrees: um item por linha da sidebar.
+        for repository in &self.state.repositories {
+            for worktree in &repository.worktrees {
+                let detalhe = worktree.branch.as_ref().map_or_else(
+                    || repository.name.clone(),
+                    |branch| format!("{} · {branch}", repository.name),
+                );
+                itens.push(item(
+                    format!("worktree-{}", worktree.id.get()),
+                    format!("ir para {}", worktree.name),
+                    Some(detalhe),
+                    None,
+                    Categoria::Worktree,
+                    self.state.selected_worktree != Some(worktree.id),
+                    "já está na tela",
+                    Acao::Evento(Event::SelectWorktree(worktree.id)),
+                ));
+            }
+        }
+
+        let tem_git = self
+            .state
+            .repositories
+            .iter()
+            .any(|repo| repo.kind == RepoKind::Git);
+        let selecionada = self.state.selected_worktree;
+
+        itens.push(item(
+            "atualizar-worktrees",
+            "atualizar worktrees",
+            None,
+            None,
+            Categoria::Worktree,
+            !self.state.repositories.is_empty(),
+            "nenhum repositório aberto",
+            Acao::Evento(Event::ReloadWorktrees),
+        ));
+        itens.push(item(
+            "novo-worktree",
+            "novo worktree…",
+            None,
+            None,
+            Categoria::Worktree,
+            tem_git,
+            "nenhum repositório git",
+            Acao::NovoWorktree,
+        ));
+        itens.push(item(
+            "arquivar-worktree",
+            "arquivar worktree",
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            selecionada.map_or(Acao::Nada, |worktree| {
+                Acao::Evento(Event::SetArchived {
+                    worktree,
+                    archived: true,
+                })
+            }),
+        ));
+        itens.push(item(
+            "apagar-worktree",
+            "apagar worktree…",
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            selecionada.map_or(Acao::Nada, Acao::ApagarWorktree),
+        ));
+        itens.push(item(
+            "abrir-repositorio",
+            "abrir repositório…",
+            None,
+            None,
+            Categoria::Worktree,
+            true,
+            "",
+            Acao::AbrirRepositorio,
+        ));
+
+        // Abas e painéis.
+        itens.push(item(
+            "nova-aba",
+            "nova aba",
+            None,
+            atalho(Shortcut::NewTab),
+            Categoria::Aba,
+            pane.is_some(),
+            "nenhum painel",
+            pane.map_or(Acao::Nada, |pane| Acao::Evento(Event::NewTab(pane))),
+        ));
+        let aba_ativa = pane
+            .and_then(|pane| self.state.layout.pane(pane))
+            .and_then(|pane| pane.selected);
+        itens.push(item(
+            "fechar-aba",
+            "fechar aba",
+            None,
+            atalho(Shortcut::CloseTab),
+            Categoria::Aba,
+            aba_ativa.is_some(),
+            "nenhuma aba",
+            aba_ativa.map_or(Acao::Nada, |aba| Acao::Evento(Event::CloseTab(aba))),
+        ));
+        for (id, titulo, eixo, shortcut) in [
+            (
+                "dividir-direita",
+                "dividir à direita",
+                Axis::Horizontal,
+                Shortcut::SplitRight,
+            ),
+            (
+                "dividir-abaixo",
+                "dividir abaixo",
+                Axis::Vertical,
+                Shortcut::SplitDown,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Painel,
+                pane.is_some(),
+                "nenhum painel",
+                pane.map_or(Acao::Nada, |pane| {
+                    Acao::Evento(Event::SplitPane(pane, eixo))
+                }),
+            ));
+        }
+        for (id, titulo, direcao, shortcut) in [
+            (
+                "proximo-painel",
+                "próximo painel",
+                Direction::Next,
+                Shortcut::NextPane,
+            ),
+            (
+                "painel-anterior",
+                "painel anterior",
+                Direction::Previous,
+                Shortcut::PreviousPane,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Painel,
+                paineis > 1,
+                "um painel só",
+                Acao::Evento(Event::CycleFocus(direcao)),
+            ));
+        }
+        for (id, titulo, delta, shortcut) in [
+            ("alargar", "alargar painel", 0.05_f32, Shortcut::GrowWidth),
+            (
+                "estreitar",
+                "estreitar painel",
+                -0.05_f32,
+                Shortcut::ShrinkWidth,
+            ),
+            (
+                "aumentar-altura",
+                "aumentar altura",
+                0.05_f32,
+                Shortcut::GrowHeight,
+            ),
+            (
+                "diminuir-altura",
+                "diminuir altura",
+                -0.05_f32,
+                Shortcut::GrowHeight,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Painel,
+                paineis > 1,
+                "um painel só",
+                pane.map_or(Acao::Nada, |pane| {
+                    Acao::Evento(Event::AdjustSplit { pane, delta })
+                }),
+            ));
+        }
+        itens.push(item(
+            "mostrar-sidebar",
+            if self.sidebar_visible {
+                "ocultar sidebar"
+            } else {
+                "mostrar sidebar"
+            },
+            None,
+            atalho(Shortcut::ToggleSidebar),
+            Categoria::Painel,
+            true,
+            "",
+            Acao::Sidebar,
+        ));
+
+        // Notificações e inspetores.
+        itens.push(item(
+            "ir-para-nao-lida",
+            "ir para a não lida",
+            None,
+            atalho(Shortcut::JumpToLatestUnread),
+            Categoria::Notificacao,
+            nao_lidas > 0,
+            "nenhuma não lida",
+            Acao::Evento(Event::IrParaNaoLida),
+        ));
+        itens.push(item(
+            "marcar-notificacoes-lidas",
+            "marcar notificações como lidas",
+            None,
+            None,
+            Categoria::Notificacao,
+            nao_lidas > 0,
+            "nenhuma não lida",
+            Acao::Evento(Event::MarcarNotificacoesLidas { worktree: None }),
+        ));
+        for (id, titulo, painel, shortcut) in [
+            (
+                "inspetor-notificacoes",
+                "inspetor de notificações",
+                Painel::Notificacoes,
+                Shortcut::InspectorNotifications,
+            ),
+            (
+                "inspetor-git",
+                "inspetor de git",
+                Painel::Git,
+                Shortcut::InspectorGit,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Notificacao,
+                true,
+                "",
+                Acao::Inspetor(painel),
+            ));
+        }
+
+        // Scripts da worktree ativa.
+        for efetivo in &self.state.scripts {
+            let script = &efetivo.script;
+            itens.push(item(
+                format!("script-{}", script.id),
+                format!("rodar {}", script.nome),
+                None,
+                None,
+                Categoria::Script,
+                trabalho,
+                "nenhuma worktree",
+                Acao::RodarScript(script.id.clone()),
+            ));
+            let vivo = self.aba_do_script(&script.id);
+            itens.push(item(
+                format!("script-parar-{}", script.id),
+                format!("parar {}", script.nome),
+                None,
+                None,
+                Categoria::Script,
+                vivo.is_some(),
+                "não está rodando",
+                vivo.map_or(Acao::Nada, Acao::PararScript),
+            ));
+        }
+
+        // Configurações, uma por seção.
+        for section in Section::ALL {
+            itens.push(item(
+                format!("settings-{}", section.label()),
+                format!("configurações: {}", section.label()),
+                None,
+                atalho(Shortcut::OpenSettings),
+                Categoria::Configuracao,
+                true,
+                "",
+                Acao::Configuracao(section),
+            ));
+        }
+
+        itens
+    }
+
+    /// Atalho em vigor, formatado para a lista.
+    fn chord_label(&self, shortcut: Shortcut) -> String {
+        keymap::label(&self.settings.shortcuts, shortcut)
+    }
+
+    /// Índices dos itens visíveis para a consulta, na ordem de exibição.
+    fn paleta_visiveis(
+        &self,
+        consulta: &str,
+        categoria: Option<core_state::paleta::Categoria>,
+    ) -> Vec<usize> {
+        let itens = self.itens_da_paleta();
+        core_state::paleta::ordenar(
+            &itens
+                .iter()
+                .map(|item| item.item.clone())
+                .collect::<Vec<_>>(),
+            consulta,
+            &self.recencia,
+        )
+        .into_iter()
+        .filter(|indice| {
+            categoria.is_none_or(|categoria| itens[*indice].item.categoria == categoria)
+        })
+        .collect()
+    }
+
+    /// Executa o item escolhido na palette.
+    fn executar_paleta(&mut self, indice_visivel: usize, cx: &mut Context<Self>) {
+        let Some(Overlay::Paleta {
+            consulta,
+            categoria,
+            ..
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        let visiveis = self.paleta_visiveis(&consulta, categoria);
+        let Some(indice) = visiveis.get(indice_visivel).copied() else {
+            return;
+        };
+        let itens = self.itens_da_paleta();
+        let Some(escolhido) = itens.get(indice).cloned() else {
+            return;
+        };
+        if !escolhido.item.habilitada {
+            return;
+        }
+
+        self.overlay = None;
+        self.recencia.usar(&escolhido.item.id);
+        self.recencia_due = Some(Instant::now() + RECENCIA_SAVE_DELAY);
+
+        match escolhido.acao {
+            Acao::Evento(evento) => self.dispatch(evento, cx),
+            Acao::Configuracao(section) => {
+                self.overlay = Some(Overlay::Settings {
+                    section,
+                    editing_path: false,
+                    capturing: None,
+                });
+            }
+            Acao::Sidebar => self.sidebar_visible = !self.sidebar_visible,
+            Acao::Inspetor(painel) => self.alternar_inspetor(painel, cx),
+            Acao::RodarScript(id) => self.rodar_script(&id, cx),
+            Acao::PararScript(aba) => self.parar_script(aba, cx),
+            Acao::NovoWorktree => {
+                if let Some(repo) = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.kind == RepoKind::Git)
+                    .map(|repo| repo.id)
+                {
+                    self.create_worktree(repo, cx);
+                }
+            }
+            Acao::ApagarWorktree(worktree) => self.ask_delete(worktree, cx),
+            Acao::AbrirRepositorio => {
+                // O seletor precisa da janela: abre no próximo clique do botão de menu.
+                self.pedido_abrir_repositorio = true;
+            }
+            Acao::Nada => {}
+        }
+
+        cx.notify();
+    }
+
+    /// Aba viva de um script, se ele já estiver rodando.
+    fn aba_do_script(&self, id: &str) -> Option<u64> {
+        self.scripts_por_aba.iter().find_map(|(aba, script)| {
+            (script.id == id && !self.scripts_encerrados.contains(aba)).then_some(*aba)
+        })
+    }
+
+    /// Marca as abas de script cujo processo terminou (o menu e a palette deixam de oferecer
+    /// "parar"; rodar de novo cria outra aba).
+    fn refresh_scripts(&mut self) {
+        let encerrados: Vec<u64> = self
+            .scripts_por_aba
+            .keys()
+            .filter(|aba| !self.scripts_encerrados.contains(*aba))
+            .filter(|aba| {
+                self.terminals
+                    .get_mut(*aba)
+                    .is_some_and(|terminal| terminal.encerrada().is_some())
+            })
+            .copied()
+            .collect();
+
+        for aba in encerrados {
+            self.scripts_encerrados.insert(aba);
+        }
+    }
+
+    /// Roda um script: foca a aba existente ou cria uma nova (FR-024).
+    fn rodar_script(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(aba) = self.aba_do_script(id) {
+            self.dispatch(Event::SelectTab(TabId::from_raw(aba)), cx);
+            return;
+        }
+
+        self.dispatch(Event::RunScript(id.to_owned()), cx);
+    }
+
+    /// Mata o processo do script e fecha a aba.
+    fn parar_script(&mut self, aba: u64, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminals.get_mut(&aba) {
+            terminal.kill();
+        }
+        self.scripts_por_aba.remove(&aba);
+        self.dispatch(Event::CloseTab(TabId::from_raw(aba)), cx);
+    }
+
+    /// Seleciona a worktree recém-criada e roda o `setup` do repositório nela (se houver).
+    fn atender_setup_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some((path, prazo)) = self.setup_pendente.clone() else {
+            return;
+        };
+
+        if Instant::now() > prazo {
+            self.setup_pendente = None;
+            return;
+        }
+
+        let Some(id) = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == path)
+            .map(|worktree| worktree.id)
+        else {
+            return;
+        };
+
+        if self.state.selected_worktree != Some(id) {
+            self.dispatch(Event::SelectWorktree(id), cx);
+            return;
+        }
+
+        // A lista de scripts chega depois do `SelectWorktree` (é I/O). Sem scripts, o prazo
+        // resolve; com scripts, o `setup` entra na primeira aba da worktree nova.
+        if self.state.scripts.is_empty() {
+            return;
+        }
+
+        self.setup_pendente = None;
+        self.dispatch(Event::RunSetup(id), cx);
+    }
+
+    /// Relê o resumo do git do worktree selecionado, numa thread.
+    fn carregar_resumo(&mut self) {
+        self.resumo_due = None;
+        let Some(path) = self
+            .state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(_, worktree)| worktree.path.clone())
+        else {
+            self.resumo = None;
+            return;
+        };
+
+        if self.resumo_thread.is_some() {
+            // A leitura anterior ainda não voltou: pede de novo no próximo tick.
+            self.resumo_due = Some(Instant::now() + RESUMO_TICK);
+            return;
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(resumo_do_disco(&path)).ok();
+        });
+        self.resumo_thread = Some(rx);
+    }
+
+    /// Recolhe o resumo que a thread terminou de ler.
+    fn receber_resumo(&mut self) {
+        let Some(rx) = &self.resumo_thread else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(resumo) => {
+                self.resumo_thread = None;
+                self.resumo = Some(resumo);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.resumo_thread = None,
+        }
+    }
+
+    /// Tick do inspetor: relê o resumo e grava a recência vencida.
+    fn refresh_inspetor(&mut self) {
+        let agora = Instant::now();
+        self.receber_resumo();
+        if self.resumo_due.is_some_and(|quando| quando <= agora)
+            && self.inspector == Some(Painel::Git)
+        {
+            self.carregar_resumo();
+            self.resumo_due = Some(agora + RESUMO_TICK);
+        }
+
+        if self.recencia_due.is_some_and(|quando| quando <= agora) {
+            self.recencia_due = None;
+            self.run(Command::SaveRecencia);
+        }
+    }
+
+    /// Repositório da worktree selecionada.
+    fn repo_selecionado(&self) -> Option<RepoId> {
+        self.state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.id)
+    }
+
+    /// Raiz do repositório da worktree selecionada.
+    fn raiz_do_repo_selecionado(&self) -> Option<PathBuf> {
+        self.state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.path.clone())
+    }
+
+    /// Linhas da seção `scripts`, com o tipo e o escopo já resolvidos.
+    fn scripts_da_tela(&self) -> Vec<crate::ui::settings::ScriptRow> {
+        let palette = *self.palette();
+        self.state
+            .scripts
+            .iter()
+            .map(|efetivo| crate::ui::settings::ScriptRow {
+                id: efetivo.script.id.clone(),
+                nome: efetivo.script.nome.clone(),
+                tipo: efetivo.script.tipo.nome(),
+                escopo: efetivo.escopo.nome(),
+                cor: cor_do_tipo(efetivo.script.tipo, &palette),
+            })
+            .collect()
+    }
+
+    /// Caminho do `.arapua/scripts.json` do repositório selecionado.
+    fn scripts_path(&self) -> String {
+        self.raiz_do_repo_selecionado().map_or_else(
+            || "nenhum repositório selecionado".to_owned(),
+            |raiz| {
+                persistence::scripts::caminho_do_repo(&raiz)
+                    .display()
+                    .to_string()
+            },
+        )
+    }
+
+    /// O arquivo de scripts do repositório existe.
+    fn scripts_do_repo(&self) -> bool {
+        self.raiz_do_repo_selecionado()
+            .is_some_and(|raiz| persistence::scripts::caminho_do_repo(&raiz).exists())
+    }
+
+    /// Salva as preferências (o inspetor aberto, por exemplo).
+    fn salvar_settings(&mut self) {
+        if let Err(erro) = self.settings.save() {
+            crate::log_warn!("configuração não foi gravada: {erro}");
+        }
+    }
 }
 
 impl Drop for Root {
@@ -1993,6 +2984,11 @@ impl Render for Root {
             self.ultima_varredura = None;
         }
         self.janela_ativa = ativa;
+        if self.pedido_abrir_repositorio {
+            self.pedido_abrir_repositorio = false;
+            self.pick_repository(window, cx);
+        }
+
         // A UI inteira é dimensionada em `rem` (text_sm, text_xs…): uma linha muda a escala.
         window.set_rem_size(px(self.settings.app_font_size));
         let palette = *self.palette();
@@ -2036,6 +3032,11 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_copy_selection))
             .on_action(cx.listener(Self::on_paste_clipboard))
             .on_action(cx.listener(Self::on_jump_to_latest_unread))
+            .on_action(cx.listener(Self::on_palette))
+            .on_action(cx.listener(Self::on_palette_worktree))
+            .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_inspector_notifications))
+            .on_action(cx.listener(Self::on_inspector_git))
             .child(title_bar(
                 &palette,
                 props,
@@ -2108,14 +3109,63 @@ impl Root {
         }
 
         match self.overlay.as_ref()? {
+            Overlay::Paleta {
+                consulta,
+                selecao,
+                categoria,
+            } => {
+                let itens = self.itens_da_paleta();
+                let visiveis = self.paleta_visiveis(consulta, *categoria);
+                let linhas: Vec<LinhaDaPaleta> = visiveis
+                    .iter()
+                    .take(theme::PALETTE_MAX_ITENS)
+                    .map(|indice| {
+                        let item = &itens[*indice].item;
+                        LinhaDaPaleta {
+                            titulo: item.titulo.clone(),
+                            subtitulo: item.subtitulo.clone(),
+                            atalho: item.atalho.clone(),
+                            habilitada: item.habilitada,
+                        }
+                    })
+                    .collect();
+
+                let weak = cx.weak_entity();
+                Some(
+                    palette_ui(&palette, consulta, &linhas, Some(*selecao), {
+                        let weak = weak.clone();
+                        move |action, _, cx| {
+                            weak.update(cx, |root, cx| match action {
+                                PaletteAction::Executar(indice) => root.executar_paleta(indice, cx),
+                                PaletteAction::Fechar => root.close_overlay(cx),
+                            })
+                            .ok();
+                        }
+                    })
+                    .into_any_element(),
+                )
+            }
             Overlay::Menu => {
                 let weak = cx.weak_entity();
                 let sidebar_visible = self.sidebar_visible;
+                let scripts: Vec<crate::ui::menu::ScriptNoMenu> = self
+                    .state
+                    .scripts
+                    .iter()
+                    .map(|efetivo| crate::ui::menu::ScriptNoMenu {
+                        id: efetivo.script.id.clone(),
+                        nome: efetivo.script.nome.clone(),
+                        cor: cor_do_tipo(efetivo.script.tipo, &palette),
+                        aba: self.aba_do_script(&efetivo.script.id),
+                    })
+                    .collect();
+
                 Some(
                     menu(
                         &palette,
                         sidebar_visible,
                         &self.settings.shortcuts,
+                        &scripts,
                         move |action, _, cx| {
                             weak.update(cx, |root, cx| root.on_menu_action(action, cx))
                                 .ok();
@@ -2519,6 +3569,24 @@ impl Root {
                 self.sidebar_visible = !self.sidebar_visible;
                 self.close_overlay(cx);
             }
+            MenuAction::Palette => self.abrir_paleta(None, cx),
+            MenuAction::Notificacoes => self.alternar_inspetor(Painel::Notificacoes, cx),
+            MenuAction::GerenciarScripts => {
+                self.overlay = Some(Overlay::Settings {
+                    section: Section::Scripts,
+                    editing_path: false,
+                    capturing: None,
+                });
+                cx.notify();
+            }
+            MenuAction::RodarScript(id) => {
+                self.overlay = None;
+                self.rodar_script(&id, cx);
+            }
+            MenuAction::PararScript(aba) => {
+                self.overlay = None;
+                self.parar_script(aba, cx);
+            }
             MenuAction::Close => self.close_overlay(cx),
         }
     }
@@ -2574,6 +3642,57 @@ impl Root {
     fn on_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
         match action {
             SettingsAction::Back => self.close_overlay(cx),
+            SettingsAction::AlternarChave(chave) => {
+                match chave {
+                    crate::ui::settings::ChaveDeAgente::Presenca => {
+                        self.settings.agent_presence_badges = !self.settings.agent_presence_badges;
+                    }
+                    crate::ui::settings::ChaveDeAgente::Notificacoes => {
+                        self.settings.in_app_notifications = !self.settings.in_app_notifications;
+                    }
+                    crate::ui::settings::ChaveDeAgente::SilenciarFocada => {
+                        self.settings.mute_notifications_for_active_surface =
+                            !self.settings.mute_notifications_for_active_surface;
+                    }
+                    crate::ui::settings::ChaveDeAgente::Rico => {
+                        self.settings.rich_agent_notifications =
+                            !self.settings.rich_agent_notifications;
+                    }
+                }
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::Retencao(limite) => {
+                self.settings.notification_retention = limite;
+                self.state
+                    .notificacoes
+                    .definir_limite((limite > 0).then_some(limite));
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::CriarScriptsExemplo => {
+                if let Some(raiz) = self.raiz_do_repo_selecionado() {
+                    match persistence::scripts::salvar(&raiz, &[]) {
+                        Ok(()) => {
+                            let caminho = persistence::scripts::caminho_do_repo(&raiz);
+                            let exemplo = persistence::scripts::exemplo();
+                            if let Err(erro) = persistence::arquivo::escrever(&caminho, &exemplo) {
+                                self.state.last_error = Some(format!("scripts: {erro}"));
+                            } else if let Some(repo) = self.repo_selecionado() {
+                                let eventos = self.run(Command::LoadScripts {
+                                    repository: repo,
+                                    raiz,
+                                });
+                                self.dispatch_many(eventos, cx);
+                            }
+                        }
+                        Err(erro) => {
+                            self.state.last_error = Some(format!("scripts: {erro}"));
+                        }
+                    }
+                }
+                cx.notify();
+            }
             SettingsAction::Section(section) => {
                 self.overlay = Some(Overlay::Settings {
                     section,
@@ -2699,6 +3818,20 @@ impl Root {
                 shortcuts: &self.settings.shortcuts,
                 capturing,
                 agentes: &self.agentes,
+                agent_presence_badges: self.settings.agent_presence_badges,
+                in_app_notifications: self.settings.in_app_notifications,
+                mute_notifications_for_active_surface: self
+                    .settings
+                    .mute_notifications_for_active_surface,
+                rich_agent_notifications: self.settings.rich_agent_notifications,
+                notification_retention: self.settings.notification_retention,
+                scripts: &self.scripts_da_tela(),
+                scripts_path: self.scripts_path(),
+                scripts_globais_path: persistence::scripts::caminho_global().map_or_else(
+                    || "sem diretório de configuração".to_owned(),
+                    |caminho| caminho.display().to_string(),
+                ),
+                scripts_do_repo: self.scripts_do_repo(),
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -2812,6 +3945,9 @@ impl Root {
 
         let directory = branch.replace('/', "-");
         let path = worktrees_base_directory().join(&repo.name).join(directory);
+        // O `setup` do repositório roda na primeira aba da worktree nova (`03` §4.1); a worktree
+        // ainda não existe no estado, então o `setup` espera ela aparecer.
+        self.setup_pendente = Some((path.clone(), Instant::now() + SETUP_PRAZO));
 
         self.dispatch(
             Event::CreateWorktree {
@@ -2847,7 +3983,84 @@ impl Root {
         }
 
         let layout = self.state.layout.clone();
-        row.child(self.layout_element(&layout, cx))
+        row = row.child(self.layout_element(&layout, cx));
+
+        if let Some(painel) = self.inspector {
+            let linhas: Vec<NotificacaoLinha> = self
+                .state
+                .notificacoes
+                .itens()
+                .iter()
+                .filter(|notificacao| !self.inspector_filtro.so_nao_lidas || !notificacao.lida)
+                .filter(|notificacao| {
+                    !self.inspector_filtro.so_worktree
+                        || notificacao.worktree.is_some()
+                            && notificacao.worktree == self.state.selected_worktree
+                })
+                .map(|notificacao| NotificacaoLinha {
+                    id: notificacao.id,
+                    titulo: notificacao.titulo.clone(),
+                    corpo: notificacao.corpo.clone(),
+                    quando: hora_relativa(notificacao.quando),
+                    lida: notificacao.lida,
+                })
+                .collect();
+
+            let weak = cx.weak_entity();
+            let inspetor = inspector(
+                &palette,
+                painel,
+                self.inspector_filtro,
+                &linhas,
+                self.resumo.as_ref(),
+                move |action, window, cx| {
+                    weak.update(cx, |root, cx| match action {
+                        InspectorAction::Aba(painel) => root.alternar_inspetor(painel, cx),
+                        InspectorAction::Fechar => {
+                            root.inspector = None;
+                            root.settings.inspector = InspectorPref::Nenhum;
+                            root.salvar_settings();
+                            cx.notify();
+                        }
+                        InspectorAction::SoEsteWorktree(ligado) => {
+                            root.inspector_filtro.so_worktree = ligado;
+                            cx.notify();
+                        }
+                        InspectorAction::SoNaoLidas(ligado) => {
+                            root.inspector_filtro.so_nao_lidas = ligado;
+                            cx.notify();
+                        }
+                        InspectorAction::Abrir(id) => {
+                            root.dispatch(Event::AbrirNotificacao(id), cx)
+                        }
+                        InspectorAction::MarcarLida(id) => {
+                            root.dispatch(Event::MarcarNotificacaoLida(id), cx);
+                        }
+                        InspectorAction::Remover(id) => {
+                            root.dispatch(Event::RemoverNotificacao(id), cx);
+                        }
+                        InspectorAction::MarcarTodas => {
+                            let worktree = root
+                                .inspector_filtro
+                                .so_worktree
+                                .then_some(root.state.selected_worktree)
+                                .flatten();
+                            root.dispatch(Event::MarcarNotificacoesLidas { worktree }, cx);
+                        }
+                        InspectorAction::Atualizar => {
+                            root.resumo_due = Some(Instant::now());
+                            root.carregar_resumo();
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    let _ = window;
+                },
+            );
+            row = row.child(inspetor);
+        }
+
+        row
     }
 
     fn sidebar_element(&self, cx: &Context<Self>) -> AnyElement {
@@ -4034,6 +5247,48 @@ mod tests {
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }
+    }
+
+    #[test]
+    fn label_do_atalho_fica_legivel() {
+        let shortcuts = crate::keymap::Shortcuts::default();
+
+        assert_eq!(
+            crate::keymap::label(&shortcuts, crate::keymap::Shortcut::Palette),
+            "Ctrl+Alt+P"
+        );
+        assert_eq!(
+            crate::keymap::label(&shortcuts, crate::keymap::Shortcut::NextPane),
+            "Ctrl+Alt+→"
+        );
+        assert_eq!(
+            crate::keymap::label(&shortcuts, crate::keymap::Shortcut::NextTab),
+            "Ctrl+Alt+PageDown"
+        );
+    }
+
+    #[test]
+    fn item_desabilitado_carrega_o_motivo() {
+        let item = super::item(
+            "apagar-worktree",
+            "apagar worktree…",
+            None,
+            None,
+            core_state::paleta::Categoria::Worktree,
+            false,
+            "nenhuma worktree selecionada",
+            super::Acao::Nada,
+        );
+
+        assert!(!item.item.habilitada);
+        assert_eq!(
+            item.item.subtitulo.as_deref(),
+            Some("nenhuma worktree selecionada")
+        );
+        assert!(
+            matches!(item.acao, super::Acao::Nada),
+            "desabilitado não executa"
+        );
     }
 
     #[test]
