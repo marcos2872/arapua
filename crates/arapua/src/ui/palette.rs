@@ -41,6 +41,7 @@ pub fn palette(
     consulta: &str,
     linhas: &[Linha],
     selecao: Option<usize>,
+    cursor: bool,
     on_action: impl Fn(PaletteAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -57,16 +58,23 @@ pub fn palette(
             .flex()
             .flex_row()
             .items_center()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .text_sm()
             .text_color(rgb(palette.text))
-            .child(consulta.to_owned())
             .child(
                 div()
-                    .w(px(1.0))
-                    .h(px(14.0))
-                    .ml(px(1.0))
-                    .bg(rgb(palette.accent)),
+                    .flex_none()
+                    .truncate()
+                    .whitespace_nowrap()
+                    .child(consulta.to_owned()),
             )
+            .child(div().w(px(1.0)).h(px(14.0)).ml(px(1.0)).bg(rgb(if cursor {
+                palette.accent
+            } else {
+                palette.surface
+            })))
             .into_any_element()
     };
 

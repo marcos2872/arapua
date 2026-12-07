@@ -974,10 +974,26 @@ impl Root {
 
         if blink_on != self.blink_on {
             self.blink_on = blink_on;
-            if !self.terminals.is_empty() {
+            // Campo de texto aberto (modal, paleta, Ajustes) também pisca o cursor.
+            if !self.terminals.is_empty() || self.campo_de_texto_aberto() {
                 cx.notify();
             }
         }
+    }
+
+    /// Há um campo de texto com foco (o cursor dele pisca junto do terminal).
+    fn campo_de_texto_aberto(&self) -> bool {
+        self.editing_manager
+            || matches!(
+                self.overlay,
+                Some(Overlay::Paleta { .. })
+                    | Some(Overlay::NovoScript { .. })
+                    | Some(Overlay::GerenciarScripts { form: Some(_), .. })
+                    | Some(Overlay::Settings {
+                        editing_path: true,
+                        ..
+                    })
+            )
     }
 
     /// Atualiza o rótulo de ocioso da barra de status (sem redesenhar à toa).
@@ -4002,6 +4018,7 @@ impl Root {
                     campo: form.campo,
                     erro: form.erro.as_deref(),
                     confirmar: "salvar",
+                    cursor: self.blink_on,
                 });
 
                 let weak = cx.weak_entity();
@@ -4069,6 +4086,7 @@ impl Root {
                             campo: *campo,
                             erro: erro.as_deref(),
                             confirmar: "adicionar",
+                            cursor: self.blink_on,
                         },
                         std::rc::Rc::new(move |action, _, cx| {
                             weak.update(cx, |root, cx| root.on_script_dialog_action(action, cx))
@@ -4101,16 +4119,25 @@ impl Root {
 
                 let weak = cx.weak_entity();
                 Some(
-                    palette_ui(&palette, consulta, &linhas, Some(*selecao), {
-                        let weak = weak.clone();
-                        move |action, _, cx| {
-                            weak.update(cx, |root, cx| match action {
-                                PaletteAction::Executar(indice) => root.executar_paleta(indice, cx),
-                                PaletteAction::Fechar => root.close_overlay(cx),
-                            })
-                            .ok();
-                        }
-                    })
+                    palette_ui(
+                        &palette,
+                        consulta,
+                        &linhas,
+                        Some(*selecao),
+                        self.blink_on,
+                        {
+                            let weak = weak.clone();
+                            move |action, _, cx| {
+                                weak.update(cx, |root, cx| match action {
+                                    PaletteAction::Executar(indice) => {
+                                        root.executar_paleta(indice, cx)
+                                    }
+                                    PaletteAction::Fechar => root.close_overlay(cx),
+                                })
+                                .ok();
+                            }
+                        },
+                    )
                     .into_any_element(),
                 )
             }
@@ -4798,6 +4825,7 @@ impl Root {
                 editing_path: editing,
                 file_manager: &self.manager_draft,
                 editing_manager: self.editing_manager,
+                cursor: self.blink_on,
                 show_fps: self.settings.show_fps,
                 log_filter: self.log_filter,
                 logs: &self.logs_snapshot(),

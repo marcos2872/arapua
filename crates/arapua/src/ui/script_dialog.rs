@@ -68,6 +68,8 @@ pub struct ScriptDialogProps<'a> {
     pub erro: Option<&'a str>,
     /// Rótulo do botão de confirmar ("adicionar" ou "salvar").
     pub confirmar: &'a str,
+    /// O cursor do campo com foco está na fase visível da pisca.
+    pub cursor: bool,
 }
 
 /// Desenha o modal de adicionar comando.
@@ -152,6 +154,7 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
             "build, testes, deploy…",
             Campo::Nome,
             props.campo == Campo::Nome,
+            props.cursor,
             &on_action,
         ))
         .child(campo_de_texto(
@@ -162,6 +165,7 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
             "cargo build --release",
             Campo::Comando,
             props.campo == Campo::Comando,
+            props.cursor,
             &on_action,
         ))
         .child(grupo(&palette, "tipo", tipos))
@@ -235,6 +239,7 @@ fn campo_de_texto(
     dica: &str,
     alvo: Campo,
     focado: bool,
+    cursor: bool,
     on_action: &Acao,
 ) -> AnyElement {
     let palette = *palette;
@@ -269,19 +274,41 @@ fn campo_de_texto(
                 .on_click(move |_: &ClickEvent, window, cx| {
                     on_action(ScriptDialogAction::Campo(alvo), window, cx);
                 })
-                .child(if texto.is_empty() {
+                // Texto longo rola para o lado em vez de vazar da caixa: comando colado costuma
+                // ser bem maior que a largura do modal.
+                .child(
                     div()
-                        .text_xs()
-                        .text_color(rgb(palette.text_muted))
-                        .child(dica.to_owned())
-                        .into_any_element()
-                } else {
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .truncate()
+                        .whitespace_nowrap()
+                        .child(if texto.is_empty() {
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(dica.to_owned())
+                                .into_any_element()
+                        } else {
+                            div()
+                                .text_sm()
+                                .text_color(rgb(palette.text))
+                                .child(texto.to_owned())
+                                .into_any_element()
+                        }),
+                )
+                // Cursor de texto: pisca junto com o do terminal (`BLINK_INTERVAL_MS`).
+                .child(
                     div()
-                        .text_sm()
-                        .text_color(rgb(palette.text))
-                        .child(texto.to_owned())
-                        .into_any_element()
-                }),
+                        .flex_none()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(rgb(if focado && cursor {
+                            palette.accent
+                        } else {
+                            palette.surface
+                        })),
+                ),
         )
         .into_any_element()
 }

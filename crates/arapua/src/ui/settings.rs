@@ -190,6 +190,8 @@ pub struct SettingsProps<'a> {
     pub file_manager: &'a str,
     /// O campo do gerenciador está em edição.
     pub editing_manager: bool,
+    /// Fase da pisca do cursor (o do terminal).
+    pub cursor: bool,
     /// Fps mostrado na barra de status.
     pub show_fps: bool,
     /// Filtro do registro aberto na aba `dev`.
@@ -502,7 +504,14 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 palette,
                 "caminho",
                 "caminho padrão",
-                field(palette, props.default_path, props.editing_path, focus).into_any_element(),
+                field(
+                    palette,
+                    props.default_path,
+                    props.editing_path,
+                    props.cursor,
+                    focus,
+                )
+                .into_any_element(),
                 Some("onde o shell abre quando não há worktree; Enter confirma, Esc sai".into()),
             ));
 
@@ -550,6 +559,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                         palette,
                         props.file_manager,
                         props.editing_manager,
+                        props.cursor,
                         {
                             let on_action = on_action.clone();
                             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -652,7 +662,12 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "scripts-globais",
                 "arquivo global",
                 div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
                     .text_xs()
+                    .truncate()
+                    .whitespace_nowrap()
                     .text_color(rgb(palette.text))
                     .child(props.scripts_globais_path.clone())
                     .into_any_element(),
@@ -724,12 +739,16 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                                 .child(
                                     div()
                                         .text_sm()
+                                        .truncate()
+                                        .whitespace_nowrap()
                                         .text_color(rgb(script.cor))
                                         .child(script.nome.clone()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
+                                        .truncate()
+                                        .whitespace_nowrap()
                                         .text_color(rgb(palette.text_muted))
                                         .child(format!("{} · {}", script.tipo, script.id)),
                                 ),
@@ -1501,6 +1520,7 @@ fn field(
     palette: &Palette,
     value: &str,
     editing: bool,
+    cursor: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = *palette;
@@ -1532,7 +1552,27 @@ fn field(
         .text_color(rgb(cor))
         .cursor_pointer()
         .on_click(on_click)
-        .child(texto)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .truncate()
+                .whitespace_nowrap()
+                .child(texto),
+        )
+        // Cursor de texto do campo em edição, piscando como o do terminal.
+        .child(
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(14.0))
+                .bg(rgb(if editing && cursor {
+                    palette.accent
+                } else {
+                    palette.surface
+                })),
+        )
 }
 
 /// Botão de ícone da tela (voltar).
