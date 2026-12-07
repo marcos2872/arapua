@@ -65,7 +65,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (49 testes, `crates/terminal/src/`)
+## terminal (52 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -94,6 +94,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Posição do cursor (CPR) e cores do tema (OSC 11) | `screen::tests::responde_a_posicao_do_cursor`, `screen::tests::responde_as_cores_do_tema` |
 | Paleta ANSI é a da xterm (não a do Ghostty) | `screen::tests::paleta_ansi_e_a_da_xterm` |
 | Resize igual não faz trabalho | `screen::tests::resize_avisa_quando_nada_mudou` |
+| Mouse vai para a célula sob o ponteiro (e clampa na última) | `screen::tests::{mouse_vai_para_a_celula_sob_o_ponteiro, mouse_fora_da_grade_cai_na_ultima_celula, mouse_sem_tracking_nao_escreve}` |
 | Teclado de ponta a ponta na PTY | `tests::tecla_sem_modificador_chega_no_shell` |
 | Colar envia o texto | `tests::colar_envia_o_texto` |
 | Variáveis `ARAPUA_*` chegam na PTY | `pty::tests::variaveis_de_ambiente_chegam_na_sessao` |
@@ -106,7 +107,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Texto digitado vai no evento (acento) e Ctrl não leva texto | `input::tests::chord_com_acento_leva_o_texto`, `input::tests::ctrl_nao_leva_texto_cru` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 53 testes)
+## arapua (binário, 54 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -119,6 +120,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
 | Atalho trocado sobrevive ao arquivo; atalho ilegível ou repetido fica no padrão | `settings::tests::atalho_trocado_sobrevive_ao_arquivo`, `settings::tests::atalho_que_nao_se_le_fica_no_padrao`, `settings::tests::atalho_repetido_no_arquivo_mantem_o_primeiro`, `settings::tests::configuracao_sem_atalhos_usa_os_padroes` |
 | Área do painel vira células com a métrica da fonte | `app::tests::grid_size_converte_pixels_em_celulas`, `app::tests::grid_size_acompanha_a_metrica_medida` |
+| Shift devolve o mouse para a seleção local | `app::tests::shift_devolve_o_mouse_para_a_selecao_local` |
 | Grade nunca zera nem estoura; arredonda para baixo | `app::tests::grid_size_nunca_zera_nem_estoura`, `app::tests::grid_size_arredonda_para_baixo` |
 | SGR 2 (dim) mistura as cores | `ui::terminal_view::tests::blend_do_dim_fica_no_meio`, `ui::terminal_view::tests::mistura_zero_mantem_a_cor` |
 | Configuração: ida e volta do JSON, arquivo parcial, lixo, chave desconhecida | `settings::tests::json_ida_e_volta`, `settings::tests::arquivo_parcial_usa_default_no_que_falta`, `settings::tests::lixo_nao_derruba_o_app`, `settings::tests::valor_desconhecido_cai_no_default_da_chave` |

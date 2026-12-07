@@ -3221,7 +3221,7 @@ impl Root {
         mods
     }
 
-    /// Repassa um evento de mouse ao app da aba, quando ele pede mouse.
+    /// Repassa um evento de mouse ao app da aba, quando ele pede mouse (Shift fura: seleção local).
     fn forward_mouse(
         &mut self,
         pane: PaneId,
@@ -3241,6 +3241,9 @@ impl Root {
         let Some(terminal) = self.terminal_for(tab) else {
             return false;
         };
+        if !repassar_mouse(mods.shift, terminal.mouse_tracking()) {
+            return false;
+        }
 
         terminal.mouse(action, button, coluna, linha, Self::mouse_mods(mods), cell)
     }
@@ -3354,12 +3357,7 @@ impl Root {
         let focus = cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
             this.dispatch(Event::FocusPane(pane_id), cx);
 
-            let botao = match event.button {
-                gpui::MouseButton::Left => Some(ghostty_vt::mouse::Button::Left),
-                gpui::MouseButton::Middle => Some(ghostty_vt::mouse::Button::Middle),
-                gpui::MouseButton::Right => Some(ghostty_vt::mouse::Button::Right),
-                _ => None,
-            };
+            let botao = botao_de(event.button);
             if this.forward_mouse(
                 pane_id,
                 ghostty_vt::mouse::Action::Press,
@@ -3383,11 +3381,11 @@ impl Root {
             }
         });
         let drag = cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-            if event.pressed_button.is_some()
+            if let Some(botao) = event.pressed_button.and_then(botao_de)
                 && this.forward_mouse(
                     pane_id,
                     ghostty_vt::mouse::Action::Motion,
-                    Some(ghostty_vt::mouse::Button::Left),
+                    Some(botao),
                     event.position,
                     event.modifiers,
                 )
@@ -3410,7 +3408,7 @@ impl Root {
             }
         });
 
-        let content = match pane.selected {
+        let (content, mouse_do_app) = match pane.selected {
             Some(tab) => {
                 let cell = self.cell;
                 let font_size = self.font_size;
@@ -3428,28 +3426,47 @@ impl Root {
                             }
                         });
 
-                match self.terminal_for(tab).map(terminal::Terminal::grid) {
-                    Some(grid) => terminal_view(
-                        &palette, grid, font_size, cell, focused, blink_on, selection,
-                    )
-                    .into_any_element(),
-                    None => pane_message(&palette, "não foi possível abrir o terminal")
+                match self.terminal_for(tab) {
+                    Some(terminal) => (
+                        terminal_view(
+                            &palette,
+                            terminal.grid(),
+                            font_size,
+                            cell,
+                            focused,
+                            blink_on,
+                            selection,
+                        )
                         .into_any_element(),
+                        terminal.mouse_tracking(),
+                    ),
+                    None => (
+                        pane_message(&palette, "não foi possível abrir o terminal")
+                            .into_any_element(),
+                        false,
+                    ),
                 }
             }
-            None => pane_message(&palette, "painel vazio").into_any_element(),
+            None => (
+                pane_message(&palette, "painel vazio").into_any_element(),
+                false,
+            ),
         };
 
         let bounds_map = self.pane_bounds.clone();
         let measured = pane_id.get();
-        div()
+        let mut pane = div()
             .flex()
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .bg(rgb(palette.terminal_bg))
-            .cursor_text()
-            .on_mouse_down(gpui::MouseButton::Left, focus)
+            .bg(rgb(palette.terminal_bg));
+        // O app da aba pediu mouse (`?1000h`…)? Então o que está na grade é UI dele: ponteiro de
+        // seta, e seleção de texto vira Shift. Sem mouse, a interação da grade é selecionar.
+        if !mouse_do_app {
+            pane = pane.cursor_text();
+        }
+        pane.on_mouse_down(gpui::MouseButton::Left, focus)
             .on_mouse_move(drag)
             .on_mouse_up(
                 gpui::MouseButton::Left,
@@ -3497,8 +3514,8 @@ impl Root {
                     };
 
                     // TUI com mouse ligado (btop, lazygit, pi) espera a roda como evento; sem
-                    // mouse ligado, a roda percorre o histórico.
-                    if terminal.mouse_tracking() {
+                    // mouse ligado — ou com Shift —, a roda percorre o histórico.
+                    if repassar_mouse(event.modifiers.shift, terminal.mouse_tracking()) {
                         let Some((linha, coluna)) = alvo else {
                             return;
                         };
@@ -3532,6 +3549,22 @@ impl Root {
                 }
             })
             .into_any_element()
+    }
+}
+
+/// O evento de mouse é do app da aba? Com Shift não: Shift é seleção local (Ghostty/kitty) e
+/// devolve o arrasto e a roda para a UI mesmo com o TUI pedindo mouse.
+fn repassar_mouse(shift: bool, pediu_mouse: bool) -> bool {
+    pediu_mouse && !shift
+}
+
+/// Botão do GPUI no vocabulário do ghostty (`None` é botão que o protocolo não reporta).
+fn botao_de(button: gpui::MouseButton) -> Option<ghostty_vt::mouse::Button> {
+    match button {
+        gpui::MouseButton::Left => Some(ghostty_vt::mouse::Button::Left),
+        gpui::MouseButton::Middle => Some(ghostty_vt::mouse::Button::Middle),
+        gpui::MouseButton::Right => Some(ghostty_vt::mouse::Button::Right),
+        _ => None,
     }
 }
 
@@ -3711,11 +3744,21 @@ pub fn assets() -> Assets {
 
 #[cfg(test)]
 mod tests {
-    use super::{SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, proxima_gravacao};
+    use super::{
+        SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, proxima_gravacao, repassar_mouse,
+    };
     use crate::ui::terminal_view::CellMetrics;
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }
+    }
+
+    #[test]
+    fn shift_devolve_o_mouse_para_a_selecao_local() {
+        // Sem Shift o evento é do app da aba (quando ele pediu mouse); com Shift, da UI.
+        assert!(repassar_mouse(false, true));
+        assert!(!repassar_mouse(true, true));
+        assert!(!repassar_mouse(false, false));
     }
 
     #[test]
