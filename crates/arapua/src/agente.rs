@@ -90,42 +90,83 @@ printf '\033]3008;start=%s;kind=notify;title=%s;body=%s\033\\' \
 exit 0
 "#;
 
-/// Plugin do OpenCode (`~/.config/opencode/plugins`), carregado no boot do agente.
+/// Plugin do OpenCode (`~/.config/opencode/plugins`), na API V2 (`Plugin.define` + `ctx.event`).
+///
+/// A API V1 (`export const X = async (ctx) => ({ event })`) não carrega no OpenCode atual: o loader
+/// espera um `Plugin.define` com `id` e `setup`. Escrever no `/dev/tty` (com o stdout como reserva)
+/// evita brigar com o renderizador da TUI, e tudo fica dentro de `try`: plugin nosso nunca pode
+/// derrubar o agente.
 const PLUGIN_OPENCODE: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
-// OpenCode carrega tudo que está em `~/.config/opencode/plugins/` (V1: `plugin/`).
+// API V2 do OpenCode (`Plugin.define` + `ctx.event.subscribe`).
+import { Plugin } from "@opencode/plugin";
+import { closeSync, openSync, writeSync } from "node:fs";
+
 const AGENTE = "opencode";
 
-function emitir(evento, pid, titulo, corpo) {
-  if (!process.env.ARAPUA_SURFACE_ID) return;
-
-  const esc = "\u001b]3008;start=" + AGENTE + ";event=" + evento +
-    (process.env.ARAPUA_SOCKET_PATH && pid ? ";pid=" + pid : "") + "\u001b\\";
-  process.stdout.write(esc);
-
-  if (!titulo) return;
-  const b64 = (texto) => Buffer.from(texto, "utf8").toString("base64");
-  const rich = "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" +
-    b64(String(titulo).slice(0, 160)) + ";body=" + b64(String(corpo || titulo).slice(0, 1000)) +
-    "\u001b\\";
-  process.stdout.write(rich);
+function escrever(texto) {
+  try {
+    let fd = null;
+    try {
+      fd = openSync("/dev/tty", "w");
+    } catch {
+      fd = null;
+    }
+    if (fd === null) process.stdout.write(texto);
+    else writeSync(fd, texto);
+    if (fd !== null) closeSync(fd);
+  } catch {
+    // Sem terminal (modo headless): não há badge para acender e nada pode quebrar.
+  }
 }
 
-export const ArapuaPresence = async () => ({
-  event: async ({ event }) => {
-    switch (event.type) {
-      case "session.created":
-        emitir("session_start", process.pid);
-        break;
-      case "session.idle":
-        emitir("idle", process.pid, event.properties?.title, event.properties?.summary);
-        break;
-      case "session.error":
-        emitir("error", process.pid, "erro no opencode");
-        break;
-      case "session.deleted":
-        emitir("session_end", process.pid);
-        break;
-    }
+function emitir(evento, titulo, corpo) {
+  if (!process.env.ARAPUA_SURFACE_ID) return;
+
+  const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
+  let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
+
+  if (titulo) {
+    const b64 = (valor) =>
+      Buffer.from(String(valor).slice(0, 160), "utf8").toString("base64");
+    texto +=
+      "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(titulo) +
+      ";body=" + b64(corpo || titulo) + "\u001b\\";
+  }
+
+  escrever(texto);
+}
+
+export default Plugin.define({
+  id: "arapua-presence",
+  setup(ctx) {
+    emitir("session_start");
+
+    const controle = new AbortController();
+
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({ signal: controle.signal })) {
+          switch (event.type) {
+            case "session.execution.started":
+              emitir("busy");
+              break;
+            case "session.execution.succeeded":
+              emitir("idle", "opencode terminou");
+              break;
+            case "session.execution.failed":
+              emitir("error", "opencode falhou");
+              break;
+            case "session.execution.interrupted":
+              emitir("idle");
+              break;
+          }
+        }
+      } catch {
+        // Stream encerrado: o plugin sai calado.
+      }
+    })();
+
+    return () => controle.abort();
   },
 });
 "#;
@@ -346,16 +387,6 @@ fn no_path(binario: &str, path: Option<&std::ffi::OsStr>) -> bool {
     std::env::split_paths(path).any(|dir| dir.join(binario).is_file())
 }
 
-/// Pasta de configuração de cada agente, relativa ao home/XDG.
-fn pasta_de_config(nome: &str, home: &Path, config: &Path) -> PathBuf {
-    match nome {
-        "claude" => home.join(".claude"),
-        "codex" => home.join(".codex"),
-        "opencode" => config.join("opencode"),
-        _ => home.join(".pi").join("agent"),
-    }
-}
-
 /// As quatro integrações, com os caminhos resolvidos.
 fn integracoes(home: &Path, config: &Path) -> Vec<Integracao> {
     let home = home.to_path_buf();
@@ -500,8 +531,9 @@ pub fn situacoes_de(home: &Path, config: &Path, path: Option<&std::ffi::OsStr>) 
             nome: integracao.nome,
             arquivo: integracao.arquivo.display().to_string(),
             mecanismo: integracao.mecanismo.rotulo(),
-            presente: no_path(integracao.nome, path)
-                || pasta_de_config(integracao.nome, home, config).is_dir(),
+            // Só o binário no `PATH` conta: a pasta de config pode existir só porque *nós*
+            // gravamos a integração ali, e aí o agente pareceria instalado sem estar.
+            presente: no_path(integracao.nome, path),
             estado: estado(&integracao, &script),
         })
         .collect()
@@ -707,7 +739,13 @@ mod tests {
         let home = temp.path();
         let config = home.join(".config");
 
-        // Claude: pasta de config existe e o nosso comando está instalado.
+        // Claude e Pi: binário no PATH. Claude também com o nosso comando instalado.
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).expect("dir");
+        std::fs::write(bin.join("claude"), "").expect("binário");
+        std::fs::write(bin.join("pi"), "").expect("binário");
+        let path = std::env::join_paths([bin]).expect("PATH");
+
         let claude = home.join(".claude");
         std::fs::create_dir_all(&claude).expect("dir");
         let script = super::script().expect("script");
@@ -715,12 +753,6 @@ mod tests {
         let instalado =
             persistence::agentes::instalar_hooks("", &script, &alvos).expect("instalar");
         std::fs::write(claude.join("settings.json"), instalado).expect("gravar");
-
-        // Pi: só o binário no PATH.
-        let bin = home.join("bin");
-        std::fs::create_dir_all(&bin).expect("dir");
-        std::fs::write(bin.join("pi"), "").expect("binário");
-        let path = std::env::join_paths([bin]).expect("PATH");
 
         let situacoes = situacoes_de(home, &config, Some(path.as_os_str()));
         let de = |nome: &str| {
@@ -730,13 +762,19 @@ mod tests {
                 .expect("agente")
         };
 
-        assert!(de("claude").presente, "pasta de config conta como presente");
+        assert!(de("claude").presente, "binário no PATH conta como presente");
         assert!(de("claude").instalado());
         assert_eq!(de("claude").estado_nome(), "instalado");
         assert!(de("claude").arquivo.ends_with(".claude/settings.json"));
 
         assert!(de("pi").presente, "binário no PATH conta como presente");
         assert!(!de("pi").instalado());
+        // O instalador cria a pasta do OpenCode; presença não pode vir de existir uma pasta.
+        std::fs::create_dir_all(config.join("opencode").join("plugins")).expect("dir");
+        assert!(
+            !de("opencode").presente,
+            "pasta criada por nós não é agente instalado"
+        );
 
         assert!(!de("codex").presente);
         assert!(!de("opencode").presente);

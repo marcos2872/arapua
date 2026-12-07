@@ -468,13 +468,17 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
 
             for agente in props.agentes {
                 // Na máquina: onde o agente mora, ou o aviso de que ele não está aqui.
-                let local = if agente.presente {
-                    format!("{} · {}", agente.mecanismo, agente.arquivo)
-                } else {
-                    format!(
+                let local = match (agente.presente, agente.instalado) {
+                    (true, _) => format!("{} · {}", agente.mecanismo, agente.arquivo),
+                    // Integração nossa num agente que sumiu do sistema: dá para desinstalar.
+                    (false, true) => format!(
+                        "{} · agente não encontrado na máquina · {}",
+                        agente.mecanismo, agente.arquivo
+                    ),
+                    (false, false) => format!(
                         "{} · não encontrado nesta máquina (instale o agente para integrar)",
                         agente.mecanismo
-                    )
+                    ),
                 };
 
                 let cor = match agente.estado {

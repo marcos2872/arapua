@@ -220,7 +220,7 @@ o hook do agente, instalado por agente:
 |---|---|---|
 | Claude | `~/.claude/settings.json` | hooks por evento (JSON) |
 | Codex | `~/.codex/hooks.json` | hooks por evento (JSON); o Codex pede confiança em `/hooks` na primeira vez |
-| OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS |
+| OpenCode | `~/.config/opencode/plugins/arapua.ts` (V1: `plugin/`) | plugin TS na **API V2** (`Plugin.define` + `ctx.event.subscribe`); o OpenCode 1.x não carrega esse formato |
 | Pi | `~/.pi/agent/extensions/arapua.ts` | extensão TS |
 
 O mesmo instalador está na tela: **Configurações → agentes** lista os quatro com a marca de cada um,
