@@ -10,6 +10,9 @@ Os `agent-*.svg` são marcas dos respectivos agentes, normalizadas (monocromáti
 | `agent-opencode.svg` | [simple-icons](https://github.com/simple-icons/simple-icons) (`opencode`) | CC0 1.0 |
 | `agent-pi.svg` | [simple-icons](https://github.com/simple-icons/simple-icons) (`pi`) | CC0 1.0 |
 
+Os ícones de interface (`ellipsis`, `copy`, `chevron-down`, `chevron-right`) seguem o
+[Lucide](https://github.com/lucide-icons/lucide) (ISC), como os demais glifos do app.
+
 A licença vale para o desenho do arquivo; as marcas continuam sendo dos donos e aparecem aqui só
 para identificar o agente na tela. Para trocar um ícone, substitua o SVG mantendo `fill="#000"` — o
 GPUI pinta o ícone com a cor de texto do elemento (`ui::icon`).

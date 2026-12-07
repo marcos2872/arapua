@@ -64,6 +64,8 @@ pub enum Event {
         /// Novo estado.
         archived: bool,
     },
+    /// Recolhe ou expande a seção do repositório na sidebar.
+    ToggleCollapsed(RepoId),
     /// Cria uma worktree com a branch pedida, a partir da ref base.
     CreateWorktree {
         /// Repositório dono.
@@ -301,6 +303,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 path: path.clone(),
                 kind,
                 worktrees: Vec::new(),
+                collapsed: false,
             });
 
             return vec![Command::LoadWorktrees {
@@ -398,6 +401,15 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         Event::SetArchived { worktree, archived } => {
             if let Some(found) = state.worktree_mut(worktree) {
                 found.archived = archived;
+            }
+        }
+        Event::ToggleCollapsed(repository) => {
+            if let Some(repo) = state
+                .repositories
+                .iter_mut()
+                .find(|repo| repo.id == repository)
+            {
+                repo.collapsed = !repo.collapsed;
             }
         }
         Event::CreateWorktree {
@@ -1256,6 +1268,19 @@ mod tests {
             state.repositories[0].worktrees[1].bucket(),
             Bucket::Archived
         );
+    }
+
+    #[test]
+    fn colapsar_esconde_a_secao_sem_mexer_nas_worktrees() {
+        let (mut state, repository, _) = com_worktrees();
+        let antes = state.repositories[0].worktrees.len();
+
+        update(&mut state, Event::ToggleCollapsed(repository));
+        assert!(state.repositories[0].collapsed);
+        assert_eq!(state.repositories[0].worktrees.len(), antes);
+
+        update(&mut state, Event::ToggleCollapsed(repository));
+        assert!(!state.repositories[0].collapsed);
     }
 
     #[test]

@@ -53,7 +53,7 @@ ARAPUA_UI_DEMO=1 make dev                 # worktree/branch de mentira na barra 
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspeção
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
 ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts   # camada de UI para screenshot
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo  # camada de UI para screenshot
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, `ativas`, popover)
 ```
 
@@ -148,8 +148,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   falta estão em `specs/001-arapua/terminal-fidelidade.md`.
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
-  `font_size`, `app_font_size`, `default_path`, `show_fps` e uma chave `shortcut.<nome>` por
-  atalho. Sem serde de propósito: são poucas chaves e o
+  `font_size`, `app_font_size`, `sidebar_width`, `default_path`, `show_fps` e uma chave
+  `shortcut.<nome>` por atalho. Sem serde de propósito: são poucas chaves e o
   parser é tolerante — arquivo ausente, inválido ou com chave desconhecida cai no default sem
   derrubar o app. Chave nova = campo + default + escrita + teste de ida e volta.
 - **Tema**: `Settings::theme` escolhe `theme::Palette::DARK`/`LIGHT`; `sistema` acompanha

@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (81 testes, `crates/core-state/src/`)
+## core-state (86 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -26,6 +26,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Worktree que sumiu leva o layout junto e re-seleciona a vizinha | `worktree_que_sumiu_leva_o_layout_junto` |
 | Selecionar worktree inexistente é no-op | `selecionar_worktree_inexistente_nao_muda_nada` |
 | Buckets: pin vence arquivado, agrupamento | `pin_e_arquivar_movem_a_linha_de_bucket` |
+| Colapsar a seção do projeto esconde a lista sem mexer nas worktrees | `colapsar_esconde_a_secao_sem_mexer_nas_worktrees` |
 | Criar worktree: comando com a branch pedida; nome vazio recusado | `criar_worktree_emite_comando_com_a_branch_pedida`, `criar_worktree_sem_nome_e_recusado` |
 | Pasta sem git não cria worktree (com mensagem) | `pasta_nao_cria_worktree_e_explica_o_motivo` |
 | Apagar worktree emite comando com branch | `apagar_worktree_emite_comando_com_branch` |
@@ -46,14 +47,15 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Presença: `start`/`end` do `3008`, `event`/`pid`, `kind=notify` com base64, campo repetido e agente inválido descartados | `agente::tests::{start_sem_evento_e_session_start, end_marca_fim_e_traz_pid, evento_desconhecido_e_descartado, campo_repetido_invalida_a_mensagem, agente_fora_do_formato_e_descartado, notify_rico_decodifica_titulo_e_corpo, notify_sem_titulo_ou_com_base64_torto_e_descartado}` |
 | Presença: base64 e sanitização (limites de 160/1000 escalares, sem caractere de controle) | `agente::tests::{base64_vai_e_volta, sanitizar_corta_e_troca_controle}` |
 | Presença: criar/trocar/remover registro, `error` pegajoso até turno novo ou foco, `7501` só notifica na mudança | `agente::tests::{presenca_cria_troca_e_remove_o_registro, erro_e_pegajoso_ate_turno_novo_ou_foco, status_de_programa_notifica_so_na_mudanca, status_desconhecido_e_descartado}` |
-| Presença: liveness poupa quem não tem pid na sessão, mas registro do disco **sem pid é descartado** (não dá para verificar); atenção só para aguardando/erro | `agente::tests::{liveness_poupa_quem_nao_tem_pid, registro_invalido_do_disco_e_descartado, precisa_de_atencao_so_para_aguardando_e_erro}` |
+| Presença: `done` vira concluído (verde) e o foco devolve a ocioso guardando a origem; foco **não** apaga quem está trabalhando; `7501 done` notifica e `idle` não | `agente::tests::{done_marca_concluido_e_o_foco_devolve_ocioso, o_foco_nao_apaga_quem_esta_trabalhando, status_done_notifica_e_idle_nao}` |
+| Presença: liveness poupa quem não tem pid na sessão, mas registro do disco **sem pid é descartado** (não dá para verificar); atenção para aguardando/concluído/erro | `agente::tests::{liveness_poupa_quem_nao_tem_pid, registro_invalido_do_disco_e_descartado, precisa_de_atencao_so_para_aguardando_concluido_e_erro}` |
 | Notificações: carrinho do `OSC 9` × notify rico (0,5 s nos dois sentidos), ConEmu não é notificação | `notificacoes::tests::{osc9_espera_meio_segundo_antes_de_disparar, notify_rico_descarta_o_osc9_do_mesmo_evento, depois_do_rico_o_osc9_fica_calado_por_meio_segundo, osc9_em_formato_conemu_nao_e_notificacao}` |
 | Notificações: retenção por worktree (poda e ilimitado), lido/não lido, mais recente não lida | `notificacoes::tests::{retencao_poda_a_worktree_e_poupa_as_outras, ilimitado_nao_poda, lidas_e_nao_lidas_por_worktree, ultima_nao_lida_e_a_mais_recente}` |
 | Notificações: fechar aba/worktree tira do histórico, intervalo de 3 s do `7501`, texto sanitizado | `notificacoes::tests::{fechar_aba_e_apagar_worktree_tiram_do_historico, osc7501_tem_intervalo_de_tres_segundos, texto_de_fora_e_sanitizado_e_truncado}` |
 | Notificações: entrar na aba (clique, ciclo de abas) marca o que ela notificou como lido | `event::tests::entrar_na_aba_marca_o_que_ela_notificou_como_lido` |
 | Notificações: entrar na superfície marca as dela como lidas (idempotente) | `notificacoes::tests::entrar_na_superficie_marca_as_delas_como_lidas` |
 | Notificações: não lidas por agente na worktree e na aba (sino não acende marca) | `notificacoes::tests::nao_lidas_por_agente_na_worktree_e_na_aba` |
-| Badge: um registro por agente com o estado mais urgente (não empilha por aba) | `agente::tests::badge_do_agente_nao_empilha_por_aba` |
+| Badge: um registro por agente com o estado mais urgente (não empilha por aba); `concluído` vence `trabalhando`, mas o já reconhecido não | `agente::tests::{badge_do_agente_nao_empilha_por_aba, concluido_vence_trabalhando_e_o_ja_visto_nao}` |
 | Notify rico leva o agente (marca na lista) e título vazio cai no nome do agente | `agente::tests::notify_rico_decodifica_titulo_e_corpo` |
 
 ## git-repo (10 testes, `crates/git-repo/src/lib.rs`)
@@ -112,14 +114,18 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Tecla morta em composição não manda nada ao shell (o `~` do ABNT2 não vira `'`) | `input::tests::{tecla_morta_nao_leva_texto, pontuacao_digitavel_ainda_leva_texto}`, `screen::tests::tecla_morta_nao_escreve_no_shell` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 54 testes)
+## arapua (binário, 56 testes)
 
 | Funcionalidade | Teste |
 |---|---|
 | Chaves de agente e notificação ida e volta; retenção inválida cai no padrão e `0` é ilimitado | `settings::tests::{chaves_de_agente_e_notificacao_vao_e_voltem, retencao_invalida_cai_no_padrao_e_zero_e_ilimitado}` |
+| Largura da sidebar ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_da_sidebar_ida_e_volta_e_respeita_os_limites` |
 | Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate, OpenCode escolhe `plugin/`/`plugins/` | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_gate, opencode_usa_o_diretorio_que_existe}` |
+| Instalador: o `Stop` do Claude e do Codex instala `done` (não `idle`) com notify rico | `agente::tests::fim_de_turno_vira_done_nos_hooks` |
+| Cores da marca: cada presença tem a sua cor (ocioso cinza, trabalhando/compactando azul, aguardando amarelo, concluído verde, erro vermelho) | `ui::agent_badge::tests::cor_e_so_o_estado` |
 | Tela de agentes: presença na máquina (só `PATH`) e estado da integração; pasta criada por nós não conta | `agente::tests::situacao_ve_presenca_na_maquina_e_o_que_e_nosso` |
 | Marca de cada agente existe no `AssetSource`; apelido (`claude-code`) cai na mesma marca; agente desconhecido não inventa ícone | `ui::icon::tests::marca_de_cada_agente_tem_asset` |
+| Todo `IconName` tem asset embutido em `assets.rs` (ícone novo sem entrada não desenha nada) | `ui::icon::tests::todo_icone_tem_asset_embutido` |
 | Todo atalho padrão é um chord válido, sem repetição, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |

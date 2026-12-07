@@ -47,8 +47,8 @@ use crate::{
         agent_badge,
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
-        icon_button::{icon_button, icon_button_tinted, icon_button_with_hint},
-        menu::{MenuAction, menu},
+        icon_button::{icon_button, icon_button_with_hint},
+        menu::{LinhaAction, MenuAction, RepoAction, menu, menu_da_linha, menu_do_repo},
         notifications as notificacoes_ui,
         settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
@@ -77,6 +77,8 @@ const ACTIVITY_WINDOW: Duration = Duration::from_millis(300);
 /// Aba oculta por quanto tempo antes de hibernar (FR-005). `ARAPUA_HIBERNATE_MS` encurta para
 /// testar à mão.
 const HIBERNATE_AFTER: Duration = Duration::from_secs(5 * 60);
+/// Espera o arrasto da sidebar parar antes de gravar a largura no `config.json`.
+const SIDEBAR_SAVE_DELAY: Duration = Duration::from_secs(5);
 /// De quanto em quanto se reavalia quem hiberna.
 const HIBERNATE_TICK: Duration = Duration::from_secs(1);
 /// Quantas worktrees recentes ficam com as abas sempre vivas (FR-005).
@@ -120,6 +122,8 @@ pub struct Root {
     sidebar_width: f32,
     /// Arrasto do divisor da sidebar: última posição X.
     sidebar_drag: Option<gpui::Pixels>,
+    /// Quando gravar a largura arrastada (o arrasto termina e espera o debounce).
+    sidebar_save_due: Option<Instant>,
     /// Início da contagem da pisca do cursor.
     blink_start: std::time::Instant,
     /// Fase atual da pisca (recalculada no laço de leitura).
@@ -198,6 +202,8 @@ pub struct Root {
     janela_ativa: bool,
     /// Presença da demo: não vai para o `state.json`.
     demo_agentes: bool,
+    /// Card de opções da demo (`linha`/`repo`), aberto quando o git responde.
+    demo_card: Option<&'static str>,
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -207,6 +213,10 @@ enum Overlay {
     Confirm(Dialog),
     /// Menu principal, aberto pelo botão da barra de título.
     Menu,
+    /// Opções de uma worktree, ancoradas na altura do clique.
+    MenuDaLinha { worktree: WorktreeId, top: f32 },
+    /// Opções de um repositório, ancoradas na altura do clique.
+    MenuDoRepo { repository: RepoId, top: f32 },
     /// "Sobre": versão e links.
     About,
     /// Tela de Configurações, no lugar do workspace.
@@ -278,8 +288,9 @@ impl Root {
             terminals: HashMap::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
             selection: None,
-            sidebar_width: theme::SIDEBAR_WIDTH,
+            sidebar_width: settings.sidebar_width,
             sidebar_drag: None,
+            sidebar_save_due: None,
             blink_start: std::time::Instant::now(),
             blink_on: true,
             font_size: settings.font_size,
@@ -319,6 +330,7 @@ impl Root {
             agentes: linhas_de_agentes(),
             janela_ativa: true,
             demo_agentes: false,
+            demo_card: None,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -498,8 +510,13 @@ impl Root {
                     capturing: None,
                 })
             }
+            // Os cards precisam de uma worktree carregada: abrem quando o git responde.
+            Ok("linha") => root.demo_card = Some("linha"),
+            Ok("repo") => root.demo_card = Some("repo"),
             _ => {}
         }
+        // As worktrees podem já ter carregado acima (o git responde no boot).
+        root.abrir_card_de_demo();
 
         // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
         if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
@@ -522,6 +539,7 @@ impl Root {
                         root.refresh_blink(cx);
                         root.refresh_idle(cx);
                         root.save_state_if_due();
+                        root.save_sidebar_width_if_due();
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
@@ -950,10 +968,12 @@ impl Root {
         let _ = worktree;
 
         let agora = Instant::now();
+        // Trabalhando (azul), aguardando (amarelo) e concluído (verde); o erro só nasce de sinal
+        // real e já tem teste de cor.
         for (id, estado) in [
             ("claude-code", Presenca::Trabalhando),
             ("codex", Presenca::Aguardando),
-            ("pi", Presenca::Erro),
+            ("pi", Presenca::Concluido),
         ] {
             self.dispatch(
                 Event::PresencaDeAgente {
@@ -962,6 +982,7 @@ impl Root {
                     evento: match estado {
                         Presenca::Trabalhando => agente::EventoPresenca::Busy,
                         Presenca::Aguardando => agente::EventoPresenca::AwaitingInput,
+                        Presenca::Concluido => agente::EventoPresenca::Done,
                         _ => agente::EventoPresenca::Error,
                     },
                     pid: None,
@@ -1415,6 +1436,8 @@ impl Root {
             cx.notify();
         }
         if self.sidebar_drag.take().is_some() {
+            // Uma gravação por pixel arrastado seria I/O à toa: espera a mão parar.
+            self.sidebar_save_due = Some(Instant::now() + SIDEBAR_SAVE_DELAY);
             cx.notify();
         }
     }
@@ -1447,7 +1470,37 @@ impl Root {
         self.save_routes_if_changed();
         self.forget_closed_terminals();
         self.refresh_context();
+        self.abrir_card_de_demo();
         cx.notify();
+    }
+
+    /// Abre o card de opções da demo (`ARAPUA_UI_DEMO_OVERLAY=linha|repo`) quando o git respondeu:
+    /// antes disso não existe id de worktree para ancorar o card.
+    fn abrir_card_de_demo(&mut self) {
+        let Some(card) = self.demo_card else {
+            return;
+        };
+        let Some(repo) = self
+            .state
+            .repositories
+            .iter()
+            .find(|repo| !repo.worktrees.is_empty())
+        else {
+            return;
+        };
+
+        self.demo_card = None;
+        self.overlay = if card == "repo" {
+            Some(Overlay::MenuDoRepo {
+                repository: repo.id,
+                top: 120.0,
+            })
+        } else {
+            repo.worktrees.first().map(|worktree| Overlay::MenuDaLinha {
+                worktree: worktree.id,
+                top: 120.0,
+            })
+        };
     }
 
     /// Aplica os layouts gravados cujas worktrees já apareceram no boot e seleciona a que estava
@@ -1533,6 +1586,30 @@ impl Root {
     }
 
     /// Grava o estado quando o debounce vence.
+    /// Grava a largura arrastada quando o debounce vence.
+    fn save_sidebar_width_if_due(&mut self) {
+        let Some(vence) = self.sidebar_save_due else {
+            return;
+        };
+
+        if Instant::now() < vence {
+            return;
+        }
+
+        self.sidebar_save_due = None;
+        self.save_sidebar_width();
+    }
+
+    /// Grava a largura da sidebar se ela mudou desde a última gravação.
+    fn save_sidebar_width(&mut self) {
+        if self.settings.sidebar_width == self.sidebar_width {
+            return;
+        }
+
+        self.settings.set_sidebar_width(self.sidebar_width);
+        self.save_settings();
+    }
+
     fn save_state_if_due(&mut self) {
         if !self.estado_gravavel || !self.pending_save {
             return;
@@ -1888,6 +1965,9 @@ impl Root {
 impl Drop for Root {
     /// Fechar a janela grava o que ficou pendente do debounce.
     fn drop(&mut self) {
+        // Fechar antes do debounce vencer não pode perder a largura arrastada.
+        self.save_sidebar_width();
+
         if !self.pending_save || !self.estado_gravavel {
             return;
         }
@@ -1924,7 +2004,7 @@ impl Render for Root {
             props = props.with_context(context);
         }
 
-        let overlay_element = self.overlay_element(cx);
+        let overlay_element = self.overlay_element(window, cx);
 
         let elemento = div()
             .flex()
@@ -2018,7 +2098,7 @@ impl Root {
     }
 
     /// A camada modal aberta, pronta para ser o último filho do `render`.
-    fn overlay_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn overlay_element(&self, window: &mut Window, cx: &Context<Self>) -> Option<AnyElement> {
         let palette = *self.palette();
 
         if self.overlay.is_none()
@@ -2064,6 +2144,52 @@ impl Root {
             }
             // A tela de Configurações não é modal: ela substitui o conteúdo da janela.
             Overlay::Settings { .. } => None,
+            Overlay::MenuDaLinha { worktree, top } => {
+                let worktree = *worktree;
+                let (pinned, archived) = self
+                    .state
+                    .worktree_location(worktree)
+                    .map_or((false, false), |(_, linha)| (linha.pinned, linha.archived));
+                let fraco = cx.weak_entity();
+                Some(
+                    menu_da_linha(
+                        &palette,
+                        self.menu_left(),
+                        ancora(*top, window),
+                        pinned,
+                        archived,
+                        move |action, _, cx| {
+                            fraco
+                                .update(cx, |root, cx| root.on_linha_action(worktree, action, cx))
+                                .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            Overlay::MenuDoRepo { repository, top } => {
+                let repository = *repository;
+                let git = self
+                    .state
+                    .repositories
+                    .iter()
+                    .any(|repo| repo.id == repository && repo.kind == RepoKind::Git);
+                let fraco = cx.weak_entity();
+                Some(
+                    menu_do_repo(
+                        &palette,
+                        self.menu_left(),
+                        ancora(*top, window),
+                        git,
+                        move |action, _, cx| {
+                            fraco
+                                .update(cx, |root, cx| root.on_repo_action(repository, action, cx))
+                                .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
             Overlay::Confirm(dialog) => self.confirm_element(dialog, &palette, cx),
         }
     }
@@ -2397,6 +2523,53 @@ impl Root {
         }
     }
 
+    /// O que o card de opções da linha pediu.
+    fn on_linha_action(
+        &mut self,
+        worktree: WorktreeId,
+        action: LinhaAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = None;
+
+        match action {
+            LinhaAction::Fixar => self.dispatch(Event::TogglePin(worktree), cx),
+            LinhaAction::Arquivar => {
+                let archived = self
+                    .state
+                    .worktree_location(worktree)
+                    .is_some_and(|(_, linha)| linha.archived);
+                self.dispatch(
+                    Event::SetArchived {
+                        worktree,
+                        archived: !archived,
+                    },
+                    cx,
+                );
+            }
+            LinhaAction::CopiarCaminho => {
+                if let Some((_, linha)) = self.state.worktree_location(worktree) {
+                    let caminho = linha.path.display().to_string();
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(caminho));
+                }
+                cx.notify();
+            }
+            LinhaAction::Apagar => self.ask_delete(worktree, cx),
+            LinhaAction::Close => cx.notify(),
+        }
+    }
+
+    /// O que o card de opções do repositório pediu.
+    fn on_repo_action(&mut self, repository: RepoId, action: RepoAction, cx: &mut Context<Self>) {
+        self.overlay = None;
+
+        match action {
+            RepoAction::NovaWorktree => self.create_worktree(repository, cx),
+            RepoAction::Remover => self.ask_remove_repository(repository, cx),
+            RepoAction::Close => cx.notify(),
+        }
+    }
+
     /// O que a tela de Configurações pediu.
     fn on_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
         match action {
@@ -2687,10 +2860,28 @@ impl Root {
                 .push(sidebar::empty_state(&palette, "nenhuma worktree ainda").into_any_element());
         }
 
-        for repository in &self.state.repositories {
+        for (indice, repository) in self.state.repositories.iter().enumerate() {
             let repo_id = repository.id;
 
+            // Divisor entre projetos: sem ele, com muitos repositórios, as seções viram uma
+            // lista só.
+            if indice > 0 {
+                sections.push(sidebar::separator(&palette).into_any_element());
+            }
+
             let mut header_actions: Vec<AnyElement> = Vec::new();
+
+            header_actions.push(
+                icon_button(
+                    &palette,
+                    gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
+                    IconName::Ellipsis,
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_repo_menu(repo_id, window, cx);
+                    }),
+                )
+                .into_any_element(),
+            );
 
             if repository.kind == RepoKind::Git {
                 header_actions.push(
@@ -2706,20 +2897,26 @@ impl Root {
                 );
             }
 
-            header_actions.push(
-                icon_button(
+            sections.push(
+                sidebar::section_header(
                     &palette,
-                    gpui::ElementId::Name(format!("section-remove-repo-{}", repo_id.get()).into()),
-                    IconName::Trash,
-                    cx.listener(move |this, _, _, cx| this.ask_remove_repository(repo_id, cx)),
+                    repo_id.get(),
+                    repository.name.clone(),
+                    repository.worktrees.len(),
+                    repository.collapsed,
+                    header_actions,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.dispatch(Event::ToggleCollapsed(repo_id), cx);
+                    }),
                 )
                 .into_any_element(),
             );
 
-            sections.push(
-                sidebar::section_header(&palette, repository.name.clone(), header_actions)
-                    .into_any_element(),
-            );
+            if repository.collapsed {
+                continue;
+            }
+
+            let mut rows: Vec<AnyElement> = Vec::new();
 
             for bucket in [Bucket::Pinned, Bucket::Active, Bucket::Archived] {
                 let count = repository.by_bucket(bucket).count();
@@ -2732,12 +2929,16 @@ impl Root {
                 };
 
                 if let Some(label) = label.filter(|_| count > 0) {
-                    sections.push(sidebar::bucket_label(&palette, label).into_any_element());
+                    rows.push(sidebar::bucket_label(&palette, label).into_any_element());
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    sections.push(self.worktree_row(&palette, repository, worktree, cx));
+                    rows.push(self.worktree_row(&palette, repository, worktree, cx));
                 }
+            }
+
+            if !rows.is_empty() {
+                sections.push(sidebar::rows_group(&palette, rows).into_any_element());
             }
         }
 
@@ -2759,7 +2960,6 @@ impl Root {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = worktree.id;
-        let pinned = worktree.pinned;
         let archived = worktree.archived;
         let selected = self.state.selected_worktree == Some(id);
         let chave = id.get().to_string();
@@ -2819,74 +3019,45 @@ impl Root {
             );
         }
 
-        actions.push(
-            icon_button_tinted(
-                palette,
-                gpui::ElementId::Name(format!("worktree-pin-{}", id.get()).into()),
-                IconName::Pin,
-                rgb(if pinned {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                }),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::TogglePin(id), cx);
-                }),
-            )
-            .into_any_element(),
-        );
-
-        // Arquivada mostra a ação contrária (desarquivar).
-        let archive_icon = if archived {
-            IconName::Restore
-        } else {
-            IconName::Archive
-        };
-
+        // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`: três ícones
+        // por linha faziam a lista de projetos virar uma grade de botões (`02` §2.3).
         actions.push(
             icon_button(
                 palette,
-                gpui::ElementId::Name(format!("worktree-archive-{}", id.get()).into()),
-                archive_icon,
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(
-                        Event::SetArchived {
-                            worktree: id,
-                            archived: !archived,
-                        },
-                        cx,
-                    );
+                gpui::ElementId::Name(format!("worktree-menu-{}", id.get()).into()),
+                IconName::Ellipsis,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_linha_menu(id, window, cx);
                 }),
             )
             .into_any_element(),
         );
 
-        actions.push(
-            icon_button(
-                palette,
-                gpui::ElementId::Name(format!("worktree-delete-{}", id.get()).into()),
-                IconName::Trash,
-                cx.listener(move |this, _, _, cx| this.ask_delete(id, cx)),
-            )
-            .into_any_element(),
-        );
-
-        let detail = match repository.kind {
-            RepoKind::Folder => "pasta".to_owned(),
+        // Título = branch (o cabeçalho do grupo já diz o repositório); o nome da pasta só entra
+        // quando difere do título, então a worktree principal fica numa linha só.
+        let titulo = match repository.kind {
+            RepoKind::Folder => worktree.name.clone(),
             RepoKind::Git => worktree.detail(),
         };
 
-        let detail = if archived {
-            format!("{detail} · arquivada")
-        } else {
-            detail
+        let mut detail = match repository.kind {
+            RepoKind::Folder => Some("pasta".to_owned()),
+            RepoKind::Git => (worktree.name != titulo && worktree.name != repository.name)
+                .then(|| worktree.name.clone()),
         };
+
+        if archived {
+            detail = Some(match detail {
+                Some(detail) => format!("{detail} · arquivada"),
+                None => "arquivada".to_owned(),
+            });
+        }
 
         sidebar::row(
             palette,
             format!("worktree-row-{}", id.get()),
-            worktree.name.clone(),
-            detail,
+            titulo,
+            detail.map(SharedString::from),
             selected,
             actions,
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -2894,6 +3065,29 @@ impl Root {
             }),
         )
         .into_any_element()
+    }
+
+    /// Abre o card de opções da linha, ancorado na altura do clique.
+    fn open_linha_menu(&mut self, worktree: WorktreeId, window: &Window, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::MenuDaLinha {
+            worktree,
+            top: f32::from(window.mouse_position().y),
+        });
+        cx.notify();
+    }
+
+    /// Abre o card de opções do projeto, ancorado na altura do clique.
+    fn open_repo_menu(&mut self, repository: RepoId, window: &Window, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::MenuDoRepo {
+            repository,
+            top: f32::from(window.mouse_position().y),
+        });
+        cx.notify();
+    }
+
+    /// X do card de opções: colado à direita da sidebar.
+    fn menu_left(&self) -> f32 {
+        self.sidebar_width + 6.0
     }
 
     /// Layout de uma worktree (a ativa mora no `State::layout`).
@@ -3761,6 +3955,16 @@ fn linhas_de_agentes() -> Vec<AgentRow> {
             presente: situacao.presente,
         })
         .collect()
+}
+
+/// Altura estimada do card de opções, para não sair pela borda de baixo da janela.
+const MENU_ALTURA: f32 = 168.0;
+
+/// Altura em que o card de opções abre: a do clique, sem estourar a janela.
+fn ancora(top: f32, window: &Window) -> f32 {
+    let limite = f32::from(window.viewport_size().height) - MENU_ALTURA;
+
+    top.min(limite).max(8.0)
 }
 
 /// Hora relativa curta para a lista de notificações.

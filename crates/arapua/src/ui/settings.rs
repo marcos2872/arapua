@@ -110,7 +110,7 @@ pub struct AgentRow {
     pub arquivo: String,
     /// `instalado`, `desatualizado` ou `ausente`.
     pub estado: &'static str,
-    /// Já tem a nossa integração (o botão vira "desinstalar").
+    /// Já tem a nossa integração (o botão vira "desinstalar"; desatualizado ganha "atualizar").
     pub instalado: bool,
     /// O agente existe nesta máquina (`PATH` ou pasta de config).
     pub presente: bool,
@@ -488,6 +488,27 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 };
 
                 let botao = if agente.instalado {
+                    let mut grupo = div().flex().flex_row().items_center().gap_1();
+
+                    // `desatualizado` tem conserto: reinstalar escreve o comando novo (é o update
+                    // da tela — o hook antigo continua mandando `idle` em vez de `done`).
+                    if agente.estado == "desatualizado" {
+                        let nome = agente.nome;
+                        let acao = {
+                            let on_action = on_action.clone();
+                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                on_action(SettingsAction::InstalarAgente(nome), window, cx)
+                            }
+                        };
+                        grupo = grupo.child(choice(
+                            palette,
+                            format!("agente-atualizar-{}", agente.nome),
+                            "atualizar",
+                            true,
+                            acao,
+                        ));
+                    }
+
                     let nome = agente.nome;
                     let acao = {
                         let on_action = on_action.clone();
@@ -495,14 +516,15 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                             on_action(SettingsAction::RemoverAgente(nome), window, cx)
                         }
                     };
-                    choice(
-                        palette,
-                        format!("agente-desinstalar-{}", agente.nome),
-                        "desinstalar",
-                        false,
-                        acao,
-                    )
-                    .into_any_element()
+                    grupo
+                        .child(choice(
+                            palette,
+                            format!("agente-desinstalar-{}", agente.nome),
+                            "desinstalar",
+                            false,
+                            acao,
+                        ))
+                        .into_any_element()
                 } else if agente.presente {
                     let nome = agente.nome;
                     let acao = {
@@ -556,7 +578,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
 
             column =
                 column.child(div().text_xs().text_color(rgb(palette.text_muted)).child(
-                    "o hook escreve no tty do agente; depois de instalar, reinicie o agente",
+                    "o hook escreve no tty do agente; depois de instalar ou atualizar, reinicie o agente",
                 ));
         }
         Section::Dev => {

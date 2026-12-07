@@ -76,6 +76,8 @@ pub struct Repository {
     pub kind: RepoKind,
     /// Worktrees conhecidas.
     pub worktrees: Vec<Worktree>,
+    /// Seção recolhida na sidebar (só de sessão, como `pinned`/`archived`).
+    pub collapsed: bool,
 }
 
 impl Repository {

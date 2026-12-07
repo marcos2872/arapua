@@ -25,6 +25,9 @@ Estrutura: **divisão em três colunas**, com a coluna do meio sempre visível.
 
 - A sidebar pode ser colapsada (`⌘[` ou botão da toolbar), levando a janela a
   "somente detalhe". O estado não é persistido entre execuções.
+- A largura da sidebar é arrastável no divisor (180–520 px) e **persiste** em
+  `config.json` (`sidebar_width`): o arrasto para, 5 s depois a largura é gravada, e o
+  próximo boot abre com ela. Fechar o app antes disso também grava (flush na saída).
 - O inspetor é uma coluna à direita, alternável por três botões e por atalhos. Um único
   inspetor é exibido por vez: abrir `files` fecha `git`.
 - A janela **não** tem barra de título textual: o título fica no eixo da toolbar.
@@ -111,14 +114,21 @@ badge de script).
 ### 2.2 Header de repositório
 
 ```
-[chevron] [ícone/cor do repo] Nome do repositório [· host]     [⋯ menu] [+]
+[chevron] Nome do repositório  [contagem]                  [⋯ menu] [+]
+ ┆  linha
+ ┆  linha
 ```
 
-- Chevron expande/colapsa a seção (persistido).
+- Chevron expande/colapsa a seção; o cabeçalho inteiro é o alvo do clique. O estado é de
+  sessão (como fixar/arquivar), ainda não persistido.
+- O nome usa a cor de texto cheia e as linhas ficam indentadas sob uma guia vertical: é o
+  que separa dois projetos vizinhos na lista (sem isso, com muitos repositórios, tudo vira
+  a mesma lista cinza). Um divisor fino fecha o grupo.
+- A contagem é o total de worktrees do projeto (todos os buckets).
 - Cor = tint customizado do repositório (usado também na linha e na aba).
 - `· host` + glifo de Wi-Fi quando o repositório é remoto.
-- Menu `⋯`: adicionar worktree, abrir repositório, abrir settings do repo, personalizar
-  aparência, arquivadas, remover repositório.
+- Menu `⋯`: no 0.1.0, `nova worktree` e `remover repositório` (destrutivo em vermelho);
+  abrir repositório, settings do repo, aparência e arquivadas entram depois.
 - `+`: novo worktree naquele repositório.
 - Quando a seção está colapsada, o header mostra um resumo dos sinais agregados
   (`+3 pinned, +2 active`).
@@ -126,30 +136,38 @@ badge de script).
 ### 2.3 Linha (worktree ou pasta)
 
 ```
-[ícone 16px]  Título (branch ou título custom)                 [badges]  [⌃1]
-              Subtítulo (nome do worktree · repo · host)
+Título (branch ou título custom)                        [badges]  [⋯]  [⌃1]
+Subtítulo (nome da pasta, só quando difere do título)
 ```
+
+- **Título** é a branch: o cabeçalho do grupo já diz o repositório, então a worktree
+  principal fica numa linha só (`main`), sem repetir `repo / main`.
+- **Subtítulo** só existe quando a pasta difere do título (`fix/pty` com pasta `wt-fix-pty`)
+  e ganha `· arquivada` quando for o caso.
+- **Ações da linha vão para o `⋯`**: fixar/desafixar, arquivar/desarquivar, copiar caminho e
+  apagar (vermelho). O card abre ancorado na altura do clique, com o mesmo desenho do menu
+  principal (`ui/menu.rs`); `Esc` e clique fora fecham. Três ícones por linha faziam a lista
+  de projetos virar uma grade de botões.
 
 - **Ícone**: pasta; para git, o glifo do PR quando existe (aberto / rascunho / merge /
   fila de merge / fechado), senão um glifo de branch; triângulo de aviso quando o
   diretório sumiu.
-- **Título**: nome da branch; quando há título customizado, ele vence. Em modo
-  "nested by branch", mostra só o sufixo depois do header do grupo (ex.: `a` em vez de
-  `feature/tools/a`).
-- **Subtítulo**: nome do worktree; nas seções globais, `repo · host · trilha`
-  (com o repo pintado na cor do repo).
+- **Título customizado** vence a branch; em modo "nested by branch", mostra só o sufixo
+  depois do header do grupo (ex.: `a` em vez de `feature/tools/a`).
 - **Badges (direita)**: marcas dos agentes (até 3, uma por agente, com sobreposição),
   pontos coloridos de scripts rodando, contagem/hint de atalho `⌃n` para os 9 primeiros.
-  **Não há ponto de não lida separado**: a notificação acende a marca do agente que a
-  emitiu.
-- **Cor da marca**: erro (vermelho) vence tudo; notificação não lida (azul) vence a
-  presença; senão trabalhando (âmbar), aguardando você (amarelo), ocioso/compactando
-  (cinza). O `OSC 7501` chega sem id de agente e não tem marca para colorir: só nesse caso
-  a linha mostra o ponto de não lida.
+  **Não há ponto de não lida no badge**: a cor é só o estado; a não lida aparece na dica e
+  no popover.
+- **Cor da marca é só a presença**: trabalhando/compactando (azul), aguardando você
+  (amarelo), terminou o turno (verde), erro (vermelho), ocioso (cinza). O verde/amarelo/
+  vermelho duram até você olhar a superfície (o registro guarda o estado de origem e volta a
+  cinza). O `OSC 7501` chega sem id de agente e não tem marca para colorir: só nesse caso a
+  linha mostra o ponto de não lida.
 - A marca é também o **alvo do popover**: o clique alterna o popover com as notificações
   daquela worktree. Cada item tem os mesmos comandos do inspetor.
-- Entrar na superfície (trocar de aba, focar o painel) marca as notificações dela como lidas: o
-  azul de não lida volta à cor de presença sem precisar clicar na linha da sidebar.
+- Entrar na superfície (trocar de aba, focar o painel) marca as notificações dela como lidas e
+  reconhece o estado: o verde/amarelo/vermelho voltam à cor de presença sem precisar clicar
+  na linha da sidebar.
 - Pontos de script com **mais de uma cor** ciclam entre as cores dos scripts rodando (com
   “reduzir movimento” ligado, viram um ponto estático).
 - **Indentação**: 14 px por nível de aninhamento de branch.
@@ -186,9 +204,8 @@ Cada card é dispensável e o "dispensado em" é persistido.
 - `⌃1`…`⌃9`, `⌃0` = 10ª linha: seletores rápidos, atribuídos na ordem renderizada.
 - Drag-and-drop: reordena repositórios, reordena linhas dentro do bucket (pinned /
   unpinned), move linha entre buckets (pin/unpin pelo drag).
-- Menu de contexto da linha: selecionar, abrir no editor, revelar, rodar/parar scripts,
-  pin/unpin, copiar caminho, copiar como nome de branch, renomear branch, personalizar
-  aparência, arquivar, deletar, abrir PR, abrir settings.
+- Menu de contexto da linha (`⋯`): pin/unpin, copiar caminho, arquivar, deletar. Selecionar,
+  abrir no editor, revelar, scripts, renomear branch e abrir PR entram depois.
 - Linha em criação (worktree pendente) tem menu próprio: pin/unpin, copiar caminho e
   **Cancelar criação** (remove os arquivos e a branch que ela criou).
 - Repositório remoto tem **Editar conexão…** (servidor, porta, usuário, caminho) alí onde
@@ -222,8 +239,7 @@ Cada card é dispensável e o "dispensado em" é persistido.
 - Progresso reportado pelo programa (`OSC 9;4`) pinta o indicador da aba: azul (indeterminado
   ou determinado), vermelho em erro, laranja em pausa; sem progresso, usa o tint ou
   `secondary`.
-- O badge do agente é o mesmo glifo da sidebar (marca do agente + estado, com a cor de
-  não lida).
+- O badge do agente é o mesmo glifo da sidebar (marca do agente + estado).
 - O `×` só aparece no hover/selecionada.
 - Cor de tint opcional (scripts, lifecycles).
 

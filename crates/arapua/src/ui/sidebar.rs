@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::theme::{self, Palette};
+use crate::ui::icon::{IconName, icon};
 
 /// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
 pub fn sidebar(
@@ -17,12 +18,6 @@ pub fn sidebar(
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     sections: impl IntoIterator<Item = impl IntoElement>,
 ) -> impl IntoElement {
-    let mut body = div().flex().flex_col().gap_2();
-
-    for section in sections {
-        body = body.child(section);
-    }
-
     div()
         .flex()
         .flex_col()
@@ -56,34 +51,87 @@ pub fn sidebar(
                     on_add,
                 )),
         )
-        .child(body)
+        .child(
+            div()
+                // Rolável: com muitos projetos a lista passa da altura da janela e cortaria as
+                // últimas linhas.
+                .id(ElementId::Name("sidebar-body".into()))
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .children(sections),
+        )
 }
 
-/// Título de seção (nome do repositório) com as ações do repositório à direita.
+/// Divisor entre dois projetos.
+pub fn separator(palette: &Palette) -> impl IntoElement {
+    div().mx_1().my_2().h(px(1.0)).bg(rgb(palette.border))
+}
+
+/// Título de seção (nome do repositório) com o contador de worktrees e as ações à direita.
+///
+/// O nome usa a cor de texto (não a fraca): o cabeçalho precisa pesar mais que as linhas, senão
+/// com muitos projetos tudo vira a mesma lista cinza. O cabeçalho inteiro recolhe a seção.
 pub fn section_header(
     palette: &Palette,
+    // Id do projeto: o cabeçalho é o próprio botão de recolher, e botão precisa de id único.
+    id: u64,
     title: impl Into<SharedString>,
+    count: usize,
+    collapsed: bool,
     actions: impl IntoIterator<Item = impl IntoElement>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
+        .id(ElementId::Name(format!("section-{id}").into()))
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
+        .gap_1()
         .px_1()
-        .pt_2()
-        // O nome do repositório pode ser longo: ele encolhe e corta com reticências,
-        // para as ações da seção nunca saírem da área visível.
+        .pt_3()
+        .pb_1()
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(icon(
+            if collapsed {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            },
+            theme::ICON_SIZE_SM,
+            rgb(palette.text_muted),
+        ))
         .child(
             div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
                 .flex_1()
                 .min_w(px(0.0))
                 .overflow_hidden()
-                .whitespace_nowrap()
-                .truncate()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(title.into()),
+                // O nome do repositório pode ser longo: ele encolhe e corta com reticências,
+                // para as ações da seção nunca saírem da área visível.
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .truncate()
+                        .text_sm()
+                        .text_color(rgb(palette.text))
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child(count.to_string()),
+                ),
         )
         .child(
             div()
@@ -115,15 +163,32 @@ pub fn empty_state(palette: &Palette, message: impl Into<SharedString>) -> impl 
         .child(message.into())
 }
 
+/// Linhas de um projeto, indentadas sob o cabeçalho com uma guia vertical.
+pub fn rows_group(
+    palette: &Palette,
+    rows: impl IntoIterator<Item = impl IntoElement>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .ml_1()
+        .pl_2()
+        .border_l_1()
+        .border_color(rgb(palette.border))
+        .children(rows)
+}
+
 /// Linha de worktree (ou de pasta), com as ações da linha à direita.
 ///
 /// `id` é o id do elemento: a mesma worktree aparece na seção `fixadas` e na do repositório, e
-/// id repetido faz o clique cair sempre na primeira (`AGENTS.md`).
+/// id repetido faz o clique cair sempre na primeira (`AGENTS.md`). Sem `detail` a linha fica com
+/// uma linha só — é o caso da worktree cuja pasta tem o nome da branch.
 pub fn row(
     palette: &Palette,
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
+    detail: Option<SharedString>,
     selected: bool,
     actions: impl IntoIterator<Item = impl IntoElement>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -169,14 +234,14 @@ pub fn row(
                                 .text_color(rgb(palette.text))
                                 .child(title.into()),
                         )
-                        .child(
+                        .children(detail.map(|detail| {
                             div()
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_xs()
                                 .text_color(rgb(palette.text_muted))
-                                .child(detail.into()),
-                        ),
+                                .child(detail)
+                        })),
                 )
                 .child(
                     div()
