@@ -20,10 +20,24 @@ use persistence::agentes::{ASSINATURA, Alvo, EstadoDeHook};
 pub const SCRIPT: &str = r#"#!/bin/sh
 # arapua-managed-hook — emissor de OSC 3008 para os agentes (`arapua agents remove` apaga).
 # uso: arapua-hook.sh <agente> <evento> [notify]
-[ -n "$ARAPUA_SURFACE_ID" ] || exit 0
+# `ARAPUA_HOOK_DEBUG=1` grava um rastro em /tmp/arapua-hook.log (o que rodou, para onde escreveu).
+
+rastro() {
+    [ -n "$ARAPUA_HOOK_DEBUG" ] || return 0
+    printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${agente:-?}" "$*" \
+        >>/tmp/arapua-hook.log 2>/dev/null
+    return 0
+}
 
 agente="$1"
 evento="$2"
+rastro "inicio evento=$evento notify=$3"
+
+if [ -z "$ARAPUA_SURFACE_ID" ]; then
+    rastro "sem ARAPUA_SURFACE_ID (fora de uma aba do arapua)"
+    exit 0
+fi
+
 [ -n "$agente" ] || exit 0
 
 # O hook não tem tty próprio: o tty é o do processo pai (o agente).
@@ -50,7 +64,13 @@ if [ -n "$ARAPUA_SOCKET_PATH" ] && [ -n "$pai" ]; then
     pid=";pid=$pai"
 fi
 
-printf '\033]3008;start=%s;event=%s%s\033\\' "$agente" "$evento" "$pid" >"$destino" 2>/dev/null
+rastro "pai=$pai tty=${tty:-nenhum} destino=$destino pid=$pid"
+
+if printf '\033]3008;start=%s;event=%s%s\033\\' "$agente" "$evento" "$pid" >"$destino" 2>/dev/null; then
+    rastro "presenca enviada"
+else
+    rastro "presenca FALHOU em $destino"
+fi
 
 [ "$3" = "notify" ] || exit 0
 
@@ -73,20 +93,26 @@ campo() {
         }'
 }
 
-titulo=$(campo "message")
-[ -n "$titulo" ] || titulo=$(campo "last_assistant_message")
-[ -n "$titulo" ] || titulo=$(campo "assistant_response")
-[ -n "$titulo" ] || titulo="$agente"
-corpo="$titulo"
+mensagem=$(campo "message")
+[ -n "$mensagem" ] || mensagem=$(campo "last_assistant_message")
+[ -n "$mensagem" ] || mensagem=$(campo "assistant_response")
 
-titulo=$(printf '%s' "$titulo" | LC_ALL=C cut -c1-160)
-corpo=$(printf '%s' "$corpo" | LC_ALL=C cut -c1-1000)
+# Caminho de arquivo temporário (clipboard, screenshot) não é mensagem.
+case "$mensagem" in
+    /*.png|/*.jpg|/*.jpeg|/*.gif|/*.webp|/*.pdf|/*.txt) mensagem="" ;;
+esac
 
-titulo64=$(printf '%s' "$titulo" | base64 | tr -d '\n')
+corpo=$(printf '%s' "$mensagem" | LC_ALL=C cut -c1-1000)
 corpo64=$(printf '%s' "$corpo" | base64 | tr -d '\n')
+titulo64=$(printf '%s' "$agente" | base64 | tr -d '\n')
 
-printf '\033]3008;start=%s;kind=notify;title=%s;body=%s\033\\' \
-    "$agente" "$titulo64" "$corpo64" >"$destino" 2>/dev/null
+if printf '\033]3008;start=%s;kind=notify;title=%s;body=%s\033\\' \
+    "$agente" "$titulo64" "$corpo64" >"$destino" 2>/dev/null; then
+    rastro "notify enviado (corpo=${#corpo} bytes)"
+else
+    rastro "notify FALHOU em $destino"
+fi
+
 exit 0
 "#;
 
@@ -743,7 +769,8 @@ pub fn cli(args: &[String]) -> i32 {
             for integracao in &escolhidas {
                 instalar(integracao, &script)?;
                 registro.instalar(integracao.nome, None);
-                println!("{}\tinstalado", integracao.nome);
+                // O agente lê hook/plugin no boot: instalar com ele aberto não vale para a sessão.
+                println!("{}\tinstalado (reinicie o agente)", integracao.nome);
             }
             Ok(())
         }),

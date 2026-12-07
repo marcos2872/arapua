@@ -554,12 +554,10 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 ));
             }
 
-            column = column.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.text_muted))
-                    .child("o hook escreve no tty do agente; nada é instalado sem este botão"),
-            );
+            column =
+                column.child(div().text_xs().text_color(rgb(palette.text_muted)).child(
+                    "o hook escreve no tty do agente; depois de instalar, reinicie o agente",
+                ));
         }
         Section::Dev => {
             column = column.child(section_title(palette, Section::Dev));

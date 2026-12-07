@@ -234,6 +234,9 @@ pastas de config. Agente que não existe na máquina aparece apagado, com "não 
 máquina" e o botão de instalar **desabilitado** — não há o que integrar. Para screenshot sem
 clique: `ARAPUA_UI_DEMO_OVERLAY=agentes make dev`.
 
+**Instalar com o agente aberto não vale para aquela sessão**: Claude, Codex, OpenCode e Pi leem
+hooks/plugin no boot. Instale, feche e reabra o agente.
+
 Tudo o que o app escreve leva o marcador `arapua-managed-hook` (em JSON, `# arapua-managed-hook`):
 é por ele que a instalação é podável e o `remove` não toca no que é de terceiro. O script emissor
 fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e escreve no **tty do processo pai** (`ps -o
@@ -243,7 +246,7 @@ Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o p
 e o que ele está vendo:
 
 ```sh
-ARAPUA_HOOK_DEBUG=1 opencode     # ou: ARAPUA_HOOK_DEBUG=1 pi
+ARAPUA_HOOK_DEBUG=1 opencode     # ou: ARAPUA_HOOK_DEBUG=1 codex
 cat /tmp/arapua-hook.log         # opencode: setup, tty, cada evento e cada emissão
 ```
 
