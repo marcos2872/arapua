@@ -499,7 +499,8 @@ fn paint_images(
     }
 }
 
-/// Canto superior esquerdo da imagem, na célula em que o app a colocou.
+/// Canto superior esquerdo da imagem: a célula em que o app a colocou mais o deslocamento
+/// dentro dela (placeholder unicode centraliza a imagem nos seus células).
 fn image_origin(
     bounds: Bounds<Pixels>,
     placement: &ImagePlacement,
@@ -507,8 +508,8 @@ fn image_origin(
     cell_height: Pixels,
 ) -> Point<Pixels> {
     point(
-        bounds.origin.x + cell_width * placement.col as f32,
-        bounds.origin.y + cell_height * placement.row as f32,
+        bounds.origin.x + cell_width * placement.col as f32 + px(placement.offset_x as f32),
+        bounds.origin.y + cell_height * placement.row as f32 + px(placement.offset_y as f32),
     )
 }
 

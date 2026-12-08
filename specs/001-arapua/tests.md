@@ -81,7 +81,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (61 testes, `crates/terminal/src/`)
+## terminal (62 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -99,6 +99,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
 | Imagem do kitty gráfico (`APC _G`, RGB cru) vira placement com RGBA na célula certa | `screen::tests::imagem_do_kitty_grafico_chega_na_grade` |
 | Pixels da imagem ficam em cache por geração (sem `vt_write`, não recopia) | `screen::tests::pixels_da_imagem_ficam_em_cache` |
+| Placeholder unicode (`U+10EEEE`, o que o superfile manda) vira imagem e não vira glifo | `screen::tests::placeholder_unicode_do_kitty_vira_imagem` |
 | Título por OSC 0/2 | `screen::tests::titulo_reportado_por_osc_e_lido` |
 | Enter, Tab e setas pelo encoder do ghostty | `screen::tests::enter_tab_e_setas_viram_sequencia` |
 | Shift+Tab manda backtab | `screen::tests::shift_tab_manda_backtab` |

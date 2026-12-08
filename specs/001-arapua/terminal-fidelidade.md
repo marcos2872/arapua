@@ -29,7 +29,7 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 | Teclado | fechado: encoder da crate (Alt, F1–F12, Shift+Tab, Ctrl+Espaço, DECCKM, kitty); Ctrl+letra cai no byte de controle quando o app liga o kitty e o encoder devolve vazio; tecla morta em composição não escreve o palpite ASCII do keycode físico (o `~` do ABNT2 não vira `'`) |
 | OSC 52 (clipboard) | fechado |
 | OSC 8 (hyperlinks por célula) | falta: precisa de `GridRef::hyperlink_uri` e abrir no clique |
-| Imagens do app (kitty gráfico: PNG e RGB/RGBA cru, três camadas de `z`) | fechado no protocolo básico: o `Grid` leva os placements e o `terminal_view` pinta; **falta** placeholder unicode, recorte por `source_rect` e animação |
+| Imagens do app (kitty gráfico: PNG e RGB/RGBA cru, três camadas de `z`, placeholder unicode) | fechado no protocolo básico: o `Grid` leva as placements e o `terminal_view` pinta; **falta** animação e sixel |
 | IME / composição de texto | falta |
 
 ## Decisões
@@ -65,25 +65,32 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
    mouse é **I-beam**, porque a interação da grade passa a ser selecionar texto. OSC 52 liga no
    clipboard do sistema.
 9. **Imagens do app**: o emulador já guarda o que chega em `APC _G` (kitty gráfico); o arapua só
-   desenha o que ele guardou. O snapshot (`Grid::images`) leva id, geração dos pixels, célula de
-   origem, destino em pixels e camada (`z`); o desenho usa textura do GPUI (`paint_image`) nas
-   três camadas — atrás do fundo, entre fundo e texto, e por cima do texto (o padrão do
-   protocolo). Consequências que ficaram no código:
-   - os pixels são copiados **uma vez por `(id, geração)`** (`Screen::imagens`): o emulador
+   desenha o que ele guardou. A lista do quadro sai do **estado de render** do emulador
+   (`ImageIterator`), não do armazenamento: é ela que resolve os *placeholders unicode*
+   (`U+10EEEE`, o que o superfile usa — uma faixa da imagem por linha de células), o
+   deslocamento dentro da célula e o recorte de cada faixa. O snapshot (`Grid::images`) leva id,
+   geração dos pixels, célula, deslocamento, destino em pixels, recorte e camada (`z`); o desenho
+   usa textura do GPUI (`paint_image`) nas três camadas — atrás do fundo, entre fundo e texto, e
+   por cima do texto (o padrão do protocolo). Consequências que ficaram no código:
+   - os pixels são copiados **uma vez por `(id, geração)`** (`collect_images`): o emulador
      invalida a imagem a cada `vt_write`, e reler dezenas de MB por quadro derrubaria o desenho;
-   - o `RenderImage` também fica em cache, por aba: o GPUI indexa o sprite atlas pelo id da
-     textura, então recriá-la a cada quadro reenviaria a imagem (e a prévia do gerenciador muda
-     de imagem o tempo todo);
+   - o `RenderImage` também fica em cache, por aba, geração e recorte: o GPUI indexa o sprite
+     atlas pelo id da textura, então recriá-la a cada quadro reenviaria a imagem (e a prévia do
+     gerenciador muda de imagem o tempo todo). O recorte entra na chave porque o placeholder
+     unicode chega fatiado — uma textura por linha de células;
+   - a célula do placeholder **não** vira glifo (`cell_of` limpa o `U+10EEEE` e os diacríticos).
+     Sem isso a prévia da TUI vira uma parede de `@`;
+   - o armazenamento de imagem sobe para 320 MB por tela, o mesmo default do Ghostty: com os
+     10 MB da crate um print de tela 2059×1406 em RGBA (11,6 MB) era recusado em silêncio;
    - RGBA → **BGRA** por pixel, porque é o que o `paint_image` espera (o `img.rs` do GPUI faz o
      mesmo swap ao carregar arquivo);
    - a sessão exporta `TERM_PROGRAM=ghostty`: superfile, yazi, chafa e o TUI do pi só escolhem o
      kitty gráfico quando reconhecem o terminal pelo nome — eles **não perguntam antes** (o yazi
      até tenta o probe `APC _G a=q`, mas os outros não). `TERM` continua `xterm-256color`: trocar
      para `xterm-ghostty` exigiria instalar o terminfo, senão o app cai em `dumb`;
-   - `shortcut:` o recorte de `source_rect` é ignorado e a imagem parcialmente fora da tela é
-     cortada pelo `overflow_hidden` do painel. Trocar quando um cliente recortar de verdade
-     (animação de scroll do kitty) ou quando a escala fracionária do Wayland exigir textura em
-     pixel de dispositivo.
+   - `shortcut:` imagem parcialmente fora da tela é cortada pelo `overflow_hidden` do painel
+     (o recorte do programa é respeitado; o da viewport é o clip). Trocar quando a escala
+     fracionária do Wayland exigir textura em pixel de dispositivo.
    **Sixel não entra**: o `libghostty-vt` não tem parser de sixel (só a capability no DA1) e a API
    de imagens é read-only, então sixel exigiria parser próprio e um modelo de placement paralelo.
 
