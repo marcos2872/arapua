@@ -41,12 +41,12 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Restaurar layout de worktree não troca o ativo; o da ativa troca | `restaurar_layout_de_worktree_nao_troca_o_ativo`, `restaurar_a_worktree_ativa_troca_o_layout_que_esta_na_tela` |
 | Mutação de layout pede gravação; no-op não pede | `evento_que_muda_layout_pede_para_gravar`, `evento_que_nao_muda_layout_nao_pede_para_gravar` |
 | Forma do layout no disco é estável; campo que falta usa o padrão | `layout_no_disco_tem_forma_estavel`, `layout_com_campo_faltando_usa_o_padrao` |
-| Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba` |
+| Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba`, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
 | `OSC 7` guarda o diretório da aba (é onde ela reabre) e é persistido; caminho relativo é ignorado | `diretorio_do_shell_fica_na_aba_e_e_persistido` |
 | Presença grava o comando de retomada na aba e o limpa quando o agente sai | `presenca_guarda_e_limpa_o_comando_de_retomada` |
 | `retomar=` do `OSC 3008` vem em base64 | `agente::tests::retomada_do_osc_3008_vem_em_base64` |
 | Comando de retomada recusado fora do próprio agente, com metacaractere de shell ou longo | `agente::tests::retomada_recusa_comando_que_nao_e_do_agente` |
-| Comando de retomada vira argv pela mesma validação (vem do disco no boot) | `agente::tests::argv_da_retomada_vem_da_validacao_do_comando` |, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
+| Comando de retomada vira argv pela mesma validação (vem do disco no boot) | `agente::tests::argv_da_retomada_vem_da_validacao_do_comando` |
 | Maior id percorre a árvore inteira | `maior_id_percorre_a_arvore_inteira` |
 
 | Presença: `start`/`end` do `3008`, `event`/`pid`, `kind=notify` com base64, campo repetido e agente inválido descartados | `agente::tests::{start_sem_evento_e_session_start, end_marca_fim_e_traz_pid, evento_desconhecido_e_descartado, campo_repetido_invalida_a_mensagem, agente_fora_do_formato_e_descartado, notify_rico_decodifica_titulo_e_corpo, notify_sem_titulo_ou_com_base64_torto_e_descartado}` |
