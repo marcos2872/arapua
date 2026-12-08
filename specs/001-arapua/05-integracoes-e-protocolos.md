@@ -148,7 +148,9 @@ Detalhes que mudam o resultado:
   o app nunca “consulta antes” para decidir se roda o setup script — um `attach` a uma
   sessão existente apenas entrega o input.
 - O attach **nasce no diretório da aba** (`OSC 7`, quando ele ainda existe; senão a raiz da
-  worktree) e, quando há comando de retomada, com `sh -lc "<comando>; exec $SHELL -l"` no lugar
+  worktree). Quem emite o `OSC 7` é a integração de prompt do shell — `make shell` instala o bloco
+  no `~/.zshrc`/`~/.bashrc`; sem ela o shell nunca reporta o diretório e a aba cai na worktree.
+  Quando há comando de retomada, o attach nasce com `sh -lc "<comando>; exec $SHELL -l"` no lugar
   do shell puro (`03` §5.2). O `zmx` só usa o argv **na criação** da sessão, então o mesmo
   `attach` que reata a sessão viva (restart do app) não roda nada duas vezes.
 - O attach **nasce no tamanho do painel**, nunca num 80×24 fixo: o primeiro cliente vira

@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release desktop fmt fmt-check lint test check deps zmx fonte coverage coverage-check clean
+.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check deps zmx fonte coverage coverage-check clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -24,7 +24,7 @@ watch: ## roda em modo dev com hot reload (reinicia ao salvar)
 build: ## compila em debug
 	$(CARGO) build -p $(PKG)
 
-release: desktop fonte ## compila otimizado e instala o .desktop, o ícone e a fonte
+release: desktop fonte ## compila otimizado e instala o .desktop, o ícone, a fonte e o OSC 7
 	$(CARGO) build -p $(PKG) --release
 
 # Ícone da janela no Wayland: o compositor não recebe ícone do cliente, resolve pelo `app_id`
@@ -35,7 +35,36 @@ ICON_DIR    := $(HOME)/.local/share/icons/hicolor/scalable/apps
 ICON_THEME  := $(HOME)/.local/share/icons/hicolor
 EXEC_PATH   := $(CURDIR)/target/release/$(PKG)
 
-desktop: ## instala o .desktop, o ícone e o handler de `arapua://` (usado pelo release)
+# Integração de prompt: o diretório da aba (e o do Ghostty/kitty) só chega por `OSC 7`, que quem
+# emite é o shell. Sem isto a aba reabre na raiz da worktree depois de reiniciar a máquina.
+shell: ## instala a integração de prompt (OSC 7) no rc do seu shell
+	@rc=""; case "$$(basename "$${SHELL:-sh}")" in \
+		zsh) rc="$(HOME)/.zshrc" ;; \
+		bash) rc="$(HOME)/.bashrc" ;; \
+		*) rc="$(HOME)/.profile" ;; \
+	esac; \
+	inicio='# >>> arapua: diretório do shell (OSC 7) >>>'; \
+	if grep -qF "$$inicio" "$$rc" 2>/dev/null; then \
+		echo "shell: integração já está em $$rc"; \
+		exit 0; \
+	fi; \
+	{ \
+		echo ""; \
+		echo "$$inicio"; \
+		echo '# O diretório da aba (OSC 7): é o que faz ela reabrir onde você estava.'; \
+		echo '_arapua_cwd() {'; \
+		echo '    printf "\033]7;file://%s%s\033\\" "$${HOST:-$$HOSTNAME}" "$${PWD// /%20}"'; \
+		echo '}'; \
+		case "$$(basename "$${SHELL:-sh}")" in \
+			zsh) echo 'autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd _arapua_cwd' ;; \
+			bash) echo 'PROMPT_COMMAND="_arapua_cwd$${PROMPT_COMMAND:+;$$PROMPT_COMMAND}"' ;; \
+			*) echo '_arapua_cwd' ;; \
+		esac; \
+		echo '# <<< arapua: diretório do shell (OSC 7) <<<'; \
+	} >> "$$rc"; \
+	echo "shell: integração instalada em $$rc (vale no próximo shell)"
+
+desktop: shell ## instala o .desktop, o ícone, o handler de `arapua://` e a integração de prompt
 	@mkdir -p "$(DESKTOP_DIR)" "$(ICON_DIR)"
 	@install -m 644 branding/arapua-icon.svg "$(ICON_DIR)/arapua.svg"
 	@{ \
