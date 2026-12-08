@@ -155,12 +155,47 @@ fn caminho_do_osc7(corpo: &str) -> Option<String> {
     let resto = corpo.strip_prefix("file://")?;
     let barra = resto.find('/')?;
 
-    Some(resto[barra..].to_owned())
+    Some(percent_decode(&resto[barra..]))
+}
+
+/// Desfaz o `%XX` do `OSC 7` (as integrações de prompt codificam espaço e afins).
+///
+/// `%` solto ou hexadecimal inválido fica como está: caminho estranho não pode derrubar nada.
+fn percent_decode(texto: &str) -> String {
+    let bytes = texto.as_bytes();
+    let mut saida = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |byte: u8| (byte as char).to_digit(16);
+            if let (Some(alto), Some(baixo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                saida.push((alto * 16 + baixo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+
+        saida.push(bytes[i]);
+        i += 1;
+    }
+
+    String::from_utf8_lossy(&saida).into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Evento, Scanner, TETO_SEQUENCIA};
+
+    #[test]
+    fn osc7_com_espaco_percent_encoded_vira_caminho() {
+        let lidos = eventos(b"\x1b]7;file://fedora/home/ana/Meu%20Projeto\x1b\\");
+
+        assert_eq!(
+            lidos,
+            vec![Evento::Diretorio("/home/ana/Meu Projeto".to_owned())]
+        );
+    }
 
     fn eventos(bytes: &[u8]) -> Vec<Evento> {
         Scanner::new().alimentar(bytes)

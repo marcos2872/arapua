@@ -17,6 +17,7 @@ ghostty-vt = "0.9"
 control = { path = "../control" }
 core-state = { path = "../core-state" }
 git-repo = { path = "../git-repo" }
+serde_json = { workspace = true }
 persistence = { path = "../persistence" }
 sessions = { path = "../sessions" }
 terminal = { path = "../terminal" }

@@ -98,6 +98,9 @@ pub const DIVIDER: f32 = 4.0;
 /// Largura do popover do menu principal.
 pub const MENU_WIDTH: f32 = 264.0;
 
+/// Teto do chip de conta na barra de título: login comprido trunca em vez de empurrar os botões.
+pub const TITLE_CHIP_MAX_WIDTH: f32 = 220.0;
+
 /// Largura padrão e arrastável do painel de inspetor (`02` §4).
 pub const INSPECTOR_WIDTH: f32 = 320.0;
 /// Menor largura aceita para o inspetor.

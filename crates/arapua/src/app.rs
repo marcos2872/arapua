@@ -52,8 +52,8 @@ use crate::{
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
         kit::icon_button::{icon_button, icon_button_with_hint},
         menu::{
-            LinhaAction, MenuAction, RepoAction, ScriptMenuAction, ScriptNoMenu, menu,
-            menu_da_linha, menu_de_scripts, menu_do_repo,
+            ContaAction, ContaNoMenu, LinhaAction, MenuAction, RepoAction, ScriptMenuAction,
+            ScriptNoMenu, menu, menu_da_linha, menu_de_contas, menu_de_scripts, menu_do_repo,
         },
         notifications as notificacoes_ui,
         palette::{Linha as LinhaDaPaleta, PaletteAction, palette as palette_ui},
@@ -69,7 +69,7 @@ use crate::{
         tab_strip::tab_strip,
         terminal_images::TerminalImages,
         terminal_view::{CellMetrics, cell_metrics, terminal_view},
-        title_bar::{TitleBarProps, WorktreeContext, title_bar},
+        title_bar::{GithubChip, TitleBarProps, WorktreeContext, title_bar},
     },
 };
 
@@ -266,7 +266,21 @@ pub struct Root {
     /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
     /// 3 s: rodá-lo aqui derrubaria um quadro).
     resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
+    /// Contas do `gh` na máquina, lidas em thread no boot e ao abrir o menu da conta.
+    contas_gh: Vec<crate::github::Conta>,
+    /// Token e identidade por login: só memória, nunca disco.
+    sessoes_gh: HashMap<String, crate::github::Sessao>,
+    /// Conta escolhida por raiz de repositório (`github.json`).
+    contas_por_repo: persistence::github::Contas,
+    /// Leitura das contas rodando fora da thread de UI.
+    contas_thread: Option<std::sync::mpsc::Receiver<Result<LeituraDeContas, String>>>,
 }
+
+/// O que a thread das contas devolve: as contas e, por login, token + identidade.
+type LeituraDeContas = (
+    Vec<crate::github::Conta>,
+    HashMap<String, crate::github::Sessao>,
+);
 
 /// Formulário de comando aberto dentro do gerenciador.
 #[derive(Debug, Clone)]
@@ -412,6 +426,13 @@ enum Overlay {
     MenuDaLinha { worktree: WorktreeId, top: f32 },
     /// Opções de um repositório, ancoradas na altura do clique.
     MenuDoRepo { repository: RepoId, top: f32 },
+    /// Escolha da conta do GitHub do projeto, ancorada abaixo do chip da barra de título.
+    ContaDoGitHub {
+        /// Posição do cartão.
+        left: f32,
+        /// Posição do cartão.
+        top: f32,
+    },
     /// "Sobre": versão e links.
     About,
     /// Lista de comandos do botão `Run`, ancorada abaixo dele.
@@ -592,6 +613,10 @@ impl Root {
             pedido_menu_de_scripts: false,
             setup_pendente: None,
             resumo_thread: None,
+            contas_gh: Vec::new(),
+            sessoes_gh: HashMap::new(),
+            contas_por_repo: persistence::github::Contas::default(),
+            contas_thread: None,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -609,6 +634,14 @@ impl Root {
         if let Err(error) = &root.settings.save() {
             crate::log_warn!("configuração não pôde ser gravada: {error}");
         }
+
+        // Conta do GitHub por projeto: o disco guarda só o login; o token vem do `gh` em thread.
+        let (contas_por_repo, aviso) = persistence::github::Contas::carregar();
+        root.contas_por_repo = contas_por_repo;
+        if let Some(aviso) = aviso {
+            crate::log_warn!("{aviso}");
+        }
+        root.carregar_contas_gh();
 
         // Estado gravado: o layout raiz entra agora; os das worktrees esperam o git responder
         // (o id da worktree só existe depois de `git worktree list`).
@@ -876,6 +909,7 @@ impl Root {
                         root.atender_controle(cx);
                         root.liberar_notificacoes(cx);
                         root.varrer_agentes(cx);
+                        root.receber_contas_gh(cx);
                         root.refresh_scripts();
                         root.refresh_inspetor();
                         root.atender_setup_pendente(cx);
@@ -3859,6 +3893,139 @@ impl Root {
             .map(|(repo, _)| repo.path.clone())
     }
 
+    /// Repositório git em foco: é ele que tem conta do GitHub na barra de título.
+    fn git_em_foco(&self) -> Option<RepoId> {
+        let id = self.repo_selecionado()?;
+        self.state
+            .repositories
+            .iter()
+            .find(|repo| repo.id == id && repo.kind == RepoKind::Git)
+            .map(|repo| repo.id)
+    }
+
+    /// Sessão que a conta escolhida dá ao repositório (token e identidade).
+    fn sessao_do_repo(&self, raiz: &Path) -> Option<&crate::github::Sessao> {
+        let login = self.contas_por_repo.login(raiz)?;
+        self.sessoes_gh.get(login)
+    }
+
+    /// O que o chip mostra: a conta do projeto ou, sem escolha, a ativa do `gh`.
+    fn conta_do_chip(&self) -> Option<GithubChip> {
+        let raiz = self.raiz_do_repo_selecionado()?;
+        self.git_em_foco()?;
+
+        match self.contas_por_repo.login(&raiz) {
+            Some(login) => Some(GithubChip {
+                login: login.to_owned().into(),
+                escolhida: true,
+            }),
+            None => self
+                .contas_gh
+                .iter()
+                .find(|conta| conta.ativa)
+                .map(|conta| GithubChip {
+                    login: conta.login.clone().into(),
+                    escolhida: false,
+                }),
+        }
+    }
+
+    /// Lê as contas do `gh` (e o token de cada uma) numa thread: keyring e rede levam ~100 ms.
+    fn carregar_contas_gh(&mut self) {
+        if self.contas_thread.is_some() {
+            return;
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let leitura = crate::github::contas().map(|contas| {
+                let sessoes = contas
+                    .iter()
+                    .filter_map(|conta| {
+                        Some((
+                            conta.login.clone(),
+                            crate::github::sessao(&conta.login).ok()?,
+                        ))
+                    })
+                    .collect();
+                (contas, sessoes)
+            });
+            tx.send(leitura).ok();
+        });
+        self.contas_thread = Some(rx);
+    }
+
+    /// Recolhe o que a thread das contas devolveu.
+    fn receber_contas_gh(&mut self, cx: &mut Context<Self>) {
+        let Some(rx) = &self.contas_thread else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok((contas, sessoes))) => {
+                self.contas_thread = None;
+                self.contas_gh = contas;
+                self.sessoes_gh = sessoes;
+                cx.notify();
+            }
+            Ok(Err(erro)) => {
+                self.contas_thread = None;
+                crate::log_warn!("contas do gh indisponíveis: {erro}");
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.contas_thread = None,
+        }
+    }
+
+    /// Abre o card da conta do GitHub, ancorado abaixo do chip (canto direito da barra).
+    fn abrir_menu_de_contas(&mut self, cx: &mut Context<Self>) {
+        if self.git_em_foco().is_none() {
+            return;
+        }
+
+        // `gh auth login` pode ter acontecido desde o boot: relê a lista em segundo plano.
+        self.carregar_contas_gh();
+        self.overlay = Some(Overlay::ContaDoGitHub {
+            left: (self.ui_width - theme::MENU_WIDTH - 8.0).max(8.0),
+            top: theme::TITLE_BAR_HEIGHT + 4.0,
+        });
+        cx.notify();
+    }
+
+    /// Fixa (ou solta) a conta do projeto. As abas abertas mantêm a env com que nasceram.
+    fn on_conta_action(&mut self, action: ContaAction, cx: &mut Context<Self>) {
+        let escolhida = match action {
+            ContaAction::Escolher(login) => Some(login),
+            ContaAction::UsarAtiva => None,
+            ContaAction::Close => {
+                self.overlay = None;
+                cx.notify();
+                return;
+            }
+        };
+
+        if let Some(raiz) = self.raiz_do_repo_selecionado() {
+            self.contas_por_repo.definir(&raiz, escolhida.as_deref());
+            if let Err(erro) = self.contas_por_repo.salvar() {
+                crate::log_warn!("github.json não pôde ser gravado: {erro}");
+            }
+            crate::log_info!(
+                "conta do github de {}: {}",
+                raiz.display(),
+                escolhida.as_deref().unwrap_or("ativa do gh")
+            );
+        }
+
+        // Conta que entrou no `gh` depois do boot ainda não tem token: busca antes da próxima aba.
+        if let Some(login) = &escolhida
+            && !self.sessoes_gh.contains_key(login)
+        {
+            self.carregar_contas_gh();
+        }
+
+        self.overlay = None;
+        cx.notify();
+    }
+
     /// Linhas da seção `scripts` dos Ajustes: **só os globais** (`scripts.json` da config).
     fn scripts_globais_da_tela(&self) -> Vec<crate::ui::settings::ScriptRow> {
         let palette = *self.palette();
@@ -3934,6 +4101,7 @@ impl Render for Root {
         if let Some(context) = self.context.clone() {
             props = props.with_context(context);
         }
+        props.github = self.conta_do_chip();
 
         // Botão de rodar comando: sem script, ele mesmo cria o primeiro.
         let primario = self.comando_do_botao();
@@ -4013,6 +4181,7 @@ impl Render for Root {
                 &palette,
                 props,
                 cx.listener(|this, _, _, cx| this.open_menu(cx)),
+                cx.listener(|this, _, _, cx| this.abrir_menu_de_contas(cx)),
             ))
             .child(match &self.overlay {
                 Some(Overlay::Settings { .. }) => self.settings_view(cx),
@@ -4130,6 +4299,31 @@ impl Root {
                                 .ok();
                         },
                     )
+                    .into_any_element(),
+                )
+            }
+            Overlay::ContaDoGitHub { left, top } => {
+                let escolhida = self
+                    .raiz_do_repo_selecionado()
+                    .and_then(|raiz| self.contas_por_repo.login(&raiz).map(str::to_owned));
+                let contas: Vec<ContaNoMenu> = self
+                    .contas_gh
+                    .iter()
+                    .map(|conta| ContaNoMenu {
+                        login: conta.login.clone(),
+                        ativa: conta.ativa,
+                        escolhida: escolhida.as_deref() == Some(conta.login.as_str()),
+                    })
+                    .collect();
+
+                let weak = cx.weak_entity();
+                Some(
+                    menu_de_contas(&palette, *left, *top, &contas, {
+                        move |action, _window, cx| {
+                            weak.update(cx, |root, cx| root.on_conta_action(action, cx))
+                                .ok();
+                        }
+                    })
                     .into_any_element(),
                 )
             }

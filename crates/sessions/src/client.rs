@@ -282,23 +282,42 @@ mod tests {
         assert!(cabe(Path::new("/run/user/1000/zmx/app-0001")));
     }
 
-    /// `executar_com` com uma repetição no `ETXTBSY`.
+    /// `executar_com` tolerando o `ETXTBSY` de script recém-escrito.
     ///
     /// O script é escrito na hora; enquanto outro teste forka, o filho herda o fd de escrita por um
-    /// instante e o `exec` responde "Text file busy" (os error 26). Repetir não esconde nada: o
-    /// comportamento testado (timeout, saída, código) é o mesmo.
+    /// instante e o `exec` responde "Text file busy" (os error 26). Cada nova tentativa roda uma
+    /// **cópia** (inode novo): o inode anterior fica travado até o filho que o herdou sair (o
+    /// `passivo` segura 3 s), então repetir o mesmo arquivo não adianta. O comportamento testado
+    /// (timeout, saída, código) não muda.
     fn executar(
         binario: &std::path::Path,
         acao: &'static str,
         args: &[&OsStr],
         limite: Duration,
     ) -> Result<String, Erro> {
-        match super::executar_com(binario, acao, args, limite) {
-            Err(Erro::Io(erro)) if erro.contains("os error 26") => {
-                super::executar_com(binario, acao, args, limite)
+        let mut alvo = binario.to_path_buf();
+        let mut resultado = super::executar_com(&alvo, acao, args, limite);
+
+        for tentativa in 1..=20 {
+            match &resultado {
+                Err(Erro::Io(erro)) if erro.contains("os error 26") => {}
+                _ => break,
             }
-            resultado => resultado,
+
+            std::thread::sleep(Duration::from_millis(10));
+            alvo = copia(binario, tentativa).unwrap_or(alvo);
+            resultado = super::executar_com(&alvo, acao, args, limite);
         }
+
+        resultado
+    }
+
+    /// Cópia do script num inode novo (`fs::copy` já traz o bit de execução).
+    fn copia(binario: &std::path::Path, tentativa: u32) -> Option<PathBuf> {
+        let nome = binario.file_name()?.to_string_lossy().into_owned();
+        let destino = binario.with_file_name(format!("{nome}-{tentativa}"));
+
+        std::fs::copy(binario, &destino).ok().map(|_| destino)
     }
 
     fn script(dir: &std::path::Path, corpo: &str) -> PathBuf {

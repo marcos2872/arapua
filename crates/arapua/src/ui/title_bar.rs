@@ -6,15 +6,16 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Styled, Window, div, px, rgb,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
 use crate::{
     theme::{self, Palette},
     ui::{
-        icon::IconName,
+        icon::{IconName, icon},
         kit::chip::{chip, separador},
         kit::icon_button::icon_button,
+        tooltip,
     },
 };
 
@@ -45,6 +46,8 @@ pub struct TitleBarProps {
     pub context: Option<WorktreeContext>,
     /// Janela está maximizada (troca o ícone de maximizar).
     pub maximized: bool,
+    /// Conta do GitHub do projeto (só com repositório em foco).
+    pub github: Option<GithubChip>,
     /// Ações à direita, antes dos controles da janela (o botão de rodar comando).
     pub actions: Option<AnyElement>,
 }
@@ -55,6 +58,7 @@ impl std::fmt::Debug for TitleBarProps {
             .field("app_name", &self.app_name)
             .field("context", &self.context)
             .field("maximized", &self.maximized)
+            .field("github", &self.github)
             .field("actions", &self.actions.is_some())
             .finish()
     }
@@ -67,6 +71,7 @@ impl TitleBarProps {
             app_name: app_name.to_owned().into(),
             context: None,
             maximized: false,
+            github: None,
             actions: None,
         }
     }
@@ -78,11 +83,21 @@ impl TitleBarProps {
     }
 }
 
+/// Conta do GitHub do projeto, na barra de título.
+#[derive(Debug, Clone)]
+pub struct GithubChip {
+    /// Login da conta.
+    pub login: SharedString,
+    /// Foi escolhida para este repositório; `false` é a conta ativa do `gh` (herdada).
+    pub escolhida: bool,
+}
+
 /// Desenha a barra de título.
 pub fn title_bar(
     palette: &Palette,
     props: TitleBarProps,
     on_menu_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_github_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let maximize_icon = if props.maximized {
         IconName::Restore
@@ -137,6 +152,10 @@ pub fn title_bar(
 
     bar = bar.child(div().flex_1());
 
+    if let Some(github) = props.github {
+        bar = bar.child(github_chip(palette, github, on_github_click));
+    }
+
     if let Some(actions) = props.actions {
         bar = bar.child(actions);
     }
@@ -159,4 +178,52 @@ pub fn title_bar(
         IconName::Close,
         |_, window, _| window.remove_window(),
     ))
+}
+
+/// Chip clicável da conta do GitHub (abre a escolha da conta do projeto).
+fn github_chip(
+    palette: &Palette,
+    github: GithubChip,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let palette = *palette;
+    // Herdada já é legível: sem escolha do projeto, a conta ativa do `gh` aparece normal. Só a
+    // escolhida ganha o texto pleno.
+    let cor = if github.escolhida {
+        palette.text
+    } else {
+        palette.text_muted
+    };
+    let dica = if github.escolhida {
+        "conta deste projeto · clique para trocar"
+    } else {
+        "conta ativa do gh · clique para escolher a do projeto"
+    };
+
+    div()
+        .id("title-bar-github")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_XS))
+        .px(px(theme::SPACE_XS))
+        .rounded(px(theme::RADIUS_SM))
+        .text_sm()
+        .text_color(rgb(cor))
+        .max_w(px(theme::TITLE_CHIP_MAX_WIDTH))
+        .cursor_pointer()
+        .hover(|estilo| estilo.bg(rgb(palette.surface_hover)))
+        .child(icon(IconName::GitHub, theme::ICON_SIZE_SM, rgb(cor)))
+        .child(
+            div()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .truncate()
+                .whitespace_nowrap()
+                .child(github.login),
+        )
+        .tooltip(tooltip::hint(dica, palette))
+        // Consome o mousedown: sem isso o clique no chip arrasta a janela.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(on_click)
 }

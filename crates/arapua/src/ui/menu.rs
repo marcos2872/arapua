@@ -328,6 +328,122 @@ pub fn menu_do_repo(
     .child(card(&palette, left, top, itens))
 }
 
+/// Uma conta do `gh` na lista do menu de contas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContaNoMenu {
+    /// Login da conta.
+    pub login: String,
+    /// É a conta ativa do `gh` (a que um terminal sem escolha usa).
+    pub ativa: bool,
+    /// É a conta fixada neste repositório.
+    pub escolhida: bool,
+}
+
+/// O que o menu da conta do GitHub pede ao app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContaAction {
+    /// Fixa o projeto nessa conta.
+    Escolher(String),
+    /// Volta a herdar a conta ativa do `gh`.
+    UsarAtiva,
+    /// Fecha o card sem escolher nada.
+    Close,
+}
+
+/// Card da conta do GitHub do projeto, ancorado abaixo do chip da barra de título.
+pub fn menu_de_contas(
+    palette: &Palette,
+    left: f32,
+    top: f32,
+    contas: &[ContaNoMenu],
+    on_action: impl Fn(ContaAction, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let palette = *palette;
+    let on_action = Rc::new(on_action);
+
+    let mut itens: Vec<AnyElement> = Vec::new();
+
+    if contas.is_empty() {
+        itens.push(
+            div()
+                .px(px(theme::SPACE_S))
+                .py(px(theme::SPACE_XS))
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child("nenhuma conta logada no gh")
+                .into_any_element(),
+        );
+    }
+
+    for conta in contas {
+        let pista: Option<gpui::SharedString> = if conta.escolhida {
+            Some("✓".into())
+        } else if conta.ativa {
+            Some("ativa do gh".into())
+        } else {
+            None
+        };
+        let login = conta.login.clone();
+
+        itens.push(
+            item(
+                &palette,
+                format!("conta-{}", conta.login),
+                IconName::GitHub,
+                conta.login.clone(),
+                pista,
+                None,
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window, cx| {
+                        on_action(ContaAction::Escolher(login.clone()), window, cx)
+                    }
+                },
+            )
+            .into_any_element(),
+        );
+    }
+
+    if contas.iter().any(|conta| conta.escolhida) {
+        itens.push(divider(&palette).into_any_element());
+        itens.push(
+            item(
+                &palette,
+                "conta-herdar",
+                IconName::ChevronLeft,
+                "seguir a conta ativa do gh",
+                None,
+                None,
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window, cx| on_action(ContaAction::UsarAtiva, window, cx)
+                },
+            )
+            .into_any_element(),
+        );
+    }
+
+    if !contas.is_empty() {
+        // A env de um processo não muda por fora: quem já está aberto fica na conta antiga.
+        itens.push(divider(&palette).into_any_element());
+        itens.push(
+            div()
+                .px(px(theme::SPACE_S))
+                .py(px(theme::SPACE_XS))
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child("vale para abas novas")
+                .into_any_element(),
+        );
+    }
+
+    backdrop("conta-backdrop", {
+        let on_action = on_action.clone();
+        move |_: &ClickEvent, window, cx| on_action(ContaAction::Close, window, cx)
+    })
+    .child(card(&palette, left, top, itens))
+}
+
 /// Card do botão `Run`, ancorado abaixo dele (canto direito da barra de título).
 ///
 /// Sem os scripts do repositório ele não aparece — nesse caso o botão abre o modal de adicionar.
