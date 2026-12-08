@@ -311,7 +311,13 @@ fn retomada_valida(agente: &str, comando: &str) -> bool {
 /// O charset da validação dispensa aspas: separar por espaço basta.
 #[must_use]
 pub fn retomada_argv(agente: &str, comando: &str) -> Option<Vec<String>> {
-    retomada_valida(agente, comando).then(|| comando.split(' ').map(str::to_owned).collect())
+    retomada_valida(agente, comando).then(|| {
+        comando
+            .split(' ')
+            .filter(|parte| !parte.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// Interpreta o corpo de um `OSC 7501`.
@@ -636,6 +642,11 @@ mod tests {
         // Arquivo editado à mão não escolhe o que roda no boot.
         assert_eq!(super::retomada_argv("pi", "pi --session x; rm -rf ~"), None);
         assert_eq!(super::retomada_argv("bash", "bash -lc id"), None);
+        // Espaço duplo não vira argumento vazio: argv com "" no meio é outro programa.
+        assert_eq!(
+            super::retomada_argv("pi", "pi  --session x").as_deref(),
+            Some(&["pi".to_owned(), "--session".to_owned(), "x".to_owned()][..])
+        );
     }
 
     #[test]
