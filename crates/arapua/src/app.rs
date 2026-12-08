@@ -206,6 +206,8 @@ pub struct Root {
     save_requested_at: Option<Instant>,
     /// Repositórios como estavam na última gravação de `routes.json`.
     routes_saved: Vec<PathBuf>,
+    /// Sessões que sobreviveram ao fechamento do app, sendo lidas fora da thread de UI.
+    sessoes_vivas: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     /// Leitores passivos das abas hibernadas (sessão viva, sem renderizador).
     watchers: HashMap<u64, sessions::Watcher>,
     /// Última vez que cada aba esteve visível (relógio da hibernação).
@@ -586,6 +588,7 @@ impl Root {
             save_due: None,
             save_requested_at: None,
             routes_saved: Vec::new(),
+            sessoes_vivas: None,
             watchers: HashMap::new(),
             tabs_vistas: HashMap::new(),
             worktrees_recentes: Vec::new(),
@@ -660,6 +663,15 @@ impl Root {
         if let Some(aviso) = aviso {
             crate::log_warn!("{aviso}");
         }
+
+        // Presença de agente vale dentro do boot que a viu: com outro id, os pids gravados foram
+        // reciclados pelo kernel e o sweep responderia por processos alheios (badge fantasma).
+        let boot = boot_do_sistema();
+        let mesmo_boot = boot.is_some() && estado.boot_id == boot;
+        let mut estado = estado;
+        if !mesmo_boot && let Some(raiz) = &mut estado.root {
+            raiz.layout.limpar_agentes();
+        }
         if let Some(raiz) = &estado.root {
             root.dispatch(
                 Event::Restore(Restauracao {
@@ -675,6 +687,9 @@ impl Root {
         // Layout de worktree que só aparece depois do git volta precisa passar pelo mesmo crivo:
         // um registro sem `pid` restaurado seria badge fantasma para sempre.
         for gravado in restauracao.worktrees.values_mut() {
+            if !mesmo_boot {
+                gravado.layout.limpar_agentes();
+            }
             gravado.layout.sanear_agentes();
         }
         root.restauracao = Some(restauracao);
@@ -701,6 +716,11 @@ impl Root {
             root.dispatch(Event::OpenRepository { path, kind }, cx);
         }
         root.routes_saved = caminhos_dos_repositorios(&root.state);
+
+        // O boot já carregou todos os repositórios: agora dá para saber quais layouts do disco não
+        // pertencem a ninguém e quais abas ocultas continuam acompanhando a sessão. Fica aqui (e
+        // não no fim de cada restauração) porque uma worktree que sumiu não pode impedir isto.
+        root.concluir_restauracao();
 
         // Preview de UI: abre o diálogo de apagar na primeira worktree (`nova` abre o de criar
         // worktree, com a lista de bases).
@@ -917,6 +937,7 @@ impl Root {
                         root.hibernate_if_due(cx);
                         let leu = root.drain_watchers(cx);
                         root.atender_controle(cx);
+                        root.atender_sessoes_novas();
                         root.liberar_notificacoes(cx);
                         root.varrer_agentes(cx);
                         root.receber_contas_gh(cx);
@@ -1629,15 +1650,7 @@ impl Root {
     ///
     /// É o que faz o título de uma aba oculta mudar: a sessão ficou viva no daemon da execução
     /// anterior e o app só precisa escutá-la (`05` §2.3).
-    fn abrir_watchers_ocultos(&mut self) {
-        if !sessions_disponiveis() {
-            return;
-        }
-
-        let Ok(vivas) = sessions::nomes() else {
-            return;
-        };
-
+    fn abrir_watchers_ocultos(&mut self, vivas: &[String]) {
         let desenhadas = self.tabs_desenhadas();
         let ocultas: Vec<u64> = std::iter::once(&self.state.layout)
             .chain(self.state.layouts.values())
@@ -1742,35 +1755,6 @@ impl Root {
         sessions::args_attach(tab.get()).unwrap_or_default()
     }
 
-    /// Mata sessões do daemon que não pertencem a nenhuma aba do layout restaurado.
-    fn reap_orphan_sessions(&mut self) {
-        if !sessions_disponiveis() {
-            return;
-        }
-
-        // Todas as abas, inclusive as das worktrees que não estão selecionadas: o layout delas
-        // está guardado, mas as sessões continuam vivas.
-        let vivas: Vec<String> = std::iter::once(&self.state.layout)
-            .chain(self.state.layouts.values())
-            .flat_map(|layout| layout.tabs_ids())
-            .map(|tab| sessions::nome(tab.get()))
-            .collect();
-        let Ok(nomes) = sessions::nomes() else {
-            return;
-        };
-
-        for nome in nomes {
-            if !nome.starts_with("app-") || vivas.contains(&nome) {
-                continue;
-            }
-
-            match sessions::client::matar(&nome) {
-                Ok(()) => crate::log_info!("sessão órfã encerrada: {nome}"),
-                Err(erro) => crate::log_warn!("sessão órfã {nome} não pôde ser encerrada: {erro}"),
-            }
-        }
-    }
-
     /// Derruba o shell das abas que não existem mais (senão ficam vivas para sempre).
     fn forget_closed_terminals(&mut self) {
         // Todas as abas de todos os layouts: as de worktree não selecionada continuam vivas (com
@@ -1789,20 +1773,39 @@ impl Root {
             .copied()
             .collect();
 
-        if !fechadas.is_empty() {
-            self.atlas_sujo = true;
+        if fechadas.is_empty() {
+            return;
         }
 
+        self.atlas_sujo = true;
         self.terminals.retain(|id, _| live.contains(id));
         // Watcher de aba fechada para de ler antes de qualquer kill (`05` §2.3, item 8).
         self.watchers.retain(|id, _| live.contains(id));
+
+        // Mapa de aba fechada não serve para nada: sem esta poda, `tabs_vistas` (relógio da
+        // hibernação) e os mapas de script cresciam com toda aba já fechada da sessão.
+        self.tabs_vistas.retain(|id, _| live.contains(id));
+        self.scripts_por_aba.retain(|id, _| live.contains(id));
+        self.scripts_encerrados.retain(|id| live.contains(id));
+        let panes: Vec<u64> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(core_state::Layout::panes)
+            .map(|pane| pane.id.get())
+            .collect();
+        self.pane_bounds
+            .borrow_mut()
+            .retain(|pane, _| panes.contains(pane));
+
         for id in fechadas {
             crate::log_info!("terminal de aba fechada encerrado");
-            // A sessão no daemon sobreviveria à aba: fechar a aba a encerra junto.
-            if sessions_disponiveis()
-                && let Err(erro) = sessions::matar(id)
-            {
-                crate::log_warn!("sessão da aba {id} não pôde ser encerrada: {erro}");
+            // A sessão no daemon sobreviveria à aba: fechar a aba a encerra junto. Fora da thread
+            // de UI porque `zmx kill` é processo externo (teto de 5 s) e isto roda a cada evento.
+            if sessions_disponiveis() {
+                std::thread::spawn(move || {
+                    if let Err(erro) = sessions::matar(id) {
+                        crate::log_warn!("sessão da aba {id} não pôde ser encerrada: {erro}");
+                    }
+                });
             }
         }
     }
@@ -2044,20 +2047,96 @@ impl Root {
         }
         restauracao.worktrees = pendentes;
 
-        if let Some(caminho) = restauracao.selected_worktree.take()
+        // A seleção só é consumida quando a worktree aparece: consumida antes, um repositório que
+        // carrega depois do primeiro perderia a worktree que estava na tela.
+        if let Some(caminho) = restauracao.selected_worktree.clone()
             && let Some(worktree) = self.worktree_por_caminho(&caminho)
         {
+            restauracao.selected_worktree = None;
             self.dispatch(Event::SelectWorktree(worktree), cx);
         }
 
         if !restauracao.worktrees.is_empty() || restauracao.selected_worktree.is_some() {
             self.restauracao = Some(restauracao);
-        } else {
-            // Restauração concluída: agora dá para saber quais sessões não pertencem a ninguém e
-            // quais abas ocultas continuar acompanhando.
-            self.reap_orphan_sessions();
-            self.abrir_watchers_ocultos();
         }
+    }
+
+    /// Fecha a restauração do boot: o que sobrou de pending não vai voltar (a worktree não está no
+    /// disco) e as sessões da execução anterior precisam ser reatadas ou encerradas.
+    ///
+    /// Antes isto morava dentro de [`Root::restore_pending_layouts`], e uma única worktree apagada
+    /// por fora deixava a lista de pendentes para sempre: `zmx` cheio de sessões órfãs e nenhum
+    /// leitor passivo nas abas ocultas.
+    fn concluir_restauracao(&mut self) {
+        if let Some(restauracao) = self.restauracao.take()
+            && !restauracao.worktrees.is_empty()
+        {
+            crate::log_warn!(
+                "{} layout(s) de worktree que não está mais no disco foram descartados",
+                restauracao.worktrees.len()
+            );
+        }
+
+        self.renovar_sessoes();
+    }
+
+    /// Reata as sessões da execução anterior e encerra as órfãs, fora da thread de UI.
+    ///
+    /// `zmx ls`/`kill` são processo externo com teto de 5 s cada: na thread de UI, um daemon
+    /// travado segurava o boot com a janela em branco.
+    fn renovar_sessoes(&mut self) {
+        let vivas: Vec<String> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(|layout| layout.tabs_ids())
+            .map(|tab| sessions::nome(tab.get()))
+            .collect();
+
+        let (envio, recepcao) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if !sessions::disponivel() {
+                return;
+            }
+            let Ok(nomes) = sessions::nomes() else {
+                return;
+            };
+
+            for nome in &nomes {
+                if !nome.starts_with("app-") || vivas.contains(nome) {
+                    continue;
+                }
+
+                match sessions::client::matar(nome) {
+                    Ok(()) => crate::log_info!("sessão órfã encerrada: {nome}"),
+                    Err(erro) => {
+                        crate::log_warn!("sessão órfã {nome} não pôde ser encerrada: {erro}");
+                    }
+                }
+            }
+
+            envio.send(nomes).ok();
+        });
+        self.sessoes_vivas = Some(recepcao);
+    }
+
+    /// Abre o leitor passivo das abas ocultas cuja sessão continuou viva no daemon.
+    fn atender_sessoes_novas(&mut self) {
+        let Some(recepcao) = &self.sessoes_vivas else {
+            return;
+        };
+
+        // Sem `zmx` (ou com o daemon se recusando) a thread sai sem mandar nada: aí o canal
+        // desconecta e não há mais o que esperar.
+        let nomes = match recepcao.try_recv() {
+            Ok(nomes) => nomes,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.sessoes_vivas = None;
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+        };
+
+        self.sessoes_vivas = None;
+        self.abrir_watchers_ocultos(&nomes);
     }
 
     /// Id da worktree pelo caminho do diretório de trabalho.
@@ -2174,7 +2253,10 @@ impl Root {
 
     /// O que vai para o `state.json` agora: layouts por worktree, foco e a worktree ativa.
     fn snapshot_estado(&self) -> Estado {
-        let mut estado = Estado::default();
+        let mut estado = Estado {
+            boot_id: boot_do_sistema(),
+            ..Estado::default()
+        };
         // Layouts gravados de worktrees que ainda não apareceram no boot não podem ser perdidos
         // por uma gravação intermediária: eles entram e o estado atual sobrescreve os que conhece.
         let mut worktrees = self
@@ -2322,16 +2404,27 @@ impl Root {
                         branch: None,
                         is_main: true,
                     }],
-                    _ => git_repo::worktrees(&path)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|worktree| WorktreeEntry {
-                            name: worktree.name(),
-                            path: worktree.path,
-                            branch: worktree.branch,
-                            is_main: worktree.is_main,
-                        })
-                        .collect(),
+                    // Falha do git **não** vira lista vazia: `WorktreesLoaded` sem entrada é o
+                    // mesmo que "apagaram todas as worktrees" e descartaria os layouts (e as
+                    // sessões) do repositório inteiro. Sem evento, as abas que estão na tela ficam.
+                    _ => match git_repo::worktrees(&path) {
+                        Ok(lista) => lista
+                            .into_iter()
+                            .map(|worktree| WorktreeEntry {
+                                name: worktree.name(),
+                                path: worktree.path,
+                                branch: worktree.branch,
+                                is_main: worktree.is_main,
+                            })
+                            .collect(),
+                        Err(erro) => {
+                            self.state.last_error = Some(format!(
+                                "não deu para ler as worktrees de {}: {erro}",
+                                path.display()
+                            ));
+                            return Vec::new();
+                        }
+                    },
                 };
 
                 vec![Event::WorktreesLoaded {
@@ -6847,6 +6940,22 @@ fn vivos_entre(pids: &[u32]) -> Vec<u32> {
         .copied()
         .filter(|pid| control::socket::processo_vivo(*pid))
         .collect()
+}
+
+/// Id do boot do kernel (`/proc`), lido uma vez por processo.
+///
+/// É o que separa "este pid é o agente que rodou agora" de "este pid foi reciclado depois de
+/// reiniciar a máquina": o `state.json` guarda o id do boot em que a presença foi vista.
+fn boot_do_sistema() -> Option<String> {
+    static BOOT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+    BOOT.get_or_init(|| {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .ok()
+            .map(|texto| texto.trim().to_owned())
+            .filter(|texto| !texto.is_empty())
+    })
+    .clone()
 }
 
 fn caminhos_dos_repositorios(state: &State) -> Vec<PathBuf> {
