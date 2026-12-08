@@ -48,9 +48,19 @@ shell: ## instala a integração de prompt (OSC 7) no rc do seu shell
 		*) rc="$(HOME)/.profile" ;; \
 	esac; \
 	inicio='# >>> arapua: diretório do shell (OSC 7) >>>'; \
+	fim='# <<< arapua: diretório do shell (OSC 7) <<<'; \
 	if grep -qF "$$inicio" "$$rc" 2>/dev/null; then \
-		echo "shell: integração já está em $$rc"; \
-		exit 0; \
+		if grep -qF '\%/%25' "$$rc"; then \
+			echo "shell: integração já está em $$rc"; \
+			exit 0; \
+		fi; \
+		# Bloco de versão anterior (sem o escape do `%`): sai e o novo entra no lugar, senão quem \
+		# já rodou `make shell` fica com o bug para sempre. Sem o marcador de fim, não mexe. \
+		if ! grep -qF "$$fim" "$$rc"; then \
+			echo "shell: bloco antigo sem marcador de fim em $$rc — remova o trecho à mão"; \
+			exit 1; \
+		fi; \
+		awk -v a="$$inicio" -v b="$$fim" '$$0==a{skip=1;next} skip&&$$0==b{skip=0;next} !skip' "$$rc" > "$$rc.arapua" && mv "$$rc.arapua" "$$rc"; \
 	fi; \
 	{ \
 		echo ""; \
