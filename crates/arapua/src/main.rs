@@ -12,6 +12,7 @@ mod actions;
 mod agente;
 mod app;
 mod assets;
+mod github;
 mod keymap;
 mod log;
 mod settings;

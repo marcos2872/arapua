@@ -582,16 +582,18 @@ impl Root {
         cx.notify();
     }
 
-    /// Variáveis `ARAPUA_*` da sessão da aba (`04` §4.1).
+    /// Variáveis `ARAPUA_*` da sessão da aba (`04` §4.1) — e a conta do GitHub do projeto.
     pub(super) fn ambiente_da_aba(&self, aba: TabId) -> Vec<(String, String)> {
         let local = self
             .worktree_da_aba(aba)
             .and_then(|id| self.state.worktree_location(id))
             .map(|(repo, worktree)| (repo.path.as_path(), worktree.path.as_path()));
+        let github = local.and_then(|(raiz, _)| self.sessao_do_repo(raiz));
 
         ambiente_da_sessao(
             aba.get(),
             local,
+            github,
             self.control.as_ref().map(|servidor| servidor.caminho()),
             std::env::current_exe().ok(),
         )
@@ -622,9 +624,13 @@ pub(super) fn deeplink_pendente() -> Option<String> {
 }
 
 /// Monta as variáveis da sessão a partir dos dados já resolvidos (testável sem GPUI).
+///
+/// `github` é a conta escolhida para o repositório: o token e a identidade vão **por ambiente**
+/// para o processo da PTY, sem tocar no `gh auth switch` (que é global).
 pub(super) fn ambiente_da_sessao(
     aba: u64,
     local: Option<(&Path, &Path)>,
+    github: Option<&crate::github::Sessao>,
     socket: Option<&Path>,
     cli: Option<PathBuf>,
 ) -> Vec<(String, String)> {
@@ -658,6 +664,18 @@ pub(super) fn ambiente_da_sessao(
         envs.push(("ARAPUA_ROOT_PATH".to_owned(), raiz.display().to_string()));
     }
 
+    if let Some(sessao) = github {
+        envs.push(("GH_TOKEN".to_owned(), sessao.token.clone()));
+        if let Some(identidade) = &sessao.identidade {
+            for chave in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+                envs.push(((*chave).to_owned(), identidade.nome.clone()));
+            }
+            for chave in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+                envs.push(((*chave).to_owned(), identidade.email.clone()));
+            }
+        }
+    }
+
     if let Some(socket) = socket {
         envs.push((
             "ARAPUA_SOCKET_PATH".to_owned(),
@@ -685,6 +703,7 @@ mod tests {
                 Path::new("/home/ana/api"),
                 Path::new("/home/ana/api/.worktrees/x"),
             )),
+            None,
             Some(Path::new("/run/user/1000/arapua/pid-42")),
             Some(PathBuf::from("/usr/bin/arapua")),
         );
@@ -711,7 +730,7 @@ mod tests {
 
     #[test]
     fn sem_worktree_ou_socket_so_o_contexto_da_aba() {
-        let envs = ambiente_da_sessao(3, None, None, None);
+        let envs = ambiente_da_sessao(3, None, None, None, None);
 
         assert_eq!(envs.len(), 4, "as da aba e o `TERM_PROGRAM`: {envs:?}");
         assert!(
@@ -723,7 +742,7 @@ mod tests {
     #[test]
     fn sessao_se_identifica_para_quem_desenha_imagem() {
         // superfile/yazi/chafa decidem o protocolo kitty gráfico pelo `TERM_PROGRAM`.
-        let envs = ambiente_da_sessao(3, None, None, None);
+        let envs = ambiente_da_sessao(3, None, None, None, None);
         let valor = |chave: &str| {
             envs.iter()
                 .find(|(nome, _)| nome == chave)
@@ -733,5 +752,51 @@ mod tests {
 
         assert_eq!(valor("TERM_PROGRAM"), "ghostty");
         assert_eq!(valor("TERM_PROGRAM_VERSION"), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn ambiente_leva_a_conta_do_github_do_projeto() {
+        let sessao = crate::github::Sessao {
+            token: "gho_teste".to_owned(),
+            identidade: Some(crate::github::Identidade {
+                nome: "Ana Silva".to_owned(),
+                email: "42+ana@users.noreply.github.com".to_owned(),
+            }),
+        };
+
+        let envs = ambiente_da_sessao(3, None, Some(&sessao), None, None);
+        let valor = |chave: &str| {
+            envs.iter()
+                .find(|(nome, _)| nome == chave)
+                .map(|(_, valor)| valor.clone())
+                .unwrap_or_else(|| panic!("faltou {chave}"))
+        };
+
+        assert_eq!(valor("GH_TOKEN"), "gho_teste");
+        assert_eq!(valor("GIT_AUTHOR_NAME"), "Ana Silva");
+        assert_eq!(valor("GIT_COMMITTER_NAME"), "Ana Silva");
+        assert_eq!(valor("GIT_AUTHOR_EMAIL"), "42+ana@users.noreply.github.com");
+        assert_eq!(
+            valor("GIT_COMMITTER_EMAIL"),
+            "42+ana@users.noreply.github.com"
+        );
+    }
+
+    #[test]
+    fn sem_identidade_so_o_token_entra() {
+        let sessao = crate::github::Sessao {
+            token: "gho_teste".to_owned(),
+            identidade: None,
+        };
+
+        let envs = ambiente_da_sessao(3, None, Some(&sessao), None, None);
+
+        assert!(envs.iter().any(|(chave, _)| chave == "GH_TOKEN"));
+        assert!(
+            !envs
+                .iter()
+                .any(|(chave, _)| chave.starts_with("GIT_AUTHOR")),
+            "sem identidade o commit fica com o git config: {envs:?}"
+        );
     }
 }

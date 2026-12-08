@@ -89,6 +89,7 @@ dependencies = [
  "gpui",
  "image",
  "persistence",
+ "serde_json",
  "sessions",
  "tempfile",
  "terminal",

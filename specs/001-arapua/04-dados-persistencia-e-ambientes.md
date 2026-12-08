@@ -30,6 +30,7 @@ Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
 | `agents.json` | `{ "agents": [ { "agent": "claude", "path": null }, … ] }` — integrações instaladas (padrão ou pasta custom) | o app |
 | `scripts.json` | `{ "scripts": [ { "id": "run", "nome": "build", "tipo": "run", "comando": "cargo build" }, … ] }` — scripts **globais** (`03` §4.1) | usuário (o app só cria o exemplo) |
 | `palette.json` | `{ "recent": ["dividir-direita", …] }` — recência da command palette, teto de 40 | o app (debounce de 2 s) |
+| `github.json` | `{ "contas": { "/path/do/repo": "login-do-gh" } }` — conta do GitHub por repositório (`07`); só o login, nunca o token | o app (ao escolher a conta) |
 | `config.ghostty` | config do Ghostty específica do arapua (opcional, criada pelo usuário) | usuário (o app abre) |
 | `.relocated` | marcador de que a migração de `~/.arapua` foi concluída | migrador |
 

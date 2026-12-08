@@ -19,7 +19,8 @@ a lista viva).
 |---|---|
 | `make dev` | compila e roda o app (`cargo run -p arapua`) |
 | `make watch` | modo dev com hot reload via `cargo-watch` (`-w crates -w Cargo.toml`); reinicia o processo, não é hot-swap de código |
-| `make build` / `make release` | compila o binário em debug / otimizado; o `release` também instala o `~/.local/share/applications/arapua.desktop` e o ícone em `hicolor` (é o que dá ícone à janela no Wayland — o compositor resolve pelo `app_id`, o GPUI não expõe ícone) |
+| `make build` / `make release` | compila o binário em debug / otimizado; o `release` também instala o `~/.local/share/applications/arapua.desktop`, o ícone em `hicolor` (é o que dá ícone à janela no Wayland — o compositor resolve pelo `app_id`, o GPUI não expõe ícone) e a integração de prompt |
+| `make shell` | escreve o bloco `# >>> arapua: diretório do shell (OSC 7) >>>` no rc do shell (`~/.zshrc`, `~/.bashrc` ou `~/.profile`), idempotente: é o `precmd` que emite `OSC 7` — sem ele a aba não sabe o diretório e reabre na raiz da worktree |
 | `make fmt` | `cargo fmt --all` |
 | `make fmt-check` | `cargo fmt --all -- --check` |
 | `make lint` | `cargo clippy --workspace --all-targets -- -D warnings` |
@@ -198,6 +199,14 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   as `ARAPUA_*` da sessão. `Root::scripts_por_aba` (+ `scripts_encerrados`) é o que faz "rodar de
   novo" focar em vez de duplicar; "parar" mata a PTY e fecha a aba. O `setup` roda sozinho na
   primeira aba da worktree criada pelo app (`setup_pendente` no laço de 8 ms, prazo de 5 s).
+- **Conta do GitHub por projeto** (`persistence::github` + `crates/arapua/src/github.rs`): o chip da
+  barra de título (ícone do GitHub + login; apagado quando é a conta ativa do `gh`) fixa a conta do
+  **repositório** em `github.json` (chave = raiz do repo, valor = login; nunca o token). A conta vai
+  **por env** para a PTY (`GH_TOKEN` + `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, montados em
+  `ambiente_da_aba`), não pelo `gh auth switch` — que é global: `gh` e o credential helper do git
+  respeitam `GH_TOKEN`, então push/PR e autor do commit seguem a conta. Só aba nova (ou pane) pega a
+  troca: sessão viva e retomada do `zmx` mantêm a env da criação, e remote SSH não consulta token.
+  Detalhes em `specs/001-arapua/07-github-por-projeto.md`.
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
   `~/.config/arapua/config.json`), com `theme` (`system`/`dark`/`light` no arquivo; `escuro`/`claro`/
   `sistema` são os rótulos da tela), `terminal_theme`,

@@ -57,6 +57,8 @@ pub enum IconName {
     OpenCode,
     /// Marca do Pi.
     Pi,
+    /// GitHub (conta do projeto na barra de título).
+    GitHub,
 }
 
 impl IconName {
@@ -89,6 +91,7 @@ impl IconName {
             IconName::Codex => "icons/agent-codex.svg",
             IconName::OpenCode => "icons/agent-opencode.svg",
             IconName::Pi => "icons/agent-pi.svg",
+            IconName::GitHub => "icons/github.svg",
         }
     }
 
@@ -156,6 +159,7 @@ mod tests {
             IconName::Codex,
             IconName::OpenCode,
             IconName::Pi,
+            IconName::GitHub,
         ];
 
         for icone in todos {

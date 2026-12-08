@@ -184,6 +184,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Retomada de sessão nasce no tamanho do painel medido (e não em 80×24) | `app::tests::retomada_nasce_no_tamanho_do_painel` |
 | Hooks mandam o comando de retomada (`pi --session`, `claude --resume`) no `session_start` | `agente::tests::hooks_mandam_o_comando_de_retomada` |
 
+| Conta do GitHub por projeto: o parse do `gh auth status` (login e ativa), sem conta e inválido; identidade com email do perfil e cair no `noreply`; sem `id` não inventa email | `github::tests::{contas_de_json_le_login_e_ativa, contas_de_json_sem_conta_fica_vazio, contas_de_json_invalido_e_erro, identidade_usa_o_email_do_perfil_quando_existe, identidade_sem_email_cai_no_noreply_da_conta, identidade_sem_id_nao_inventa_email}` |
+| `GH_TOKEN` e `GIT_AUTHOR_*`/`GIT_COMMITTER_*` da conta escolhida entram no ambiente da sessão; sem identidade só o token | `ambiente_leva_a_conta_do_github_do_projeto`, `sem_identidade_so_o_token_entra` |
+
 ## persistence (53 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
@@ -196,6 +199,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | `state.json`: ida e volta, registro ruim descartado, campo desconhecido ignorado, futura só lê | `estado::tests::{ida_e_volta_completa, registro_que_nao_decodifica_e_descartado_sem_derrubar_o_arquivo, campo_desconhecido_e_ignorado, versao_mais_nova_nao_pode_ser_regravada, arquivo_corrompido_avisa_e_preserva_os_bytes, arquivo_ausente_vem_como_padrao_grauavel}` |
 | `routes.json`: ida e volta, chave ausente/desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
 
+| `github.json`: ida e volta com login por raiz de repositório, arquivo ausente/corrompido, chave ausente, definir e voltar a herdar | `github::tests::{carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, chave_ausente_fica_vazia, definir_grava_e_none_remove}` |
 | `agents.json`: ida e volta, instalar é idempotente, remover tira o agente, registro ruim descartado | `agentes::tests::agents_json_ida_e_volta_e_registro_ruim_descartado` |
 | Hooks em JSON: instalar em arquivo vazio, instalar duas vezes, preserva terceiro, poda versão antiga | `agentes::tests::{instala_em_arquivo_novo_e_e_idempotente, preserva_hook_de_terceiro_e_chaves_desconhecidas, poda_duplicata_de_versao_antiga}` |
 | Hooks em JSON: `remove` só tira o nosso, JSON inválido é erro sem escrever, três estados de instalação, comando com marcador | `agentes::tests::{remove_so_o_que_e_nosso, json_invalido_e_erro_sem_texto_novo, estado_distingue_instalado_de_atualizado_e_de_ausente, comando_leva_o_marcador_e_o_script}` |
@@ -204,7 +208,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Recência: ausente = vazia, ida e volta, arquivo torto, teto e repetidos | `recencia::tests::{arquivo_ausente_e_recencia_vazia, ida_e_volta, arquivo_torto_vira_recencia_vazia, repetido_e_excedente_ficam_de_fora}` |
 | Gerenciador de comandos no arquivo: adicionar preserva o que já estava (inclusive campo desconhecido), remove só o pedido, atualiza o de mesmo id | `scripts::tests::{adicionar_preserva_o_que_ja_estava_no_arquivo, adicionar_cria_o_arquivo_quando_nao_existe, remover_tira_so_o_script_pedido, atualizar_troca_o_script_de_mesmo_id}` |
 
-## sessions (36 testes, `crates/sessions/src/`)
+## sessions (37 testes, `crates/sessions/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -215,6 +219,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Timeout de 5 s mata o filho; código de saída vira erro com stderr; stdout grande não trava | `client::tests::{comando_lento_e_morto_no_tempo, codigo_diferente_de_zero_vira_falhou_com_stderr, stdout_grande_nao_trava_o_filho, binario_inexistente_vira_erro_de_io, stdout_do_comando_de_sucesso_volta}` |
 | Frame: inteiro, partido, dois no mesmo chunk, tag desconhecida | `frame::tests::{le_um_frame_inteiro, le_frame_partido_em_dois_chunks, le_dois_frames_no_mesmo_chunk, tag_desconhecida_vira_outra_e_init_e_reconhecida, payload_vazio_e_frame_valido}` |
 | Versão de protocolo diferente e payload acima do teto desalinham | `frame::tests::{versao_diferente_desalinha_em_vez_de_virar_lixo, tamanho_absurdo_desalinha}` |
+| `OSC 7` com espaço percent-encoded vira caminho com espaço (é o que `make shell` emite) | `osc::tests::osc7_com_espaco_percent_encoded_vira_caminho` |
 | OSC: título com BEL e com ST, sino, cwd, notificação, presença, fim de comando | `osc::tests::{titulo_com_bel, titulo_com_st, sino_fora_de_sequencia, osc7_vira_diretorio_sem_host, notificacao_presenca_e_fim_de_comando}` |
 | OSC: sequência partida, gigante descartada, CSI/escape ignorados, código desconhecido | `osc::tests::{sequencia_partida_entre_chamadas, sequencia_gigante_e_descartada_sem_engolir_a_seguinte, csi_e_escape_solto_sao_ignorados, escape_dentro_da_sequencia_nao_termina_errado, codigo_desconhecido_nao_gera_evento}` |
 | Leitor passivo contra socket de mentira: título, tags ignoradas, socket ausente | `passivo::tests::{le_titulo_de_sessao_dormente, frames_de_outras_tags_nao_viram_evento, socket_que_nao_existe_nao_derruba_o_app}` |
@@ -246,6 +251,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 ## Sem teste (depende de janela/entrada — validado à mão por screenshot)
 
+Chip e card da conta do GitHub na barra de título (dependem do `gh` da máquina e de clique),
 Layout do título, strip de abas, sidebar (buckets, ações), diálogos, divisores
 (mouse), resize por teclado, zoom de fonte, cursor do mouse (I-beam), truncamento
 de nomes longos, abrir/fechar worktree de verdade no git.
