@@ -257,9 +257,24 @@ Cada card é dispensável e o "dispensado em" é persistido.
 Sobreposta no topo do painel de terminal; campo de busca + navegação anterior/próximo +
 contagem + botão fechar; `⌘F`, `⌘G`, `⇧⌘G`, `⌘E` (usar seleção).
 
+## 1.1 Barra de título
+
+> **Neste clone (fase 7)**: à direita, antes dos controles da janela, fica o botão de rodar comando
+> (`▶ <nome do primário>`, ou `+ criar comando` quando não há nenhum). Esquerdo roda, direito abre a
+> lista (`03` §4.3).
+
 ## 4. Inspetor
 
 Três painéis mutuamente exclusivos.
+
+> **Neste clone (fase 7)**: dois painéis — `notificações` (`Ctrl+Alt+N`) e `git` (`Ctrl+Alt+G`),
+> à direita, um de cada vez. O divisor da esquerda arrasta a largura (240–720 px, padrão 320) e ela
+> é gravada em `inspector_width` com o mesmo debounce da sidebar; a chave `inspector` guarda qual
+> painel estava aberto. O
+> painel de **arquivos** não existe: lazygit e superfile cobrem. O de **PR/checks** entra com a fase
+> 8 (depende de `gh`/`glab`). O `git` mostra branch, ahead/behind, `+N/−N` do índice e da árvore e
+> conflitos, relendo numa thread a cada 3 s com o painel aberto. O de notificações tem os filtros
+> (`este worktree`, `não lidas`), marcar lida/remover por linha e "marcar todas".
 
 ### 4.1 Git / Pull request
 
@@ -296,6 +311,8 @@ Três painéis mutuamente exclusivos.
 - Atualiza ao ativar o app, em varredura periódica por *mtime* das pastas expandidas, e
   por botão de atualizar (errar a leitura mostra “Tentar de novo”, não apaga a árvore).
 - Cresce para 480 px quando o usuário arrasta.
+
+> **Neste clone (fase 7)**: 240–720 px, padrão 320, gravado em `inspector_width`.
 - Funciona apenas em worktree local: repositório remoto e worktree desaparecido têm
   estado próprio (sem árvore).
 
@@ -336,6 +353,14 @@ Overlay centrado sobre a janela (não é janela separada), com painel translúci
   - (debug) disparar toasts de teste.
 - Teclado: ↑/↓ navega, ↵ executa, Esc fecha; abre com `⇧⌘P` ("Command Palette") ou
   `⌘P` ("Go to Worktree", que abre já filtrado por worktrees).
+
+> **Neste clone (fase 7)**: entre os itens está `abrir pasta no gerenciador` (usa o comando de
+> Configurações → geral). `Ctrl+Alt+P` abre a palette (Wayland não reporta `Shift` no chord) e
+> `Ctrl+Alt+K` abre já filtrada por worktree. O catálogo é gerado do estado da tela: só o que existe
+> hoje, item sem contexto **desabilitado com o motivo** no subtítulo. A recência fica em
+> `palette.json` e a lista mostra 9 itens por vez (filtra enquanto digita, sem rolagem). Fuzzy é
+> sem acento e casa com o atalho (`ctrl+alt+r` acha o split); "comandos do Ghostty" ficam de fora —
+> os comandos do terminal são os nossos.
 
 ## 6. Menu bar do sistema (macOS)
 
@@ -391,6 +416,8 @@ mostra de 1 em 1 as seções.
 | geral | idioma | `em breve` (desabilitado) |
 | geral | tema | segmentado: escuro / claro / sistema (segue o SO) |
 | geral | fonte da interface | stepper 12–20 px: escala barra, sidebar e esta tela (o terminal tem fonte própria) |
+| geral | abrir pasta com | `padrão do sistema` (`xdg-open`) ou `comando` (ex.: `superfile`), que roda numa aba do app com o caminho como argumento |
+| scripts | arquivo global + lista | os comandos **globais** com `editar`, `remover` e `adicionar` (os do repositório se gerenciam no botão `Run`) |
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+ `verde / `- `vermelho sintéticos), um por paleta: xterm / tomorrow / solarized (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+=` / `Ctrl+-` |
 | terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |

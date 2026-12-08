@@ -42,16 +42,7 @@ impl Session {
         prefixo: &[std::ffi::OsString],
         envs: &[(&str, &str)],
     ) -> Result<Self> {
-        let size = PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        };
-
-        let pair = native_pty_system().openpty(size)?;
-
-        let mut command = match prefixo.split_first() {
+        let command = match prefixo.split_first() {
             Some((programa, args)) => {
                 let mut command = CommandBuilder::new(programa);
                 for arg in args {
@@ -62,6 +53,54 @@ impl Session {
             }
             None => CommandBuilder::new(shell()),
         };
+
+        Self::spawn_programa(cols, rows, cwd, command, envs)
+    }
+
+    /// Sobe um comando de shell (`$SHELL -c <comando>`) numa PTY, com as variáveis extras.
+    ///
+    /// É o que roda um script de repositório (`03` §4.2): o script vê o mesmo shell do usuário,
+    /// herda o tty e recebe as respostas de query do terminal. A sessão termina quando o comando
+    /// termina — não fica um prompt esperando.
+    pub fn spawn_comando(
+        cols: u16,
+        rows: u16,
+        cwd: Option<&std::path::Path>,
+        comando: &str,
+        envs: &[(&str, &str)],
+    ) -> Result<Self> {
+        let mut command = CommandBuilder::new(shell());
+        command.arg("-c");
+        command.arg(comando);
+
+        Self::spawn_programa(cols, rows, cwd, command, envs)
+    }
+
+    /// Código de saída do processo, quando ele já terminou.
+    pub fn encerrada(&mut self) -> Option<i32> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(status.exit_code() as i32),
+            _ => None,
+        }
+    }
+
+    /// Corpo comum: abre a PTY, liga a leitura numa thread e devolve a sessão.
+    fn spawn_programa(
+        cols: u16,
+        rows: u16,
+        cwd: Option<&std::path::Path>,
+        mut command: CommandBuilder,
+        envs: &[(&str, &str)],
+    ) -> Result<Self> {
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+
+        let pair = native_pty_system().openpty(size)?;
+
         command.env("TERM", "xterm-256color");
         // Sem COLORTERM, TUIs como pi desligam cor/estilo e emoji (caem em texto puro).
         command.env("COLORTERM", "truecolor");

@@ -23,24 +23,26 @@ use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, WeakEntity, Window,
-    WindowAppearance, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb, size,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
 };
 
 mod controle;
+pub(crate) mod texto;
 
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
-        CloseTab, CopySelection, GrowHeight, GrowWidth, JumpToLatestUnread, NewTab, NextPane,
-        NextTab, OpenSettings, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight,
-        ShrinkWidth, SplitDown, SplitRight, ZoomIn, ZoomOut,
+        CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
+        JumpToLatestUnread, NewTab, NextPane, NextTab, OpenSettings, Palette as PaletteAction_,
+        PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth,
+        SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
     log::{self, Filter},
-    settings::{Settings, ThemePref},
+    settings::{InspectorPref, Settings, ThemePref},
     theme::{self, Palette},
     ui::{
         about::{AboutProps, about},
@@ -48,8 +50,18 @@ use crate::{
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         icon_button::{icon_button, icon_button_with_hint},
-        menu::{LinhaAction, MenuAction, RepoAction, menu, menu_da_linha, menu_do_repo},
+        inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
+        menu::{
+            LinhaAction, MenuAction, RepoAction, ScriptMenuAction, ScriptNoMenu, menu,
+            menu_da_linha, menu_de_scripts, menu_do_repo,
+        },
         notifications as notificacoes_ui,
+        palette::{Linha as LinhaDaPaleta, PaletteAction, palette as palette_ui},
+        run_button::{RunButtonState, run_button},
+        script_dialog::{
+            Campo as CampoDoScript, EscopoDoModal, ScriptDialogAction, ScriptDialogProps,
+            script_dialog,
+        },
         settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::status_bar,
@@ -62,6 +74,12 @@ use crate::{
 
 /// Intervalo do laço que lê as PTYs: entra direto na latência da digitação.
 const POLL_INTERVAL_MS: u64 = 8;
+/// Espera antes de gravar a recência da palette (o usuário executa vários itens seguidos).
+const RECENCIA_SAVE_DELAY: Duration = Duration::from_secs(2);
+/// Intervalo de releitura do resumo do git enquanto o inspetor está aberto.
+const RESUMO_TICK: Duration = Duration::from_secs(3);
+/// Quanto esperar a worktree nova (e a lista de scripts) antes de desistir do `setup`.
+const SETUP_PRAZO: Duration = Duration::from_secs(5);
 /// Espera o tamanho assentar antes de reflowar a tela.
 ///
 /// Reflow do emulador custa mais que um quadro com TUI cheia (medido ~26 ms com tela densa): se
@@ -134,6 +152,15 @@ pub struct Root {
     cell: CellMetrics,
     /// Rascunho do caminho padrão (a tela de Configurações edita este buffer).
     path_draft: String,
+    /// Largura da janela no último quadro (ancora o card de comandos).
+    ui_width: f32,
+    /// Posição do cursor (byte) no campo de texto com foco. Um só: o foco é de um campo por vez,
+    /// e trocar de campo recoloca no fim.
+    caret: usize,
+    /// Rascunho do comando do gerenciador de arquivos.
+    manager_draft: String,
+    /// O campo do gerenciador está em edição na tela de Configurações.
+    editing_manager: bool,
     /// Divisor sendo arrastado: painel de referência, eixo e última posição do mouse.
     dragging: Option<(core_state::PaneId, Axis, gpui::Point<gpui::Pixels>)>,
     /// Último movimento do divisor (para saber se o arrasto ainda está andando).
@@ -204,6 +231,171 @@ pub struct Root {
     demo_agentes: bool,
     /// Card de opções da demo (`linha`/`repo`), aberto quando o git responde.
     demo_card: Option<&'static str>,
+    /// Abas de script, por id da aba: o script que ela roda.
+    scripts_por_aba: HashMap<u64, core_state::Script>,
+    /// Abas de script cujo processo já terminou (o "parar" deixa de valer).
+    scripts_encerrados: std::collections::HashSet<u64>,
+    /// Recência dos itens da palette (`palette.json`).
+    recencia: core_state::paleta::Recencia,
+    /// Quando gravar a recência (debounce).
+    recencia_due: Option<Instant>,
+    /// Inspetor aberto (`None` = fechado).
+    inspector: Option<Painel>,
+    /// Largura atual do inspetor (arrastável).
+    inspector_width: f32,
+    /// Arrasto do divisor do inspetor: última posição X.
+    inspector_drag: Option<gpui::Pixels>,
+    /// Quando gravar a largura arrastada do inspetor.
+    inspector_save_due: Option<Instant>,
+    /// Filtros do inspetor de notificações.
+    inspector_filtro: crate::ui::inspector::Filtro,
+    /// Resumo do git do worktree selecionado.
+    resumo: Option<GitResumo>,
+    /// Quando reler o resumo do git.
+    resumo_due: Option<Instant>,
+    /// O seletor de pasta foi pedido fora do render (demo) e precisa da janela.
+    pedido_abrir_repositorio: bool,
+    /// O botão `Run` pediu a lista de comandos (o cartão ancora no canto direito da janela).
+    pedido_menu_de_scripts: bool,
+    /// Worktree recém-criada cujo `setup` ainda não rodou, e o prazo para esperar a lista de
+    /// scripts chegar.
+    setup_pendente: Option<(PathBuf, Instant)>,
+    /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
+    /// 3 s: rodá-lo aqui derrubaria um quadro).
+    resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
+}
+
+/// Formulário de comando aberto dentro do gerenciador.
+#[derive(Debug, Clone)]
+struct FormDoScript {
+    /// Script sendo editado (`None` = novo).
+    id: Option<String>,
+    /// Nome digitado.
+    nome: String,
+    /// Comando digitado.
+    comando: String,
+    /// Tipo escolhido.
+    tipo: core_state::TipoScript,
+    /// Campo com foco.
+    campo: CampoDoScript,
+    /// Erro da última tentativa.
+    erro: Option<String>,
+}
+
+/// Overlay do gerenciador com a lista relida e o formulário pedido.
+fn overlay_gerenciador(
+    escopo: EscopoDoModal,
+    itens: Vec<core_state::Script>,
+    form: Option<FormDoScript>,
+    voltar_as_settings: bool,
+) -> Overlay {
+    Overlay::GerenciarScripts {
+        escopo,
+        itens,
+        form,
+        voltar_as_settings,
+    }
+}
+
+/// Um item do catálogo da palette e o que ele executa.
+#[derive(Debug, Clone)]
+struct ItemDaPaleta {
+    /// Texto, categoria e estado do item.
+    item: core_state::paleta::Item,
+    /// O que o ↵ faz.
+    acao: Acao,
+}
+
+/// Ação de um item da palette.
+#[derive(Debug, Clone)]
+enum Acao {
+    /// Evento do domínio.
+    Evento(Event),
+    /// Abre Configurações na seção.
+    Configuracao(Section),
+    /// Alterna a sidebar.
+    Sidebar,
+    /// Mostra um inspetor.
+    Inspetor(Painel),
+    /// Roda um script da worktree ativa.
+    RodarScript(String),
+    /// Para o script da aba.
+    PararScript(u64),
+    /// Abre o diálogo de worktree nova no repositório principal.
+    NovoWorktree,
+    /// Abre a confirmação de apagar a worktree.
+    ApagarWorktree(WorktreeId),
+    /// Abre a worktree no gerenciador de arquivos configurado.
+    AbrirNoGerenciador,
+    /// Item sem contexto: nunca executa.
+    Nada,
+}
+
+/// Lê o resumo do git e converte para o que o painel desenha (roda fora da thread de UI).
+fn resumo_do_disco(path: &Path) -> GitResumo {
+    match git_repo::resumo(path) {
+        Ok(Some(resumo)) => GitResumo {
+            branch: resumo
+                .branch
+                .clone()
+                .unwrap_or_else(|| "HEAD destacado".to_owned()),
+            ahead: resumo.ahead,
+            behind: resumo.behind,
+            staged: resumo.staged,
+            unstaged: resumo.unstaged,
+            conflitos: resumo.conflitos,
+            nao_rastreados: resumo.nao_rastreados,
+            erro: None,
+        },
+        Ok(None) => GitResumo {
+            branch: "esta pasta não é um repositório git".to_owned(),
+            ..GitResumo::default()
+        },
+        Err(erro) => GitResumo {
+            branch: "falha ao ler o git".to_owned(),
+            erro: Some(erro.to_string()),
+            ..GitResumo::default()
+        },
+    }
+}
+
+/// Cor do tipo de script (`03` §4.2): verde roda, amarelo testa, vermelho publica, azul analisa,
+/// teal formata, roxo é livre.
+fn cor_do_tipo(tipo: core_state::TipoScript, palette: &Palette) -> u32 {
+    use core_state::TipoScript;
+    match tipo {
+        TipoScript::Run | TipoScript::Setup => palette.success,
+        TipoScript::Test => palette.warning,
+        TipoScript::Deploy => palette.danger,
+        TipoScript::Lint => palette.info,
+        TipoScript::Format => palette.accent,
+        TipoScript::Custom => palette.text_muted,
+    }
+}
+
+/// Monta um item do catálogo com o motivo do item desabilitado no subtítulo.
+#[allow(clippy::too_many_arguments)]
+fn item(
+    id: impl Into<String>,
+    titulo: impl Into<String>,
+    subtitulo: Option<String>,
+    atalho: Option<String>,
+    categoria: core_state::paleta::Categoria,
+    habilitada: bool,
+    motivo: &str,
+    acao: Acao,
+) -> ItemDaPaleta {
+    ItemDaPaleta {
+        item: core_state::paleta::Item {
+            id: id.into(),
+            titulo: titulo.into(),
+            subtitulo: subtitulo.or_else(|| (!habilitada).then(|| motivo.to_owned())),
+            atalho,
+            categoria,
+            habilitada,
+        },
+        acao: if habilitada { acao } else { Acao::Nada },
+    }
 }
 
 /// Camada modal aberta por cima (ou no lugar) do workspace.
@@ -219,6 +411,46 @@ enum Overlay {
     MenuDoRepo { repository: RepoId, top: f32 },
     /// "Sobre": versão e links.
     About,
+    /// Lista de comandos do botão `Run`, ancorada abaixo dele.
+    MenuDeScripts {
+        /// Posição do cartão.
+        left: f32,
+        /// Posição do cartão.
+        top: f32,
+    },
+    /// Modal de gerenciar os scripts do repositório (lista + formulário).
+    GerenciarScripts {
+        /// Arquivo gerenciado: do repositório ou o global.
+        escopo: EscopoDoModal,
+        /// Scripts lidos do arquivo.
+        itens: Vec<core_state::Script>,
+        /// Formulário aberto (editar ou adicionar); `None` = lista.
+        form: Option<FormDoScript>,
+        /// Fechar volta para Configurações → scripts (foi de lá que abriu).
+        voltar_as_settings: bool,
+    },
+    /// Modal de adicionar comando.
+    NovoScript {
+        /// Nome digitado.
+        nome: String,
+        /// Comando digitado.
+        comando: String,
+        /// Tipo escolhido.
+        tipo: core_state::TipoScript,
+        /// Campo com foco.
+        campo: CampoDoScript,
+        /// Erro da última tentativa.
+        erro: Option<String>,
+    },
+    /// Command palette aberta.
+    Paleta {
+        /// Texto digitado.
+        consulta: String,
+        /// Índice selecionado na lista visível.
+        selecao: usize,
+        /// Restringe a uma categoria (`Ctrl+Alt+K` abre só worktrees).
+        categoria: Option<core_state::paleta::Categoria>,
+    },
     /// Tela de Configurações, no lugar do workspace.
     Settings {
         /// Seção aberta.
@@ -296,6 +528,10 @@ impl Root {
             font_size: settings.font_size,
             cell: CellMetrics::estimate(settings.font_size),
             path_draft: String::new(),
+            ui_width: 0.0,
+            caret: usize::MAX,
+            manager_draft: settings.file_manager.clone().unwrap_or_default(),
+            editing_manager: false,
             dragging: None,
             drag_moved_at: None,
             log_filter: Filter::default(),
@@ -331,6 +567,25 @@ impl Root {
             janela_ativa: true,
             demo_agentes: false,
             demo_card: None,
+            scripts_por_aba: HashMap::new(),
+            scripts_encerrados: std::collections::HashSet::new(),
+            recencia: persistence::recencia::carregar(),
+            recencia_due: None,
+            inspector: match settings.inspector {
+                InspectorPref::Nenhum => None,
+                InspectorPref::Notificacoes => Some(Painel::Notificacoes),
+                InspectorPref::Git => Some(Painel::Git),
+            },
+            inspector_width: settings.inspector_width,
+            inspector_drag: None,
+            inspector_save_due: None,
+            inspector_filtro: crate::ui::inspector::Filtro::default(),
+            resumo: None,
+            resumo_due: Some(Instant::now()),
+            pedido_abrir_repositorio: false,
+            pedido_menu_de_scripts: false,
+            setup_pendente: None,
+            resumo_thread: None,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -475,6 +730,27 @@ impl Root {
             .detach();
         }
 
+        // Preview: scripts de exemplo na worktree aberta (o menu e a seção `scripts` os mostram).
+        if std::env::var_os("ARAPUA_UI_DEMO_SCRIPTS").is_some()
+            && let Some(raiz) = root.raiz_do_repo_selecionado()
+        {
+            let caminho = persistence::scripts::caminho_do_repo(&raiz);
+            if !caminho.exists() {
+                persistence::arquivo::escrever(&caminho, &persistence::scripts::exemplo()).ok();
+            }
+            if let Some(repo) = root.repo_selecionado() {
+                let eventos = root.run(Command::LoadScripts {
+                    repository: repo,
+                    raiz,
+                });
+                root.dispatch_many(eventos, cx);
+            }
+            // Preview: roda o script `run` sem teclado, para ver a aba e as variáveis.
+            if std::env::var_os("ARAPUA_UI_DEMO_SCRIPT_ABERTA").is_some() {
+                root.dispatch(Event::RunScript("run".to_owned()), cx);
+            }
+        }
+
         // Preview de UI: abre uma camada para inspeção por screenshot (`ARAPUA_UI_DEMO_OVERLAY`).
         match std::env::var("ARAPUA_UI_DEMO_OVERLAY").as_deref() {
             Ok("menu") => root.overlay = Some(Overlay::Menu),
@@ -487,6 +763,13 @@ impl Root {
                     editing_path: false,
                     capturing: None,
                 });
+            }
+            Ok("scripts") => {
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Scripts,
+                    editing_path: false,
+                    capturing: None,
+                })
             }
             Ok("shortcuts") => {
                 root.open_settings(cx);
@@ -510,6 +793,35 @@ impl Root {
                     capturing: None,
                 })
             }
+            Ok("paleta") => {
+                root.abrir_paleta(None, cx);
+                let consulta =
+                    std::env::var("ARAPUA_UI_DEMO_CONSULTA").unwrap_or_else(|_| "di".to_owned());
+                if let Some(Overlay::Paleta {
+                    consulta: texto, ..
+                }) = &mut root.overlay
+                {
+                    texto.push_str(&consulta);
+                }
+            }
+            Ok("inspetor") => {
+                root.inspector = Some(Painel::Git);
+                root.resumo_due = Some(Instant::now());
+                root.carregar_resumo();
+            }
+            Ok("notificacoes") => root.inspector = Some(Painel::Notificacoes),
+            Ok("comandos") => {
+                if root.state.scripts.is_empty() {
+                    root.abrir_novo_script(cx);
+                } else {
+                    root.pedido_menu_de_scripts = true;
+                }
+            }
+            Ok("novo-comando") => root.abrir_novo_script(cx),
+            // Preview do seletor de pasta (abre na pasta do projeto em foco).
+            Ok("escolher") => root.pedido_abrir_repositorio = true,
+            Ok("gerenciar") => root.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx),
+            Ok("gerenciar-globais") => root.abrir_gerenciador_global(cx),
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
             Ok("linha") => root.demo_card = Some("linha"),
             Ok("repo") => root.demo_card = Some("repo"),
@@ -517,6 +829,14 @@ impl Root {
         }
         // As worktrees podem já ter carregado acima (o git responde no boot).
         root.abrir_card_de_demo();
+
+        // Preview: abre a worktree no gerenciador configurado (`file_manager`), sem teclado.
+        if std::env::var_os("ARAPUA_UI_DEMO_GERENCIADOR").is_some() {
+            if root.settings.file_manager.is_none() {
+                root.settings.file_manager = Some("spf".to_owned());
+            }
+            root.abrir_no_gerenciador(cx);
+        }
 
         // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
         if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
@@ -540,6 +860,7 @@ impl Root {
                         root.refresh_idle(cx);
                         root.save_state_if_due();
                         root.save_sidebar_width_if_due();
+                        root.save_inspector_width_if_due();
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
@@ -548,6 +869,9 @@ impl Root {
                         root.atender_controle(cx);
                         root.liberar_notificacoes(cx);
                         root.varrer_agentes(cx);
+                        root.refresh_scripts();
+                        root.refresh_inspetor();
+                        root.atender_setup_pendente(cx);
                         if root.pump_terminals(cx) || leu {
                             cx.notify();
                         }
@@ -668,10 +992,26 @@ impl Root {
 
         if blink_on != self.blink_on {
             self.blink_on = blink_on;
-            if !self.terminals.is_empty() {
+            // Campo de texto aberto (modal, paleta, Ajustes) também pisca o cursor.
+            if !self.terminals.is_empty() || self.campo_de_texto_aberto() {
                 cx.notify();
             }
         }
+    }
+
+    /// Há um campo de texto com foco (o cursor dele pisca junto do terminal).
+    fn campo_de_texto_aberto(&self) -> bool {
+        self.editing_manager
+            || matches!(
+                self.overlay,
+                Some(Overlay::Paleta { .. })
+                    | Some(Overlay::NovoScript { .. })
+                    | Some(Overlay::GerenciarScripts { form: Some(_), .. })
+                    | Some(Overlay::Settings {
+                        editing_path: true,
+                        ..
+                    })
+            )
     }
 
     /// Atualiza o rótulo de ocioso da barra de status (sem redesenhar à toa).
@@ -1386,6 +1726,17 @@ impl Root {
     ) {
         self.last_activity = Some(std::time::Instant::now());
 
+        // Arrasto do divisor do inspetor: ele está à direita, então arrastar para a esquerda
+        // aumenta a largura.
+        if let Some(last) = self.inspector_drag {
+            let delta = f32::from(event.position.x - last);
+            self.inspector_drag = Some(event.position.x);
+            self.inspector_width = (self.inspector_width - delta)
+                .clamp(theme::INSPECTOR_MIN_WIDTH, theme::INSPECTOR_MAX_WIDTH);
+            cx.notify();
+            return;
+        }
+
         // Arrasto do divisor da sidebar.
         if let Some(last) = self.sidebar_drag {
             let delta = f32::from(event.position.x - last);
@@ -1438,6 +1789,10 @@ impl Root {
         if self.sidebar_drag.take().is_some() {
             // Uma gravação por pixel arrastado seria I/O à toa: espera a mão parar.
             self.sidebar_save_due = Some(Instant::now() + SIDEBAR_SAVE_DELAY);
+            cx.notify();
+        }
+        if self.inspector_drag.take().is_some() {
+            self.inspector_save_due = Some(Instant::now() + SIDEBAR_SAVE_DELAY);
             cx.notify();
         }
     }
@@ -1585,8 +1940,7 @@ impl Root {
         self.pending_save = true;
     }
 
-    /// Grava o estado quando o debounce vence.
-    /// Grava a largura arrastada quando o debounce vence.
+    /// Grava a largura arrastada da sidebar quando o debounce vence.
     fn save_sidebar_width_if_due(&mut self) {
         let Some(vence) = self.sidebar_save_due else {
             return;
@@ -1598,6 +1952,30 @@ impl Root {
 
         self.sidebar_save_due = None;
         self.save_sidebar_width();
+    }
+
+    /// Grava a largura arrastada do inspetor quando o debounce vence.
+    fn save_inspector_width_if_due(&mut self) {
+        let Some(vence) = self.inspector_save_due else {
+            return;
+        };
+
+        if Instant::now() < vence {
+            return;
+        }
+
+        self.inspector_save_due = None;
+        self.save_inspector_width();
+    }
+
+    /// Grava a largura do inspetor se ela mudou desde a última gravação.
+    fn save_inspector_width(&mut self) {
+        if (self.settings.inspector_width - self.inspector_width).abs() < f32::EPSILON {
+            return;
+        }
+
+        self.settings.set_inspector_width(self.inspector_width);
+        self.save_settings();
     }
 
     /// Grava a largura da sidebar se ela mudou desde a última gravação.
@@ -1728,6 +2106,42 @@ impl Root {
                 self.request_save();
                 Vec::new()
             }
+            Command::LoadScripts { repository, raiz } => {
+                let do_repo = persistence::scripts::carregar(&raiz);
+                let globais = persistence::scripts::carregar_globais();
+
+                if let Some(problema) = do_repo
+                    .as_ref()
+                    .and_then(|lido| lido.problema.clone())
+                    .or_else(|| globais.as_ref().and_then(|lido| lido.problema.clone()))
+                {
+                    self.state.last_error = Some(format!("scripts: {problema}"));
+                }
+
+                let repo = do_repo.map(|lido| lido.scripts).unwrap_or_default();
+                let globais = globais.map(|lido| lido.scripts).unwrap_or_default();
+
+                vec![Event::ScriptsLoaded {
+                    repository,
+                    scripts: core_state::script::efetivos(&repo, &globais),
+                }]
+            }
+            Command::SaveRecencia => {
+                if let Err(erro) = persistence::recencia::salvar(&self.recencia) {
+                    crate::log_warn!("recência não foi gravada: {erro}");
+                }
+                Vec::new()
+            }
+            Command::RunScript {
+                tab,
+                script,
+                escopo,
+            } => {
+                if let Err(erro) = self.abrir_script(tab, &script, escopo) {
+                    self.state.last_error = Some(format!("script não abriu: {erro}"));
+                }
+                Vec::new()
+            }
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
                     Ok(()) => vec![Event::ReloadWorktrees],
@@ -1768,6 +2182,41 @@ impl Root {
                 }]
             }
         }
+    }
+
+    /// Sobe a PTY de um script e a registra no mapa de scripts em execução.
+    fn abrir_script(
+        &mut self,
+        tab: TabId,
+        script: &core_state::Script,
+        escopo: core_state::Escopo,
+    ) -> Result<(), String> {
+        let cwd = self.worktree_directory(tab);
+        let mut ambiente = self.ambiente_da_aba(tab);
+        ambiente.push(("ARAPUA_SCRIPT_ID".to_owned(), script.id.clone()));
+        ambiente.push((
+            "ARAPUA_SCRIPT_KIND".to_owned(),
+            script.tipo.nome().to_owned(),
+        ));
+        ambiente.push(("ARAPUA_SCRIPT_SCOPE".to_owned(), escopo.nome().to_owned()));
+        ambiente.push(("ARAPUA_SCRIPT_NAME".to_owned(), script.nome.clone()));
+
+        let envs: Vec<(&str, &str)> = ambiente
+            .iter()
+            .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
+            .collect();
+
+        let mut terminal =
+            terminal::Terminal::spawn_comando(80, 24, cwd.as_deref(), &script.comando, &envs)
+                .map_err(|erro| erro.to_string())?;
+
+        let palette = *self.palette();
+        terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+        terminal.set_palette(self.settings.terminal_theme);
+        self.terminals.insert(tab.get(), terminal);
+        self.scripts_por_aba.insert(tab.get(), script.clone());
+
+        Ok(())
     }
 
     fn dispatch_many(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
@@ -1827,11 +2276,264 @@ impl Root {
     }
 
     /// Trata uma tecla enquanto uma camada modal está aberta.
+    /// Teclado do formulário dentro do gerenciador (Esc volta para a lista).
+    fn gerenciar_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form,
+            voltar_as_settings,
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+        let Some(mut atual) = form else {
+            return;
+        };
+
+        let reabrir = |form: Option<FormDoScript>| Overlay::GerenciarScripts {
+            escopo,
+            itens: itens.clone(),
+            form,
+            voltar_as_settings,
+        };
+
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.overlay = Some(reabrir(None));
+                cx.notify();
+            }
+            "enter" => self.form_do_gerenciador(
+                ScriptDialogAction::Salvar,
+                escopo,
+                itens,
+                Some(atual),
+                voltar_as_settings,
+                cx,
+            ),
+            "tab" => {
+                atual.campo = match atual.campo {
+                    CampoDoScript::Nome => CampoDoScript::Comando,
+                    CampoDoScript::Comando => CampoDoScript::Nome,
+                };
+                self.caret = usize::MAX;
+                self.overlay = Some(reabrir(Some(atual)));
+                cx.notify();
+            }
+            "left" | "right" | "home" | "end" | "backspace" => {
+                let campo = match atual.campo {
+                    CampoDoScript::Nome => &mut atual.nome,
+                    CampoDoScript::Comando => &mut atual.comando,
+                };
+                match keystroke.key.as_str() {
+                    "left" => texto::recuar(campo, &mut self.caret),
+                    "right" => texto::avancar(campo, &mut self.caret),
+                    "home" => self.caret = 0,
+                    "end" => self.caret = usize::MAX,
+                    _ => texto::apagar(campo, &mut self.caret),
+                }
+                self.overlay = Some(reabrir(Some(atual)));
+                cx.notify();
+            }
+            _ => {
+                let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                if let Some(entrada) = entrada {
+                    let campo = match atual.campo {
+                        CampoDoScript::Nome => &mut atual.nome,
+                        CampoDoScript::Comando => &mut atual.comando,
+                    };
+                    texto::inserir(campo, &mut self.caret, &entrada);
+                    self.overlay = Some(reabrir(Some(atual)));
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Teclado do modal de adicionar comando: Tab troca de campo, ↵ salva, Esc fecha, o resto
+    /// digita no campo com foco (o mesmo `typed_char` do diálogo de worktree nova).
+    fn script_dialog_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.overlay = None;
+                cx.notify();
+            }
+            "enter" => self.on_script_dialog_action(ScriptDialogAction::Salvar, cx),
+            "tab" => {
+                let proximo = match self.overlay.clone() {
+                    Some(Overlay::NovoScript {
+                        campo: CampoDoScript::Nome,
+                        ..
+                    }) => CampoDoScript::Comando,
+                    _ => CampoDoScript::Nome,
+                };
+                self.on_script_dialog_action(ScriptDialogAction::Campo(proximo), cx);
+            }
+            "backspace" => {
+                if let Some(Overlay::NovoScript {
+                    campo,
+                    nome,
+                    comando,
+                    ..
+                }) = &mut self.overlay
+                {
+                    match campo {
+                        CampoDoScript::Nome => {
+                            nome.pop();
+                        }
+                        CampoDoScript::Comando => {
+                            comando.pop();
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            _ => {
+                if let Some(typed) = typed_char(keystroke)
+                    && let Some(Overlay::NovoScript {
+                        campo,
+                        nome,
+                        comando,
+                        ..
+                    }) = &mut self.overlay
+                {
+                    match campo {
+                        CampoDoScript::Nome => nome.push_str(&typed),
+                        CampoDoScript::Comando => comando.push_str(&typed),
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Teclado da palette: ↑/↓ pulam item desabilitado, ↵ executa, Esc fecha, o resto edita a
+    /// consulta (`02` §5).
+    fn paleta_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some(Overlay::Paleta {
+            consulta,
+            selecao,
+            categoria,
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        let visiveis = self.paleta_visiveis(&consulta, categoria);
+        let itens = self.itens_da_paleta();
+        let habilitado = |indice: usize| {
+            visiveis
+                .get(indice)
+                .is_some_and(|indice| itens[*indice].item.habilitada)
+        };
+
+        match keystroke.key.as_str() {
+            "escape" => self.close_overlay(cx),
+            "enter" => self.executar_paleta(selecao, cx),
+            "up" | "down" | "pageup" | "pagedown" => {
+                let passo: i64 = match keystroke.key.as_str() {
+                    "up" => -1,
+                    "down" => 1,
+                    "pageup" => -5,
+                    _ => 5,
+                };
+                let mut alvo = selecao as i64;
+                // Avança até um item habilitado, sem dar a volta: o topo/fim é o limite.
+                for _ in 0..visiveis.len().max(1) {
+                    alvo = (alvo + passo).clamp(0, visiveis.len().saturating_sub(1) as i64);
+                    if habilitado(alvo as usize) {
+                        break;
+                    }
+                }
+                if let Some(Overlay::Paleta { selecao, .. }) = &mut self.overlay {
+                    *selecao = alvo as usize;
+                }
+                cx.notify();
+            }
+            "backspace" => {
+                if let Some(Overlay::Paleta {
+                    consulta, selecao, ..
+                }) = &mut self.overlay
+                {
+                    consulta.pop();
+                    *selecao = 0;
+                }
+                cx.notify();
+            }
+            _ => {
+                if let Some(typed) = typed_char(keystroke) {
+                    if let Some(Overlay::Paleta {
+                        consulta, selecao, ..
+                    }) = &mut self.overlay
+                    {
+                        consulta.push_str(&typed);
+                        *selecao = 0;
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
     fn overlay_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Some(Overlay::Paleta { .. })) {
+            self.paleta_key(keystroke, cx);
+            return;
+        }
+
+        if matches!(self.overlay, Some(Overlay::NovoScript { .. })) {
+            self.script_dialog_key(keystroke, cx);
+            return;
+        }
+
+        if let Some(Overlay::GerenciarScripts { form, .. }) = &self.overlay {
+            let com_form = form.is_some();
+            if !com_form {
+                if keystroke.key == "escape" {
+                    self.close_overlay(cx);
+                }
+                return;
+            }
+
+            self.gerenciar_key(keystroke, cx);
+            return;
+        }
+
         if let Some(Overlay::Settings { capturing, .. }) = &self.overlay
             && let Some(shortcut) = *capturing
         {
             self.capture_key(shortcut, keystroke, cx);
+            return;
+        }
+
+        if self.editing_manager {
+            match keystroke.key.as_str() {
+                "escape" | "enter" => {
+                    self.editing_manager = false;
+                    if keystroke.key == "enter" {
+                        self.commit_manager();
+                    }
+                    cx.notify();
+                }
+                "left" | "right" | "home" | "end" | "backspace" => {
+                    let caret = &mut self.caret;
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(&self.manager_draft, caret),
+                        "right" => texto::avancar(&self.manager_draft, caret),
+                        "home" => *caret = 0,
+                        "end" => *caret = usize::MAX,
+                        _ => texto::apagar(&mut self.manager_draft, caret),
+                    }
+                    cx.notify();
+                }
+                _ => {
+                    let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                    if let Some(entrada) = entrada {
+                        texto::inserir(&mut self.manager_draft, &mut self.caret, &entrada);
+                        cx.notify();
+                    }
+                }
+            }
             return;
         }
 
@@ -1851,13 +2553,21 @@ impl Root {
                     cx.notify();
                 }
                 "enter" => self.commit_default_path(cx),
-                "backspace" => {
-                    self.path_draft.pop();
+                "left" | "right" | "home" | "end" | "backspace" => {
+                    let caret = &mut self.caret;
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(&self.path_draft, caret),
+                        "right" => texto::avancar(&self.path_draft, caret),
+                        "home" => *caret = 0,
+                        "end" => *caret = usize::MAX,
+                        _ => texto::apagar(&mut self.path_draft, caret),
+                    }
                     cx.notify();
                 }
                 _ => {
-                    if let Some(typed) = typed_char(keystroke) {
-                        self.path_draft.push_str(&typed);
+                    let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                    if let Some(entrada) = entrada {
+                        texto::inserir(&mut self.path_draft, &mut self.caret, &entrada);
                         cx.notify();
                     }
                 }
@@ -1883,19 +2593,31 @@ impl Root {
                     cx.notify();
                 }
             }
-            "backspace" => {
+            "left" | "right" | "home" | "end" | "backspace" => {
+                let mut caret = self.caret;
                 if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
-                    name.pop();
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(name, &mut caret),
+                        "right" => texto::avancar(name, &mut caret),
+                        "home" => caret = 0,
+                        "end" => caret = usize::MAX,
+                        _ => texto::apagar(name, &mut caret),
+                    }
                     cx.notify();
                 }
+                self.caret = caret;
             }
             _ => {
-                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut()
-                    && let Some(typed) = typed_char(keystroke)
+                let colado = Self::colagem(keystroke, cx).map(|texto| texto.replace(' ', "-"));
+                let entrada = colado.or_else(|| typed_char(keystroke));
+                let mut caret = self.caret;
+                if let Some(entrada) = entrada
+                    && let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut()
                 {
-                    name.push_str(&typed);
+                    texto::inserir(name, &mut caret, &entrada);
                     cx.notify();
                 }
+                self.caret = caret;
             }
         }
     }
@@ -1960,6 +2682,1147 @@ impl Root {
         self.notificacoes_popover = None;
         self.dispatch(Event::IrParaNaoLida, cx);
     }
+
+    fn on_palette(&mut self, _: &PaletteAction_, _: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_paleta(None, cx);
+    }
+
+    fn on_palette_worktree(&mut self, _: &PaletteWorktree, _: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_paleta(Some(core_state::paleta::Categoria::Worktree), cx);
+    }
+
+    fn on_toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_visible = !self.sidebar_visible;
+        cx.notify();
+    }
+
+    fn on_inspector_notifications(
+        &mut self,
+        _: &InspectorNotifications,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.alternar_inspetor(Painel::Notificacoes, cx);
+    }
+
+    fn on_inspector_git(&mut self, _: &InspectorGit, _: &mut Window, cx: &mut Context<Self>) {
+        self.alternar_inspetor(Painel::Git, cx);
+    }
+
+    /// Comando que o botão `Run` representa: o primeiro `run` **do repositório**, senão o primeiro
+    /// comando do repositório. Global não entra — o botão é do projeto, e um global não pode
+    /// aparecer com o rótulo "criar comando" e executar outra coisa.
+    fn comando_do_botao(&self) -> Option<core_state::Efetivo> {
+        let locais = || {
+            self.state
+                .scripts
+                .iter()
+                .filter(|efetivo| efetivo.escopo == core_state::Escopo::Repo)
+        };
+
+        let locais: Vec<core_state::Efetivo> = locais().cloned().collect();
+
+        core_state::script::principal(&locais)
+            .cloned()
+            .or_else(|| locais.first().cloned())
+    }
+
+    /// Clique esquerdo no `Run`: roda o comando do botão. Sem nenhum comando do repositório, abre
+    /// o modal de adicionar.
+    fn rodar_primario(&mut self, cx: &mut Context<Self>) {
+        let Some(efetivo) = self.comando_do_botao() else {
+            self.abrir_novo_script(cx);
+            return;
+        };
+
+        self.rodar_script(&efetivo.script.id, cx);
+    }
+
+    /// Clique direito no `Run`: abre a lista de comandos abaixo do botão, carregada do repositório
+    /// da worktree em foco (não do último projeto aberto).
+    fn abrir_menu_de_scripts(&mut self, cx: &mut Context<Self>) {
+        // O estado é do repositório da worktree na tela; relê para o caso de o arquivo ter mudado
+        // por fora desde a última seleção.
+        self.recarregar_scripts(cx);
+
+        if self.state.scripts.is_empty() {
+            self.abrir_novo_script(cx);
+            return;
+        }
+
+        self.pedido_menu_de_scripts = true;
+        cx.notify();
+    }
+
+    /// Atende o pedido do botão `Run`: abre o cartão no canto direito, abaixo dele.
+    fn atender_pedido_de_scripts(&mut self) {
+        if !self.pedido_menu_de_scripts {
+            return;
+        }
+
+        self.pedido_menu_de_scripts = false;
+        if self.state.scripts.is_empty() || self.overlay.is_some() {
+            return;
+        }
+
+        self.overlay = Some(Overlay::MenuDeScripts {
+            left: (self.ui_width - theme::MENU_WIDTH - 8.0).max(8.0),
+            top: theme::TITLE_BAR_HEIGHT + 4.0,
+        });
+    }
+
+    /// Abre o modal de adicionar comando (sempre do repositório: global só em Configurações).
+    fn abrir_novo_script(&mut self, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::NovoScript {
+            nome: String::new(),
+            comando: String::new(),
+            tipo: core_state::TipoScript::Run,
+            campo: CampoDoScript::Nome,
+            erro: None,
+        });
+        cx.notify();
+    }
+
+    /// O que o card de comandos do botão `Run` pediu.
+    fn on_script_menu_action(
+        &mut self,
+        action: ScriptMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = window;
+        self.overlay = None;
+
+        match action {
+            ScriptMenuAction::Rodar(id) => self.rodar_script(&id, cx),
+            ScriptMenuAction::Parar(aba) => self.parar_script(aba, cx),
+            ScriptMenuAction::Adicionar => self.abrir_novo_script(cx),
+            ScriptMenuAction::Gerenciar => {
+                self.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx)
+            }
+            ScriptMenuAction::Close => cx.notify(),
+        }
+    }
+
+    /// Caminho do `scripts.json` de um escopo.
+    fn caminho_de_scripts(&self, escopo: EscopoDoModal) -> Option<PathBuf> {
+        match escopo {
+            EscopoDoModal::Repo => self
+                .raiz_do_repo_selecionado()
+                .map(|raiz| persistence::scripts::caminho_do_repo(&raiz)),
+            EscopoDoModal::Global => persistence::scripts::caminho_global(),
+        }
+    }
+
+    /// Scripts de um arquivo (do repositório ou o global).
+    fn scripts_do_escopo(&self, escopo: EscopoDoModal) -> Vec<core_state::Script> {
+        match escopo {
+            EscopoDoModal::Repo => self
+                .raiz_do_repo_selecionado()
+                .and_then(|raiz| persistence::scripts::carregar(&raiz))
+                .map(|lido| lido.scripts),
+            EscopoDoModal::Global => {
+                persistence::scripts::carregar_globais().map(|lido| lido.scripts)
+            }
+        }
+        .unwrap_or_default()
+    }
+
+    /// Abre o modal de gerenciar os comandos de um arquivo (o do repositório ou o global).
+    fn abrir_gerenciador_de_scripts(&mut self, escopo: EscopoDoModal, cx: &mut Context<Self>) {
+        let itens = self.scripts_do_escopo(escopo);
+        self.overlay = Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form: None,
+            voltar_as_settings: false,
+        });
+        cx.notify();
+    }
+
+    /// Abre o gerenciador a partir de Configurações → scripts (fechar volta para lá).
+    fn abrir_gerenciador_global(&mut self, cx: &mut Context<Self>) {
+        let itens = self.scripts_do_escopo(EscopoDoModal::Global);
+        self.overlay = Some(Overlay::GerenciarScripts {
+            escopo: EscopoDoModal::Global,
+            itens,
+            form: None,
+            voltar_as_settings: true,
+        });
+        cx.notify();
+    }
+
+    /// O que o modal de gerenciar scripts pediu.
+    fn on_gerenciar_action(
+        &mut self,
+        action: crate::ui::script_manager::GerenciarAction,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::script_manager::GerenciarAction;
+
+        let Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form,
+            voltar_as_settings,
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        match action {
+            GerenciarAction::Fechar => {
+                self.overlay = if voltar_as_settings {
+                    Some(Overlay::Settings {
+                        section: Section::Scripts,
+                        editing_path: false,
+                        capturing: None,
+                    })
+                } else {
+                    None
+                };
+                cx.notify();
+            }
+            GerenciarAction::Adicionar => {
+                self.overlay = Some(Overlay::GerenciarScripts {
+                    escopo,
+                    itens,
+                    form: Some(FormDoScript {
+                        id: None,
+                        nome: String::new(),
+                        comando: String::new(),
+                        tipo: core_state::TipoScript::Run,
+                        campo: CampoDoScript::Nome,
+                        erro: None,
+                    }),
+                    voltar_as_settings,
+                });
+                cx.notify();
+            }
+            GerenciarAction::Editar(id) => {
+                let encontrado = itens.iter().find(|item| item.id == id).cloned();
+                if let Some(script) = encontrado {
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        escopo,
+                        itens,
+                        form: Some(FormDoScript {
+                            id: Some(script.id.clone()),
+                            nome: script.nome.clone(),
+                            comando: script.comando.clone(),
+                            tipo: script.tipo,
+                            campo: CampoDoScript::Nome,
+                            erro: None,
+                        }),
+                        voltar_as_settings,
+                    });
+                }
+                cx.notify();
+            }
+            GerenciarAction::Remover(id) => {
+                if let Some(caminho) = self.caminho_de_scripts(escopo)
+                    && let Err(erro) = persistence::scripts::remover(&caminho, &id)
+                {
+                    self.state.last_error = Some(format!("scripts: {erro}"));
+                }
+                self.recarregar_scripts(cx);
+                let itens = self.scripts_do_escopo(escopo);
+                self.overlay = Some(overlay_gerenciador(escopo, itens, None, voltar_as_settings));
+                cx.notify();
+            }
+            GerenciarAction::Formulario(acao) => {
+                self.form_do_gerenciador(acao, escopo, itens, form, voltar_as_settings, cx)
+            }
+        }
+    }
+
+    /// Ações dentro do formulário do gerenciador (o mesmo do modal de adicionar).
+    fn form_do_gerenciador(
+        &mut self,
+        acao: ScriptDialogAction,
+        escopo: EscopoDoModal,
+        itens: Vec<core_state::Script>,
+        form: Option<FormDoScript>,
+        voltar_as_settings: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut atual) = form else {
+            return;
+        };
+
+        match acao {
+            ScriptDialogAction::Campo(alvo) => atual.campo = alvo,
+            ScriptDialogAction::Tipo(tipo) => atual.tipo = tipo,
+            ScriptDialogAction::Cancelar => {
+                self.overlay = Some(Overlay::GerenciarScripts {
+                    escopo,
+                    itens,
+                    form: None,
+                    voltar_as_settings,
+                });
+                cx.notify();
+                return;
+            }
+            ScriptDialogAction::Salvar => {
+                let Some(caminho) = self.caminho_de_scripts(escopo) else {
+                    atual.erro = Some("sem diretório para gravar".to_owned());
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        escopo,
+                        itens,
+                        form: Some(atual),
+                        voltar_as_settings,
+                    });
+                    cx.notify();
+                    return;
+                };
+
+                let resultado = match &atual.id {
+                    Some(id) => {
+                        let mut script = core_state::Script {
+                            id: id.clone(),
+                            nome: atual.nome.clone(),
+                            tipo: atual.tipo,
+                            comando: atual.comando.clone(),
+                        };
+                        script
+                            .validar()
+                            .map_err(|motivo| motivo.to_string())
+                            .and_then(|()| {
+                                persistence::scripts::atualizar(&caminho, &script)
+                                    .map(|_| ())
+                                    .map_err(|erro| format!("não deu para gravar: {erro}"))
+                            })
+                    }
+                    None => {
+                        let usados: Vec<String> =
+                            itens.iter().map(|script| script.id.clone()).collect();
+                        core_state::script::novo(&atual.nome, &atual.comando, atual.tipo, &usados)
+                            .map_err(|motivo| motivo.to_string())
+                            .and_then(|script| {
+                                persistence::scripts::adicionar(&caminho, &script)
+                                    .map_err(|erro| format!("não deu para gravar: {erro}"))
+                            })
+                    }
+                };
+
+                if let Err(erro) = resultado {
+                    atual.erro = Some(erro);
+                    self.overlay = Some(Overlay::GerenciarScripts {
+                        escopo,
+                        itens,
+                        form: Some(atual),
+                        voltar_as_settings,
+                    });
+                    cx.notify();
+                    return;
+                }
+
+                self.recarregar_scripts(cx);
+                let itens = self.scripts_do_escopo(escopo);
+                self.overlay = Some(overlay_gerenciador(escopo, itens, None, voltar_as_settings));
+                cx.notify();
+                return;
+            }
+        }
+
+        self.overlay = Some(Overlay::GerenciarScripts {
+            escopo,
+            itens,
+            form: Some(atual),
+            voltar_as_settings,
+        });
+        cx.notify();
+    }
+
+    /// Relê os scripts efetivos da worktree ativa (depois de gravar/remover um comando).
+    fn recarregar_scripts(&mut self, cx: &mut Context<Self>) {
+        if let (Some(repository), Some(raiz)) =
+            (self.repo_selecionado(), self.raiz_do_repo_selecionado())
+        {
+            let eventos = self.run(Command::LoadScripts { repository, raiz });
+            self.dispatch_many(eventos, cx);
+        }
+    }
+
+    /// O que o modal de adicionar comando pediu.
+    fn on_script_dialog_action(&mut self, action: ScriptDialogAction, cx: &mut Context<Self>) {
+        let Some(Overlay::NovoScript {
+            nome,
+            comando,
+            tipo,
+            campo,
+            ..
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        match action {
+            ScriptDialogAction::Campo(alvo) => {
+                if let Some(Overlay::NovoScript { campo, .. }) = &mut self.overlay {
+                    *campo = alvo;
+                    // Campo novo: o cursor vai para o fim do texto dele.
+                    self.caret = usize::MAX;
+                }
+            }
+            ScriptDialogAction::Tipo(novo) => {
+                if let Some(Overlay::NovoScript { tipo, .. }) = &mut self.overlay {
+                    *tipo = novo;
+                }
+            }
+            ScriptDialogAction::Cancelar => {
+                self.overlay = None;
+            }
+            ScriptDialogAction::Salvar => {
+                // Comando criado pelo botão é sempre do repositório (`03` §4.1): global só em
+                // Configurações → scripts.
+                let erro = self.gravar_script_novo(&nome, &comando, tipo, cx);
+                if let Some(Overlay::NovoScript { erro: atual, .. }) = &mut self.overlay {
+                    *atual = erro;
+                } else if erro.is_none() {
+                    self.overlay = None;
+                }
+            }
+        }
+
+        // Salvou: o modal fecha (o `gravar` já trocou o overlay para `None`).
+        if matches!(action, ScriptDialogAction::Salvar)
+            && let Some(Overlay::NovoScript { erro: None, .. }) = &self.overlay
+        {
+            self.overlay = None;
+        }
+
+        let _ = campo;
+        cx.notify();
+    }
+
+    /// Valida e grava o comando novo no arquivo do escopo escolhido. Devolve o erro para o modal.
+    fn gravar_script_novo(
+        &mut self,
+        nome: &str,
+        comando: &str,
+        tipo: core_state::TipoScript,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let Some(caminho) = self.caminho_de_scripts(EscopoDoModal::Repo) else {
+            return Some("nenhuma worktree selecionada".to_owned());
+        };
+
+        // Ids já usados no arquivo alvo: colisão ganha sufixo em vez de sobrescrever.
+        let usados: Vec<String> = persistence::scripts::carregar_de(&caminho)
+            .map(|lido| lido.scripts.into_iter().map(|script| script.id).collect())
+            .unwrap_or_default();
+
+        let script = match core_state::script::novo(nome, comando, tipo, &usados) {
+            Ok(script) => script,
+            Err(motivo) => return Some(motivo.to_string()),
+        };
+
+        if let Err(erro) = persistence::scripts::adicionar(&caminho, &script) {
+            return Some(format!("não deu para gravar: {erro}"));
+        }
+
+        // Recarrega a lista efetiva (o arquivo pode ter mudado por fora também).
+        if let (Some(repository), Some(raiz)) =
+            (self.repo_selecionado(), self.raiz_do_repo_selecionado())
+        {
+            let eventos = self.run(Command::LoadScripts { repository, raiz });
+            self.dispatch_many(eventos, cx);
+        }
+
+        self.overlay = None;
+        cx.notify();
+        None
+    }
+
+    /// Abre a worktree selecionada no gerenciador de arquivos configurado.
+    fn abrir_no_gerenciador(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(_, worktree)| worktree.path.clone())
+        else {
+            self.state.last_error = Some("nenhuma worktree selecionada".to_owned());
+            cx.notify();
+            return;
+        };
+
+        let Some(comando) = self.settings.file_manager.clone() else {
+            // Padrão do sistema: processo separado, sem tty (não é TUI).
+            self.state.last_error = None;
+            std::thread::spawn(move || {
+                if std::process::Command::new("xdg-open")
+                    .arg(&path)
+                    .spawn()
+                    .is_err()
+                {
+                    crate::log_warn!("xdg-open não abriu {}", path.display());
+                }
+            });
+            cx.notify();
+            return;
+        };
+
+        // Comando próprio (superfile, yazi…): aba do app, com o caminho como argumento final.
+        // A aspa fica no shell, não na interpolação: caminho com espaço continua um argumento.
+        let linha = format!("{comando} \"$ARAPUA_WORKTREE_PATH\"");
+        self.abrir_comando_em_aba("arquivos", &linha, cx);
+    }
+
+    /// Cria uma aba e sobe nela um comando de shell (gerenciador de arquivos, etc.).
+    fn abrir_comando_em_aba(&mut self, titulo: &str, comando: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.state.focused else {
+            return;
+        };
+
+        self.dispatch(Event::NewTab(pane), cx);
+        let Some(tab) = self.state.layout.pane(pane).and_then(|pane| pane.selected) else {
+            return;
+        };
+        self.dispatch(
+            Event::SetTabTitle {
+                tab,
+                title: titulo.to_owned(),
+            },
+            cx,
+        );
+
+        let cwd = self.worktree_directory(tab);
+        let ambiente = self.ambiente_da_aba(tab);
+        let envs: Vec<(&str, &str)> = ambiente
+            .iter()
+            .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
+            .collect();
+
+        match terminal::Terminal::spawn_comando(80, 24, cwd.as_deref(), comando, &envs) {
+            Ok(mut terminal) => {
+                let palette = *self.palette();
+                terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                terminal.set_palette(self.settings.terminal_theme);
+                self.terminals.insert(tab.get(), terminal);
+            }
+            Err(erro) => {
+                self.state.last_error = Some(format!("comando não abriu: {erro}"));
+            }
+        }
+
+        cx.notify();
+    }
+
+    /// Abre a palette (com categoria fixa ou não).
+    fn abrir_paleta(
+        &mut self,
+        categoria: Option<core_state::paleta::Categoria>,
+        cx: &mut Context<Self>,
+    ) {
+        self.notificacoes_popover = None;
+        self.overlay = Some(Overlay::Paleta {
+            consulta: String::new(),
+            selecao: 0,
+            categoria,
+        });
+        cx.notify();
+    }
+
+    /// Abre o inspetor pedido; o mesmo atalho com ele aberto fecha.
+    fn alternar_inspetor(&mut self, painel: Painel, cx: &mut Context<Self>) {
+        self.inspector = (self.inspector != Some(painel)).then_some(painel);
+        self.settings.inspector = match self.inspector {
+            None => InspectorPref::Nenhum,
+            Some(Painel::Notificacoes) => InspectorPref::Notificacoes,
+            Some(Painel::Git) => InspectorPref::Git,
+        };
+        if self.inspector == Some(Painel::Git) {
+            self.resumo_due = Some(Instant::now());
+        }
+        self.salvar_settings();
+        cx.notify();
+    }
+
+    /// Catálogo da palette com o contexto da tela já resolvido (item sem contexto fica
+    /// desabilitado, nunca oculto — FR-040).
+    fn itens_da_paleta(&self) -> Vec<ItemDaPaleta> {
+        use core_state::paleta::Categoria;
+
+        let mut itens: Vec<ItemDaPaleta> = Vec::new();
+        let trabalho = self.state.selected_worktree.is_some();
+        let pane = self.state.focused;
+        let paineis = self.state.layout.panes().len();
+        let nao_lidas = self.state.notificacoes.nao_lidas(None);
+        let atalho = |shortcut| Some(self.chord_label(shortcut));
+
+        // Worktrees: um item por linha da sidebar.
+        for repository in &self.state.repositories {
+            for worktree in &repository.worktrees {
+                let detalhe = worktree.branch.as_ref().map_or_else(
+                    || repository.name.clone(),
+                    |branch| format!("{} · {branch}", repository.name),
+                );
+                itens.push(item(
+                    format!("worktree-{}", worktree.id.get()),
+                    format!("ir para {}", worktree.name),
+                    Some(detalhe),
+                    None,
+                    Categoria::Worktree,
+                    self.state.selected_worktree != Some(worktree.id),
+                    "já está na tela",
+                    Acao::Evento(Event::SelectWorktree(worktree.id)),
+                ));
+            }
+        }
+
+        let tem_git = self
+            .state
+            .repositories
+            .iter()
+            .any(|repo| repo.kind == RepoKind::Git);
+        let selecionada = self.state.selected_worktree;
+
+        itens.push(item(
+            "atualizar-worktrees",
+            "atualizar worktrees",
+            None,
+            None,
+            Categoria::Worktree,
+            !self.state.repositories.is_empty(),
+            "nenhum repositório aberto",
+            Acao::Evento(Event::ReloadWorktrees),
+        ));
+        itens.push(item(
+            "novo-worktree",
+            "novo worktree…",
+            None,
+            None,
+            Categoria::Worktree,
+            tem_git,
+            "nenhum repositório git",
+            Acao::NovoWorktree,
+        ));
+        itens.push(item(
+            "arquivar-worktree",
+            "arquivar worktree",
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            selecionada.map_or(Acao::Nada, |worktree| {
+                Acao::Evento(Event::SetArchived {
+                    worktree,
+                    archived: true,
+                })
+            }),
+        ));
+        itens.push(item(
+            "apagar-worktree",
+            "apagar worktree…",
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            selecionada.map_or(Acao::Nada, Acao::ApagarWorktree),
+        ));
+        itens.push(item(
+            "abrir-no-gerenciador",
+            "abrir pasta no gerenciador",
+            Some(
+                self.settings
+                    .file_manager
+                    .clone()
+                    .unwrap_or_else(|| "padrão do sistema".to_owned()),
+            ),
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            if selecionada.is_some() {
+                Acao::AbrirNoGerenciador
+            } else {
+                Acao::Nada
+            },
+        ));
+        // Abas e painéis.
+        itens.push(item(
+            "nova-aba",
+            "nova aba",
+            None,
+            atalho(Shortcut::NewTab),
+            Categoria::Aba,
+            pane.is_some(),
+            "nenhum painel",
+            pane.map_or(Acao::Nada, |pane| Acao::Evento(Event::NewTab(pane))),
+        ));
+        let aba_ativa = pane
+            .and_then(|pane| self.state.layout.pane(pane))
+            .and_then(|pane| pane.selected);
+        itens.push(item(
+            "fechar-aba",
+            "fechar aba",
+            None,
+            atalho(Shortcut::CloseTab),
+            Categoria::Aba,
+            aba_ativa.is_some(),
+            "nenhuma aba",
+            aba_ativa.map_or(Acao::Nada, |aba| Acao::Evento(Event::CloseTab(aba))),
+        ));
+        for (id, titulo, eixo, shortcut) in [
+            (
+                "dividir-direita",
+                "dividir à direita",
+                Axis::Horizontal,
+                Shortcut::SplitRight,
+            ),
+            (
+                "dividir-abaixo",
+                "dividir abaixo",
+                Axis::Vertical,
+                Shortcut::SplitDown,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Painel,
+                pane.is_some(),
+                "nenhum painel",
+                pane.map_or(Acao::Nada, |pane| {
+                    Acao::Evento(Event::SplitPane(pane, eixo))
+                }),
+            ));
+        }
+        for (id, titulo, direcao, shortcut) in [
+            (
+                "proximo-painel",
+                "próximo painel",
+                Direction::Next,
+                Shortcut::NextPane,
+            ),
+            (
+                "painel-anterior",
+                "painel anterior",
+                Direction::Previous,
+                Shortcut::PreviousPane,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Painel,
+                paineis > 1,
+                "um painel só",
+                Acao::Evento(Event::CycleFocus(direcao)),
+            ));
+        }
+        for (id, titulo, delta, shortcut) in [
+            ("alargar", "alargar painel", 0.05_f32, Shortcut::GrowWidth),
+            (
+                "estreitar",
+                "estreitar painel",
+                -0.05_f32,
+                Shortcut::ShrinkWidth,
+            ),
+            (
+                "aumentar-altura",
+                "aumentar altura",
+                0.05_f32,
+                Shortcut::GrowHeight,
+            ),
+            (
+                "diminuir-altura",
+                "diminuir altura",
+                -0.05_f32,
+                Shortcut::GrowHeight,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Painel,
+                paineis > 1,
+                "um painel só",
+                pane.map_or(Acao::Nada, |pane| {
+                    Acao::Evento(Event::AdjustSplit { pane, delta })
+                }),
+            ));
+        }
+        itens.push(item(
+            "mostrar-sidebar",
+            if self.sidebar_visible {
+                "ocultar sidebar"
+            } else {
+                "mostrar sidebar"
+            },
+            None,
+            atalho(Shortcut::ToggleSidebar),
+            Categoria::Painel,
+            true,
+            "",
+            Acao::Sidebar,
+        ));
+
+        // Notificações e inspetores.
+        itens.push(item(
+            "ir-para-nao-lida",
+            "ir para a não lida",
+            None,
+            atalho(Shortcut::JumpToLatestUnread),
+            Categoria::Notificacao,
+            nao_lidas > 0,
+            "nenhuma não lida",
+            Acao::Evento(Event::IrParaNaoLida),
+        ));
+        itens.push(item(
+            "marcar-notificacoes-lidas",
+            "marcar notificações como lidas",
+            None,
+            None,
+            Categoria::Notificacao,
+            nao_lidas > 0,
+            "nenhuma não lida",
+            Acao::Evento(Event::MarcarNotificacoesLidas { worktree: None }),
+        ));
+        for (id, titulo, painel, shortcut) in [
+            (
+                "inspetor-notificacoes",
+                "inspetor de notificações",
+                Painel::Notificacoes,
+                Shortcut::InspectorNotifications,
+            ),
+            (
+                "inspetor-git",
+                "inspetor de git",
+                Painel::Git,
+                Shortcut::InspectorGit,
+            ),
+        ] {
+            itens.push(item(
+                id,
+                titulo,
+                None,
+                atalho(shortcut),
+                Categoria::Notificacao,
+                true,
+                "",
+                Acao::Inspetor(painel),
+            ));
+        }
+
+        // Scripts da worktree ativa.
+        for efetivo in &self.state.scripts {
+            let script = &efetivo.script;
+            itens.push(item(
+                format!("script-{}", script.id),
+                format!("rodar {}", script.nome),
+                None,
+                None,
+                Categoria::Script,
+                trabalho,
+                "nenhuma worktree",
+                Acao::RodarScript(script.id.clone()),
+            ));
+            let vivo = self.aba_do_script(&script.id);
+            itens.push(item(
+                format!("script-parar-{}", script.id),
+                format!("parar {}", script.nome),
+                None,
+                None,
+                Categoria::Script,
+                vivo.is_some(),
+                "não está rodando",
+                vivo.map_or(Acao::Nada, Acao::PararScript),
+            ));
+        }
+
+        // Configurações, uma por seção.
+        for section in Section::ALL {
+            itens.push(item(
+                format!("settings-{}", section.label()),
+                format!("configurações: {}", section.label()),
+                None,
+                atalho(Shortcut::OpenSettings),
+                Categoria::Configuracao,
+                true,
+                "",
+                Acao::Configuracao(section),
+            ));
+        }
+
+        itens
+    }
+
+    /// Atalho em vigor, formatado para a lista.
+    fn chord_label(&self, shortcut: Shortcut) -> String {
+        keymap::label(&self.settings.shortcuts, shortcut)
+    }
+
+    /// Índices dos itens visíveis para a consulta, na ordem de exibição.
+    fn paleta_visiveis(
+        &self,
+        consulta: &str,
+        categoria: Option<core_state::paleta::Categoria>,
+    ) -> Vec<usize> {
+        let itens = self.itens_da_paleta();
+        core_state::paleta::ordenar(
+            &itens
+                .iter()
+                .map(|item| item.item.clone())
+                .collect::<Vec<_>>(),
+            consulta,
+            &self.recencia,
+        )
+        .into_iter()
+        .filter(|indice| {
+            categoria.is_none_or(|categoria| itens[*indice].item.categoria == categoria)
+        })
+        .collect()
+    }
+
+    /// Executa o item escolhido na palette.
+    fn executar_paleta(&mut self, indice_visivel: usize, cx: &mut Context<Self>) {
+        let Some(Overlay::Paleta {
+            consulta,
+            categoria,
+            ..
+        }) = self.overlay.clone()
+        else {
+            return;
+        };
+
+        let visiveis = self.paleta_visiveis(&consulta, categoria);
+        let Some(indice) = visiveis.get(indice_visivel).copied() else {
+            return;
+        };
+        let itens = self.itens_da_paleta();
+        let Some(escolhido) = itens.get(indice).cloned() else {
+            return;
+        };
+        if !escolhido.item.habilitada {
+            return;
+        }
+
+        self.overlay = None;
+        self.recencia.usar(&escolhido.item.id);
+        self.recencia_due = Some(Instant::now() + RECENCIA_SAVE_DELAY);
+
+        match escolhido.acao {
+            Acao::Evento(evento) => self.dispatch(evento, cx),
+            Acao::Configuracao(section) => {
+                self.overlay = Some(Overlay::Settings {
+                    section,
+                    editing_path: false,
+                    capturing: None,
+                });
+            }
+            Acao::Sidebar => self.sidebar_visible = !self.sidebar_visible,
+            Acao::Inspetor(painel) => self.alternar_inspetor(painel, cx),
+            Acao::RodarScript(id) => self.rodar_script(&id, cx),
+            Acao::PararScript(aba) => self.parar_script(aba, cx),
+            Acao::NovoWorktree => {
+                if let Some(repo) = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.kind == RepoKind::Git)
+                    .map(|repo| repo.id)
+                {
+                    self.create_worktree(repo, cx);
+                }
+            }
+            Acao::ApagarWorktree(worktree) => self.ask_delete(worktree, cx),
+            Acao::AbrirNoGerenciador => self.abrir_no_gerenciador(cx),
+            Acao::Nada => {}
+        }
+
+        cx.notify();
+    }
+
+    /// Aba viva de um script, se ele já estiver rodando.
+    fn aba_do_script(&self, id: &str) -> Option<u64> {
+        self.scripts_por_aba.iter().find_map(|(aba, script)| {
+            (script.id == id && !self.scripts_encerrados.contains(aba)).then_some(*aba)
+        })
+    }
+
+    /// Marca as abas de script cujo processo terminou (o menu e a palette deixam de oferecer
+    /// "parar"; rodar de novo cria outra aba).
+    fn refresh_scripts(&mut self) {
+        let encerrados: Vec<u64> = self
+            .scripts_por_aba
+            .keys()
+            .filter(|aba| !self.scripts_encerrados.contains(*aba))
+            .filter(|aba| {
+                self.terminals
+                    .get_mut(*aba)
+                    .is_some_and(|terminal| terminal.encerrada().is_some())
+            })
+            .copied()
+            .collect();
+
+        for aba in encerrados {
+            self.scripts_encerrados.insert(aba);
+        }
+    }
+
+    /// Roda um script: foca a aba existente ou cria uma nova (FR-024).
+    fn rodar_script(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(aba) = self.aba_do_script(id) {
+            self.dispatch(Event::SelectTab(TabId::from_raw(aba)), cx);
+            return;
+        }
+
+        self.dispatch(Event::RunScript(id.to_owned()), cx);
+    }
+
+    /// Mata o processo do script e fecha a aba.
+    fn parar_script(&mut self, aba: u64, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminals.get_mut(&aba) {
+            terminal.kill();
+        }
+        self.scripts_por_aba.remove(&aba);
+        self.dispatch(Event::CloseTab(TabId::from_raw(aba)), cx);
+    }
+
+    /// Seleciona a worktree recém-criada e roda o `setup` do repositório nela (se houver).
+    fn atender_setup_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some((path, prazo)) = self.setup_pendente.clone() else {
+            return;
+        };
+
+        if Instant::now() > prazo {
+            self.setup_pendente = None;
+            return;
+        }
+
+        let Some(id) = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == path)
+            .map(|worktree| worktree.id)
+        else {
+            return;
+        };
+
+        if self.state.selected_worktree != Some(id) {
+            self.dispatch(Event::SelectWorktree(id), cx);
+            return;
+        }
+
+        // A lista de scripts chega depois do `SelectWorktree` (é I/O). Sem scripts, o prazo
+        // resolve; com scripts, o `setup` entra na primeira aba da worktree nova.
+        if self.state.scripts.is_empty() {
+            return;
+        }
+
+        self.setup_pendente = None;
+        self.dispatch(Event::RunSetup(id), cx);
+    }
+
+    /// Relê o resumo do git do worktree selecionado, numa thread.
+    fn carregar_resumo(&mut self) {
+        self.resumo_due = None;
+        let Some(path) = self
+            .state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(_, worktree)| worktree.path.clone())
+        else {
+            self.resumo = None;
+            return;
+        };
+
+        if self.resumo_thread.is_some() {
+            // A leitura anterior ainda não voltou: pede de novo no próximo tick.
+            self.resumo_due = Some(Instant::now() + RESUMO_TICK);
+            return;
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(resumo_do_disco(&path)).ok();
+        });
+        self.resumo_thread = Some(rx);
+    }
+
+    /// Recolhe o resumo que a thread terminou de ler.
+    fn receber_resumo(&mut self) {
+        let Some(rx) = &self.resumo_thread else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(resumo) => {
+                self.resumo_thread = None;
+                self.resumo = Some(resumo);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.resumo_thread = None,
+        }
+    }
+
+    /// Tick do inspetor: relê o resumo e grava a recência vencida.
+    fn refresh_inspetor(&mut self) {
+        let agora = Instant::now();
+        self.receber_resumo();
+        if self.resumo_due.is_some_and(|quando| quando <= agora)
+            && self.inspector == Some(Painel::Git)
+        {
+            self.carregar_resumo();
+            self.resumo_due = Some(agora + RESUMO_TICK);
+        }
+
+        if self.recencia_due.is_some_and(|quando| quando <= agora) {
+            self.recencia_due = None;
+            self.run(Command::SaveRecencia);
+        }
+    }
+
+    /// Repositório da worktree selecionada.
+    fn repo_selecionado(&self) -> Option<RepoId> {
+        self.state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.id)
+    }
+
+    /// Raiz do repositório da worktree selecionada.
+    fn raiz_do_repo_selecionado(&self) -> Option<PathBuf> {
+        self.state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.path.clone())
+    }
+
+    /// Linhas da seção `scripts` dos Ajustes: **só os globais** (`scripts.json` da config).
+    fn scripts_globais_da_tela(&self) -> Vec<crate::ui::settings::ScriptRow> {
+        let palette = *self.palette();
+        persistence::scripts::carregar_globais()
+            .map(|lido| lido.scripts)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|script| crate::ui::settings::ScriptRow {
+                id: script.id.clone(),
+                nome: script.nome.clone(),
+                tipo: script.tipo.nome(),
+                escopo: core_state::Escopo::Global.nome(),
+                cor: cor_do_tipo(script.tipo, &palette),
+            })
+            .collect()
+    }
+
+    /// Salva as preferências (o inspetor aberto, por exemplo).
+    fn salvar_settings(&mut self) {
+        if let Err(erro) = self.settings.save() {
+            crate::log_warn!("configuração não foi gravada: {erro}");
+        }
+    }
 }
 
 impl Drop for Root {
@@ -1967,6 +3830,7 @@ impl Drop for Root {
     fn drop(&mut self) {
         // Fechar antes do debounce vencer não pode perder a largura arrastada.
         self.save_sidebar_width();
+        self.save_inspector_width();
 
         if !self.pending_save || !self.estado_gravavel {
             return;
@@ -1993,6 +3857,14 @@ impl Render for Root {
             self.ultima_varredura = None;
         }
         self.janela_ativa = ativa;
+        self.ui_width = f32::from(window.bounds().size.width);
+        self.atender_pedido_de_scripts();
+
+        if self.pedido_abrir_repositorio {
+            self.pedido_abrir_repositorio = false;
+            self.pick_repository(window, cx);
+        }
+
         // A UI inteira é dimensionada em `rem` (text_sm, text_xs…): uma linha muda a escala.
         window.set_rem_size(px(self.settings.app_font_size));
         let palette = *self.palette();
@@ -2003,6 +3875,43 @@ impl Render for Root {
         if let Some(context) = self.context.clone() {
             props = props.with_context(context);
         }
+
+        // Botão de rodar comando: sem script, ele mesmo cria o primeiro.
+        let primario = self.comando_do_botao();
+        let rodando = self
+            .state
+            .scripts
+            .iter()
+            .any(|efetivo| self.aba_do_script(&efetivo.script.id).is_some());
+        let run_state = match &primario {
+            Some(efetivo) => RunButtonState::Rodar {
+                rotulo: efetivo.script.nome.clone(),
+                atalho: None,
+                rodando,
+            },
+            None => RunButtonState::Criar,
+        };
+        props.actions = Some(
+            run_button(
+                &palette,
+                run_state,
+                true,
+                {
+                    let weak = cx.weak_entity();
+                    move |_, _, cx| {
+                        weak.update(cx, |root, cx| root.rodar_primario(cx)).ok();
+                    }
+                },
+                {
+                    let weak = cx.weak_entity();
+                    move |_, _, cx| {
+                        weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
+                            .ok();
+                    }
+                },
+            )
+            .into_any_element(),
+        );
 
         let overlay_element = self.overlay_element(window, cx);
 
@@ -2036,6 +3945,11 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_copy_selection))
             .on_action(cx.listener(Self::on_paste_clipboard))
             .on_action(cx.listener(Self::on_jump_to_latest_unread))
+            .on_action(cx.listener(Self::on_palette))
+            .on_action(cx.listener(Self::on_palette_worktree))
+            .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_inspector_notifications))
+            .on_action(cx.listener(Self::on_inspector_git))
             .child(title_bar(
                 &palette,
                 props,
@@ -2108,9 +4022,166 @@ impl Root {
         }
 
         match self.overlay.as_ref()? {
+            Overlay::GerenciarScripts {
+                escopo,
+                itens,
+                form,
+                ..
+            } => {
+                let (titulo, vazio) = match escopo {
+                    EscopoDoModal::Repo => (
+                        "scripts deste repositório",
+                        "nenhum comando neste repositório",
+                    ),
+                    EscopoDoModal::Global => ("scripts globais", "nenhum comando global"),
+                };
+                let palette_tipos = *self.palette();
+                let linhas: Vec<crate::ui::script_manager::ItemDoGerenciador> = itens
+                    .iter()
+                    .map(|script| crate::ui::script_manager::ItemDoGerenciador {
+                        id: script.id.clone(),
+                        nome: script.nome.clone(),
+                        tipo: script.tipo.rotulo(),
+                        cor: cor_do_tipo(script.tipo, &palette_tipos),
+                    })
+                    .collect();
+
+                let props = form.as_ref().map(|form| ScriptDialogProps {
+                    nome: &form.nome,
+                    comando: &form.comando,
+                    tipo: form.tipo,
+                    campo: form.campo,
+                    erro: form.erro.as_deref(),
+                    confirmar: "salvar",
+                    cursor: self.blink_on,
+                    caret: self.caret,
+                });
+
+                let weak = cx.weak_entity();
+                Some(
+                    crate::ui::script_manager::script_manager(
+                        &palette,
+                        titulo,
+                        vazio,
+                        &linhas,
+                        props,
+                        move |action, _, cx| {
+                            weak.update(cx, |root, cx| root.on_gerenciar_action(action, cx))
+                                .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            Overlay::MenuDeScripts { left, top } => {
+                let scripts: Vec<ScriptNoMenu> = self
+                    .state
+                    .scripts
+                    .iter()
+                    .map(|efetivo| ScriptNoMenu {
+                        id: efetivo.script.id.clone(),
+                        nome: efetivo.script.nome.clone(),
+                        cor: cor_do_tipo(efetivo.script.tipo, &palette),
+                        aba: self.aba_do_script(&efetivo.script.id),
+                        global: efetivo.escopo == core_state::Escopo::Global,
+                    })
+                    .collect();
+
+                let weak = cx.weak_entity();
+                Some(
+                    menu_de_scripts(
+                        &palette,
+                        *left,
+                        *top,
+                        &scripts,
+                        move |action, window, cx| {
+                            weak.update(cx, |root, cx| {
+                                root.on_script_menu_action(action, window, cx)
+                            })
+                            .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
+            Overlay::NovoScript {
+                nome,
+                comando,
+                tipo,
+                campo,
+                erro,
+            } => {
+                let weak = cx.weak_entity();
+                Some(
+                    script_dialog(
+                        &palette,
+                        ScriptDialogProps {
+                            nome,
+                            comando,
+                            tipo: *tipo,
+                            campo: *campo,
+                            erro: erro.as_deref(),
+                            confirmar: "adicionar",
+                            cursor: self.blink_on,
+                            caret: self.caret,
+                        },
+                        std::rc::Rc::new(move |action, _, cx| {
+                            weak.update(cx, |root, cx| root.on_script_dialog_action(action, cx))
+                                .ok();
+                        }),
+                    )
+                    .into_any_element(),
+                )
+            }
+            Overlay::Paleta {
+                consulta,
+                selecao,
+                categoria,
+            } => {
+                let itens = self.itens_da_paleta();
+                let visiveis = self.paleta_visiveis(consulta, *categoria);
+                let linhas: Vec<LinhaDaPaleta> = visiveis
+                    .iter()
+                    .take(theme::PALETTE_MAX_ITENS)
+                    .map(|indice| {
+                        let item = &itens[*indice].item;
+                        LinhaDaPaleta {
+                            titulo: item.titulo.clone(),
+                            subtitulo: item.subtitulo.clone(),
+                            atalho: item.atalho.clone(),
+                            habilitada: item.habilitada,
+                        }
+                    })
+                    .collect();
+
+                let weak = cx.weak_entity();
+                Some(
+                    palette_ui(
+                        &palette,
+                        consulta,
+                        &linhas,
+                        Some(*selecao),
+                        self.blink_on,
+                        {
+                            let weak = weak.clone();
+                            move |action, _, cx| {
+                                weak.update(cx, |root, cx| match action {
+                                    PaletteAction::Executar(indice) => {
+                                        root.executar_paleta(indice, cx)
+                                    }
+                                    PaletteAction::Fechar => root.close_overlay(cx),
+                                })
+                                .ok();
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
             Overlay::Menu => {
                 let weak = cx.weak_entity();
                 let sidebar_visible = self.sidebar_visible;
+
                 Some(
                     menu(
                         &palette,
@@ -2440,13 +4511,25 @@ impl Root {
         };
 
         // Fechar no meio da captura não pode deixar o app sem atalho nenhum.
-        let capturing = matches!(
-            overlay,
+        let (capturing, editando_caminho) = match overlay {
             Overlay::Settings {
-                capturing: Some(_),
+                capturing,
+                editing_path,
                 ..
-            }
-        );
+            } => (capturing.is_some(), *editing_path),
+            _ => (false, false),
+        };
+
+        // Sair com um campo em edição grava o que foi digitado: fechar sem Enter não pode jogar
+        // fora o caminho ou o comando do gerenciador.
+        if self.editing_manager {
+            self.editing_manager = false;
+            self.commit_manager();
+        }
+        if editando_caminho {
+            self.commit_default_path(cx);
+        }
+
         self.overlay = None;
         if capturing {
             keymap::apply(cx, &self.settings.shortcuts);
@@ -2519,6 +4602,8 @@ impl Root {
                 self.sidebar_visible = !self.sidebar_visible;
                 self.close_overlay(cx);
             }
+            MenuAction::Palette => self.abrir_paleta(None, cx),
+            MenuAction::Notificacoes => self.alternar_inspetor(Painel::Notificacoes, cx),
             MenuAction::Close => self.close_overlay(cx),
         }
     }
@@ -2574,7 +4659,96 @@ impl Root {
     fn on_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
         match action {
             SettingsAction::Back => self.close_overlay(cx),
+            SettingsAction::AlternarChave(chave) => {
+                match chave {
+                    crate::ui::settings::ChaveDeAgente::Presenca => {
+                        self.settings.agent_presence_badges = !self.settings.agent_presence_badges;
+                    }
+                    crate::ui::settings::ChaveDeAgente::Notificacoes => {
+                        self.settings.in_app_notifications = !self.settings.in_app_notifications;
+                    }
+                    crate::ui::settings::ChaveDeAgente::SilenciarFocada => {
+                        self.settings.mute_notifications_for_active_surface =
+                            !self.settings.mute_notifications_for_active_surface;
+                    }
+                    crate::ui::settings::ChaveDeAgente::Rico => {
+                        self.settings.rich_agent_notifications =
+                            !self.settings.rich_agent_notifications;
+                    }
+                }
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::Retencao(limite) => {
+                self.settings.notification_retention = limite;
+                self.state
+                    .notificacoes
+                    .definir_limite((limite > 0).then_some(limite));
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::GerenciarScriptsGlobais => self.abrir_gerenciador_global(cx),
+            SettingsAction::EditarScriptGlobal(id) => {
+                let itens = self.scripts_do_escopo(EscopoDoModal::Global);
+                let form = itens
+                    .iter()
+                    .find(|item| item.id == id)
+                    .map(|script| FormDoScript {
+                        id: Some(script.id.clone()),
+                        nome: script.nome.clone(),
+                        comando: script.comando.clone(),
+                        tipo: script.tipo,
+                        campo: CampoDoScript::Nome,
+                        erro: None,
+                    });
+                if form.is_some() {
+                    self.overlay = Some(overlay_gerenciador(
+                        EscopoDoModal::Global,
+                        itens,
+                        form,
+                        true,
+                    ));
+                }
+                cx.notify();
+            }
+            SettingsAction::RemoverScriptGlobal(id) => {
+                if let Some(caminho) = persistence::scripts::caminho_global()
+                    && let Err(erro) = persistence::scripts::remover(&caminho, &id)
+                {
+                    self.state.last_error = Some(format!("scripts: {erro}"));
+                }
+                self.recarregar_scripts(cx);
+                cx.notify();
+            }
+            SettingsAction::CriarScriptsExemplo => {
+                if let Some(raiz) = self.raiz_do_repo_selecionado() {
+                    match persistence::scripts::salvar(&raiz, &[]) {
+                        Ok(()) => {
+                            let caminho = persistence::scripts::caminho_do_repo(&raiz);
+                            let exemplo = persistence::scripts::exemplo();
+                            if let Err(erro) = persistence::arquivo::escrever(&caminho, &exemplo) {
+                                self.state.last_error = Some(format!("scripts: {erro}"));
+                            } else if let Some(repo) = self.repo_selecionado() {
+                                let eventos = self.run(Command::LoadScripts {
+                                    repository: repo,
+                                    raiz,
+                                });
+                                self.dispatch_many(eventos, cx);
+                            }
+                        }
+                        Err(erro) => {
+                            self.state.last_error = Some(format!("scripts: {erro}"));
+                        }
+                    }
+                }
+                cx.notify();
+            }
             SettingsAction::Section(section) => {
+                // Trocar de seção também grava o que estava sendo digitado.
+                if self.editing_manager {
+                    self.editing_manager = false;
+                    self.commit_manager();
+                }
                 self.overlay = Some(Overlay::Settings {
                     section,
                     editing_path: false,
@@ -2604,6 +4778,17 @@ impl Root {
             SettingsAction::AppFontDelta(delta) => {
                 self.settings
                     .set_app_font_size(self.settings.app_font_size + delta);
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::FocusManager => {
+                self.editing_manager = true;
+                cx.notify();
+            }
+            SettingsAction::ManagerPadrao => {
+                self.settings.file_manager = None;
+                self.manager_draft.clear();
+                self.editing_manager = false;
                 self.save_settings();
                 cx.notify();
             }
@@ -2692,6 +4877,10 @@ impl Root {
                 app_font_size: self.settings.app_font_size,
                 default_path: &self.path_draft,
                 editing_path: editing,
+                file_manager: &self.manager_draft,
+                editing_manager: self.editing_manager,
+                cursor: self.blink_on,
+                caret: self.caret,
                 show_fps: self.settings.show_fps,
                 log_filter: self.log_filter,
                 logs: &self.logs_snapshot(),
@@ -2699,6 +4888,18 @@ impl Root {
                 shortcuts: &self.settings.shortcuts,
                 capturing,
                 agentes: &self.agentes,
+                agent_presence_badges: self.settings.agent_presence_badges,
+                in_app_notifications: self.settings.in_app_notifications,
+                mute_notifications_for_active_surface: self
+                    .settings
+                    .mute_notifications_for_active_surface,
+                rich_agent_notifications: self.settings.rich_agent_notifications,
+                notification_retention: self.settings.notification_retention,
+                scripts: &self.scripts_globais_da_tela(),
+                scripts_globais_path: persistence::scripts::caminho_global().map_or_else(
+                    || "sem diretório de configuração".to_owned(),
+                    |caminho| caminho.display().to_string(),
+                ),
             },
             move |action, _, cx| {
                 weak.update(cx, |root, cx| root.on_settings_action(action, cx))
@@ -2706,6 +4907,13 @@ impl Root {
             },
         )
         .into_any_element()
+    }
+
+    /// Grava o comando do gerenciador digitado (vazio = padrão do sistema).
+    fn commit_manager(&mut self) {
+        let comando = self.manager_draft.trim().to_owned();
+        self.settings.file_manager = (!comando.is_empty()).then_some(comando);
+        self.save_settings();
     }
 
     /// Grava o caminho padrão digitado (vazio = home) e sai da edição.
@@ -2812,6 +5020,9 @@ impl Root {
 
         let directory = branch.replace('/', "-");
         let path = worktrees_base_directory().join(&repo.name).join(directory);
+        // O `setup` do repositório roda na primeira aba da worktree nova (`03` §4.1); a worktree
+        // ainda não existe no estado, então o `setup` espera ela aparecer.
+        self.setup_pendente = Some((path.clone(), Instant::now() + SETUP_PRAZO));
 
         self.dispatch(
             Event::CreateWorktree {
@@ -2847,7 +5058,101 @@ impl Root {
         }
 
         let layout = self.state.layout.clone();
-        row.child(self.layout_element(&layout, cx))
+        row = row.child(self.layout_element(&layout, cx));
+
+        if let Some(painel) = self.inspector {
+            let linhas: Vec<NotificacaoLinha> = self
+                .state
+                .notificacoes
+                .itens()
+                .iter()
+                .filter(|notificacao| !self.inspector_filtro.so_nao_lidas || !notificacao.lida)
+                .filter(|notificacao| {
+                    !self.inspector_filtro.so_worktree
+                        || notificacao.worktree.is_some()
+                            && notificacao.worktree == self.state.selected_worktree
+                })
+                .map(|notificacao| NotificacaoLinha {
+                    id: notificacao.id,
+                    titulo: notificacao.titulo.clone(),
+                    corpo: notificacao.corpo.clone(),
+                    quando: hora_relativa(notificacao.quando),
+                    lida: notificacao.lida,
+                })
+                .collect();
+
+            let weak = cx.weak_entity();
+            row = row.child(
+                div()
+                    .flex_none()
+                    .w(px(theme::DIVIDER))
+                    .h_full()
+                    .bg(rgb(palette.border))
+                    .cursor_col_resize()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.inspector_drag = Some(event.position.x);
+                            cx.notify();
+                        }),
+                    ),
+            );
+
+            let inspetor = inspector(
+                &palette,
+                self.inspector_width,
+                painel,
+                self.inspector_filtro,
+                &linhas,
+                self.resumo.as_ref(),
+                move |action, window, cx| {
+                    weak.update(cx, |root, cx| match action {
+                        InspectorAction::Aba(painel) => root.alternar_inspetor(painel, cx),
+                        InspectorAction::Fechar => {
+                            root.inspector = None;
+                            root.settings.inspector = InspectorPref::Nenhum;
+                            root.salvar_settings();
+                            cx.notify();
+                        }
+                        InspectorAction::SoEsteWorktree(ligado) => {
+                            root.inspector_filtro.so_worktree = ligado;
+                            cx.notify();
+                        }
+                        InspectorAction::SoNaoLidas(ligado) => {
+                            root.inspector_filtro.so_nao_lidas = ligado;
+                            cx.notify();
+                        }
+                        InspectorAction::Abrir(id) => {
+                            root.dispatch(Event::AbrirNotificacao(id), cx)
+                        }
+                        InspectorAction::MarcarLida(id) => {
+                            root.dispatch(Event::MarcarNotificacaoLida(id), cx);
+                        }
+                        InspectorAction::Remover(id) => {
+                            root.dispatch(Event::RemoverNotificacao(id), cx);
+                        }
+                        InspectorAction::MarcarTodas => {
+                            let worktree = root
+                                .inspector_filtro
+                                .so_worktree
+                                .then_some(root.state.selected_worktree)
+                                .flatten();
+                            root.dispatch(Event::MarcarNotificacoesLidas { worktree }, cx);
+                        }
+                        InspectorAction::Atualizar => {
+                            root.resumo_due = Some(Instant::now());
+                            root.carregar_resumo();
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                    let _ = window;
+                },
+            );
+            row = row.child(inspetor);
+        }
+
+        row
     }
 
     fn sidebar_element(&self, cx: &Context<Self>) -> AnyElement {
@@ -3101,23 +5406,64 @@ impl Root {
 
     /// Abre o seletor de diretórios e adiciona o que for escolhido.
     fn pick_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: true,
-            prompt: Some("abrir repositório".into()),
-        });
+        // O seletor abre na pasta do projeto em foco: o `prompt_for_paths` do GPUI não expõe
+        // `current_folder`, então o pedido vai direto ao portal (mesmo `ashpd` que ele usa).
+        let inicio = self
+            .state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.path.clone())
+            .or_else(|| self.settings.default_path.clone())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
 
         cx.spawn_in(window, async move |this: WeakEntity<Root>, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
+            let pedido = ashpd::desktop::file_chooser::OpenFileRequest::default()
+                .title("abrir repositório")
+                .accept_label("abrir")
+                .multiple(true)
+                .directory(true);
+
+            let pedido = match &inicio {
+                Some(inicio) => match pedido.current_folder(inicio.as_path()) {
+                    Ok(pedido) => pedido,
+                    Err(erro) => {
+                        crate::log_warn!("pasta inicial inválida ({erro}); abrindo no padrão");
+                        ashpd::desktop::file_chooser::OpenFileRequest::default()
+                            .title("abrir repositório")
+                            .accept_label("abrir")
+                            .multiple(true)
+                            .directory(true)
+                    }
+                },
+                None => pedido,
+            };
+
+            let paths = match pedido.send().await {
+                Ok(pedido) => match pedido.response() {
+                    Ok(resposta) => resposta
+                        .uris()
+                        .iter()
+                        .filter_map(|uri| uri.to_file_path().ok())
+                        .collect::<Vec<_>>(),
+                    Err(_) => Vec::new(),
+                },
+                Err(erro) => {
+                    crate::log_warn!("seletor de pasta não abriu: {erro}");
+                    Vec::new()
+                }
+            };
+
+            if paths.is_empty() {
+                return;
+            }
+
+            this.update_in(cx, |root, _, cx| {
                 for path in paths {
                     let kind = classify(&path);
-                    this.update_in(cx, |root, _, cx| {
-                        root.dispatch(Event::OpenRepository { path, kind }, cx);
-                    })
-                    .ok();
+                    root.dispatch(Event::OpenRepository { path, kind }, cx);
                 }
-            }
+            })
+            .ok();
         })
         .detach();
     }
@@ -3619,6 +5965,33 @@ impl Root {
         cx.notify();
     }
 
+    /// Texto colado pronto para um campo de uma linha.
+    ///
+    /// Quebra de linha no meio viraria comando truncado e o `\t` quebraria o JSON do script: os dois
+    /// viram espaço.
+    #[must_use]
+    fn normalizar_colagem(texto: &str) -> Option<String> {
+        let texto = texto.replace(['\n', '\r', '\t'], " ");
+        let texto = texto.trim().to_owned();
+        (!texto.is_empty()).then_some(texto)
+    }
+
+    /// Texto da área de transferência, quando é uma colagem (Ctrl+V) e o campo aceita.
+    ///
+    /// Os campos de texto do app são `String` + teclado: sem isto, `Ctrl+V` não faz nada e o nome
+    /// do comando (que costuma vir copiado de outro lugar) teria de ser digitado à mão.
+    fn colagem(keystroke: &gpui::Keystroke, cx: &mut Context<Self>) -> Option<String> {
+        let colando = keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+            && keystroke.key.eq_ignore_ascii_case("v");
+        if !colando {
+            return None;
+        }
+
+        let texto = cx.read_from_clipboard().and_then(|item| item.text())?;
+        Self::normalizar_colagem(&texto)
+    }
+
     /// Se o clique/arrasto deixou uma seleção de mais de uma célula.
     fn has_selection(&self) -> bool {
         self.selection
@@ -4034,6 +6407,57 @@ mod tests {
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }
+    }
+
+    #[test]
+    fn colagem_vira_uma_linha() {
+        assert_eq!(
+            super::Root::normalizar_colagem("cargo build\ncargo test\t"),
+            Some("cargo build cargo test".to_owned())
+        );
+        assert_eq!(super::Root::normalizar_colagem("   "), None);
+    }
+
+    #[test]
+    fn label_do_atalho_fica_legivel() {
+        let shortcuts = crate::keymap::Shortcuts::default();
+
+        assert_eq!(
+            crate::keymap::label(&shortcuts, crate::keymap::Shortcut::Palette),
+            "Ctrl+Alt+P"
+        );
+        assert_eq!(
+            crate::keymap::label(&shortcuts, crate::keymap::Shortcut::NextPane),
+            "Ctrl+Alt+→"
+        );
+        assert_eq!(
+            crate::keymap::label(&shortcuts, crate::keymap::Shortcut::NextTab),
+            "Ctrl+Alt+PageDown"
+        );
+    }
+
+    #[test]
+    fn item_desabilitado_carrega_o_motivo() {
+        let item = super::item(
+            "apagar-worktree",
+            "apagar worktree…",
+            None,
+            None,
+            core_state::paleta::Categoria::Worktree,
+            false,
+            "nenhuma worktree selecionada",
+            super::Acao::Nada,
+        );
+
+        assert!(!item.item.habilitada);
+        assert_eq!(
+            item.item.subtitulo.as_deref(),
+            Some("nenhuma worktree selecionada")
+        );
+        assert!(
+            matches!(item.acao, super::Acao::Nada),
+            "desabilitado não executa"
+        );
     }
 
     #[test]

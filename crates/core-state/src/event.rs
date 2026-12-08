@@ -10,6 +10,7 @@ use crate::{
     layout::{Axis, Direction, Layout, Restauracao, Tab},
     notificacoes::{Fonte, Notificacao, osc9_e_conemu},
     repo::{RepoKind, Repository, Worktree, WorktreeEntry},
+    script::{self, Efetivo},
 };
 
 /// Tudo o que pode acontecer com o estado. Cada mutação é um evento nomeado com payload
@@ -181,6 +182,19 @@ pub enum Event {
     IrParaNaoLida,
     /// Vai para a superfície de uma notificação (clique no popover).
     AbrirNotificacao(u64),
+    /// Marca uma notificação como lida (linha do inspetor).
+    MarcarNotificacaoLida(u64),
+    /// Scripts efetivos do repositório da worktree ativa (`03` §4.1).
+    ScriptsLoaded {
+        /// Repositório consultado.
+        repository: RepoId,
+        /// Lista já mesclada (repo + globais).
+        scripts: Vec<Efetivo>,
+    },
+    /// Roda um script da worktree ativa numa aba própria.
+    RunScript(String),
+    /// Roda o `setup` do repositório ao criar uma worktree (`03` §4.1).
+    RunSetup(WorktreeId),
 }
 
 /// Aplica um evento e devolve os comandos de I/O a executar.
@@ -198,6 +212,8 @@ pub fn update(state: &mut State, event: Event) -> Vec<Command> {
 }
 
 fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
+    let mut commands = Vec::new();
+
     match event {
         Event::NewTab(pane) => {
             let next_number = state
@@ -290,10 +306,16 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         Event::OpenRepository { path, kind } => {
             // Abrir o mesmo caminho de novo é idempotente: só relê as worktrees.
             if let Some(existing) = state.repositories.iter().find(|repo| repo.path == path) {
-                return vec![Command::LoadWorktrees {
-                    repository: existing.id,
-                    path,
-                }];
+                return vec![
+                    Command::LoadWorktrees {
+                        repository: existing.id,
+                        path,
+                    },
+                    Command::LoadScripts {
+                        repository: existing.id,
+                        raiz: existing.path.clone(),
+                    },
+                ];
             }
 
             let id = RepoId::new(state.next_id());
@@ -306,10 +328,16 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 collapsed: false,
             });
 
-            return vec![Command::LoadWorktrees {
-                repository: id,
-                path,
-            }];
+            return vec![
+                Command::LoadWorktrees {
+                    repository: id,
+                    path: path.clone(),
+                },
+                Command::LoadScripts {
+                    repository: id,
+                    raiz: path,
+                },
+            ];
         }
         Event::WorktreesLoaded {
             repository,
@@ -391,6 +419,22 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                     .map(|worktree| worktree.id)
             {
                 state.select_worktree(first);
+            }
+
+            // A worktree na tela pode ser deste repositório: os comandos do botão `Run` são os
+            // dela (`03` §4.1). Sem isso o botão ficaria com a lista de outro projeto.
+            let selecionada_aqui = state.selected_worktree.is_some_and(|id| {
+                state.repositories[index]
+                    .worktrees
+                    .iter()
+                    .any(|worktree| worktree.id == id)
+            });
+            if selecionada_aqui {
+                let repo = &state.repositories[index];
+                commands.push(Command::LoadScripts {
+                    repository: repo.id,
+                    raiz: repo.path.clone(),
+                });
             }
         }
         Event::TogglePin(id) => {
@@ -475,6 +519,49 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         Event::WorktreeDeleteFailed(message) => {
             state.last_error = Some(message);
         }
+        Event::MarcarNotificacaoLida(id) => {
+            state.notificacoes.marcar_lida(id);
+        }
+        Event::ScriptsLoaded {
+            repository,
+            scripts,
+        } => {
+            // Só vale a lista do repositório da worktree na tela: a leitura de outro repo pode
+            // chegar depois e não pode roubar o menu.
+            let da_ativa = state.selected_worktree.is_some_and(|id| {
+                state
+                    .repositories
+                    .iter()
+                    .any(|repo| repo.id == repository && repo.worktrees.iter().any(|w| w.id == id))
+            });
+
+            if da_ativa {
+                state.scripts = scripts;
+            }
+        }
+        Event::RunScript(id) => {
+            let Some(efetivo) = state
+                .scripts
+                .iter()
+                .find(|efetivo| efetivo.script.id == id)
+                .cloned()
+            else {
+                return Vec::new();
+            };
+
+            return rodar_script(state, efetivo);
+        }
+        Event::RunSetup(worktree) => {
+            if state.selected_worktree != Some(worktree) {
+                return Vec::new();
+            }
+
+            let Some(efetivo) = script::setup(&state.scripts).cloned() else {
+                return Vec::new();
+            };
+
+            return rodar_script(state, efetivo);
+        }
         Event::RemoveRepository(id) => {
             remove_repository(state, id);
         }
@@ -496,7 +583,21 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 .any(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id));
 
             if exists {
+                // Scripts são do repositório da worktree nova: a lista antiga não pode sobreviver.
+                if state.selected_worktree != Some(id) {
+                    state.scripts.clear();
+                }
                 state.select_worktree(id);
+                if let Some(repo) = state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id))
+                {
+                    commands.push(Command::LoadScripts {
+                        repository: repo.id,
+                        raiz: repo.path.clone(),
+                    });
+                }
                 para_cada_aba(&mut state.layout, &mut |tab| {
                     agente::reconhecer(tab.agents.iter_mut());
                 });
@@ -741,7 +842,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         }
     }
 
-    Vec::new()
+    commands
 }
 
 /// Notificação numa superfície, com a worktree resolvida na hora do evento.
@@ -818,6 +919,28 @@ fn tab_mut(state: &mut State, id: TabId) -> Option<&mut Tab> {
     }
 
     None
+}
+
+/// Cria a aba do script no painel focado e devolve o comando que sobe a PTY.
+fn rodar_script(state: &mut State, efetivo: Efetivo) -> Vec<Command> {
+    let Some(focused) = state.focused else {
+        return Vec::new();
+    };
+
+    let tab = state.new_tab(efetivo.script.nome.clone());
+    let id = tab.id;
+    if let Some(pane) = state.layout.pane_mut(focused) {
+        pane.push(tab);
+        state.focused = Some(pane.id);
+    } else {
+        return Vec::new();
+    }
+
+    vec![Command::RunScript {
+        tab: id,
+        script: efetivo.script,
+        escopo: efetivo.escopo,
+    }]
 }
 
 /// A superfície foi para a tela (aba escolhida, painel focado, worktree selecionada): o que ela
@@ -927,7 +1050,10 @@ fn assinar_layout(layout: &crate::layout::Layout, hasher: &mut impl std::hash::H
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bucket, Layout, Pane, Restauracao, Tab};
+    use crate::{
+        Bucket, Layout, Pane, Restauracao, Tab,
+        script::{Escopo, Script},
+    };
 
     fn first_pane(state: &State) -> PaneId {
         state.layout.panes()[0].id
@@ -1057,6 +1183,252 @@ mod tests {
         assert_eq!(state.focused, Some(segundo));
     }
 
+    /// Estado com um repositório git carregado e a lista de scripts já recebida.
+    fn com_scripts(scripts: Vec<(Script, Escopo)>) -> (State, RepoId) {
+        let mut state = State::new();
+        let path = PathBuf::from("/tmp/api");
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: path.clone(),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            outro => panic!("esperava LoadWorktrees, veio {outro:?}"),
+        };
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![WorktreeEntry {
+                    path,
+                    name: "api".to_owned(),
+                    branch: Some("main".to_owned()),
+                    is_main: true,
+                }],
+            },
+        );
+
+        let efetivos = scripts
+            .into_iter()
+            .map(|(script, escopo)| Efetivo { script, escopo })
+            .collect();
+        update(
+            &mut state,
+            Event::ScriptsLoaded {
+                repository,
+                scripts: efetivos,
+            },
+        );
+
+        (state, repository)
+    }
+
+    fn script_de(id: &str, tipo: crate::script::TipoScript) -> Script {
+        Script {
+            id: id.to_owned(),
+            nome: format!("{id}!").to_owned(),
+            tipo,
+            comando: "cargo test".to_owned(),
+        }
+    }
+
+    #[test]
+    fn run_script_cria_aba_com_o_nome_e_devolve_o_comando() {
+        let (mut state, _) = com_scripts(vec![(
+            script_de("test", crate::script::TipoScript::Test),
+            Escopo::Repo,
+        )]);
+        let pane = first_pane(&state);
+        let antes = state.layout.pane(pane).map_or(0, |pane| pane.tabs.len());
+
+        let commands = update(&mut state, Event::RunScript("test".to_owned()));
+
+        assert_eq!(
+            state.layout.pane(pane).map(|pane| pane.tabs.len()),
+            Some(antes + 1)
+        );
+        assert_eq!(
+            state
+                .layout
+                .pane(pane)
+                .and_then(|pane| pane.selected_tab())
+                .map(|tab| tab.title.as_str()),
+            Some("test!")
+        );
+        match &commands[0] {
+            Command::RunScript {
+                tab,
+                script,
+                escopo,
+            } => {
+                assert_eq!(
+                    *tab,
+                    state.layout.pane(pane).expect("painel").tabs[antes].id
+                );
+                assert_eq!(script.id, "test");
+                assert_eq!(*escopo, Escopo::Repo);
+            }
+            outro => panic!("esperava RunScript, veio {outro:?}"),
+        }
+    }
+
+    #[test]
+    fn run_script_desconhecido_nao_cria_aba() {
+        let (mut state, _) = com_scripts(Vec::new());
+        let antes = state
+            .layout
+            .pane(first_pane(&state))
+            .map_or(0, |p| p.tabs.len());
+
+        let commands = update(&mut state, Event::RunScript("nao-existe".to_owned()));
+
+        assert!(commands.is_empty());
+        assert_eq!(
+            state
+                .layout
+                .pane(first_pane(&state))
+                .map_or(0, |p| p.tabs.len()),
+            antes
+        );
+    }
+
+    #[test]
+    fn run_setup_sem_script_de_preparacao_nao_cria_aba() {
+        let (mut state, _) = com_scripts(vec![(
+            script_de("run", crate::script::TipoScript::Run),
+            Escopo::Repo,
+        )]);
+        let worktree = state.selected_worktree.expect("worktree selecionada");
+        let antes = state
+            .layout
+            .pane(first_pane(&state))
+            .map_or(0, |p| p.tabs.len());
+
+        let commands = update(&mut state, Event::RunSetup(worktree));
+
+        assert!(commands.is_empty(), "sem `setup` configurado não há aba");
+        assert_eq!(
+            state
+                .layout
+                .pane(first_pane(&state))
+                .map_or(0, |p| p.tabs.len()),
+            antes
+        );
+    }
+
+    #[test]
+    fn run_setup_roda_o_script_de_preparacao() {
+        let (mut state, _) = com_scripts(vec![(
+            script_de("setup", crate::script::TipoScript::Setup),
+            Escopo::Repo,
+        )]);
+        let worktree = state.selected_worktree.expect("worktree selecionada");
+
+        let commands = update(&mut state, Event::RunSetup(worktree));
+
+        assert!(matches!(commands[0], Command::RunScript { .. }));
+    }
+
+    #[test]
+    fn scripts_de_outro_repositorio_nao_roubam_o_menu() {
+        let (mut state, _) = com_scripts(vec![(
+            script_de("run", crate::script::TipoScript::Run),
+            Escopo::Repo,
+        )]);
+        let outro = RepoId::new(99);
+
+        update(
+            &mut state,
+            Event::ScriptsLoaded {
+                repository: outro,
+                scripts: vec![Efetivo {
+                    script: script_de("lint", crate::script::TipoScript::Lint),
+                    escopo: Escopo::Global,
+                }],
+            },
+        );
+
+        assert_eq!(state.scripts.len(), 1);
+        assert_eq!(state.scripts[0].script.id, "run");
+    }
+
+    #[test]
+    fn trocar_de_worktree_limpa_os_scripts_ate_recarregar() {
+        let (mut state, repository) = com_scripts(vec![(
+            script_de("run", crate::script::TipoScript::Run),
+            Escopo::Repo,
+        )]);
+        let outra = PathBuf::from("/tmp/api-outra");
+        update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![
+                    WorktreeEntry {
+                        path: PathBuf::from("/tmp/api"),
+                        name: "api".to_owned(),
+                        branch: Some("main".to_owned()),
+                        is_main: true,
+                    },
+                    WorktreeEntry {
+                        path: outra.clone(),
+                        name: "api-outra".to_owned(),
+                        branch: Some("outra".to_owned()),
+                        is_main: false,
+                    },
+                ],
+            },
+        );
+        let nova = state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == outra)
+            .map(|worktree| worktree.id)
+            .expect("worktree nova");
+
+        let commands = update(&mut state, Event::SelectWorktree(nova));
+
+        assert!(
+            state.scripts.is_empty(),
+            "a lista antiga não sobrevive à troca"
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|c| matches!(c, Command::LoadScripts { .. }))
+        );
+    }
+
+    #[test]
+    fn marcar_notificacao_lida_marca_uma_so() {
+        let (mut state, _) = com_scripts(Vec::new());
+        let tab = state.layout.pane(first_pane(&state)).expect("painel").tabs[0].id;
+        let agora = Instant::now();
+        for titulo in ["primeira", "segunda"] {
+            update(
+                &mut state,
+                Event::Notificar {
+                    tab,
+                    titulo: titulo.to_owned(),
+                    corpo: String::new(),
+                    fonte: Fonte::Sino,
+                    silenciar: false,
+                    agora,
+                },
+            );
+        }
+
+        let alvo = state.notificacoes.itens()[0].id;
+        update(&mut state, Event::MarcarNotificacaoLida(alvo));
+
+        assert!(state.notificacoes.itens()[0].lida);
+        assert!(!state.notificacoes.itens()[1].lida);
+    }
+
     #[test]
     fn abrir_repositorio_emite_comando_de_leitura() {
         let mut state = State::new();
@@ -1071,8 +1443,9 @@ mod tests {
 
         assert_eq!(state.repositories.len(), 1);
         assert_eq!(state.repositories[0].name, "api");
-        assert_eq!(commands.len(), 1);
         assert!(matches!(commands[0], Command::LoadWorktrees { .. }));
+        // O repo novo também tem scripts a ler (o arquivo pode nem existir).
+        assert!(matches!(commands[1], Command::LoadScripts { .. }));
     }
 
     #[test]
@@ -1096,7 +1469,44 @@ mod tests {
         );
 
         assert_eq!(state.repositories.len(), 1);
-        assert_eq!(commands.len(), 1);
+        assert!(matches!(commands[0], Command::LoadWorktrees { .. }));
+        assert!(matches!(commands[1], Command::LoadScripts { .. }));
+    }
+
+    #[test]
+    fn worktrees_carregadas_pedem_os_scripts_do_repositorio() {
+        let mut state = State::new();
+        let commands = update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/api"),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            outro => panic!("esperava LoadWorktrees, veio {outro:?}"),
+        };
+
+        let commands = update(
+            &mut state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![WorktreeEntry {
+                    path: PathBuf::from("/tmp/api"),
+                    name: "api".to_owned(),
+                    branch: Some("main".to_owned()),
+                    is_main: true,
+                }],
+            },
+        );
+
+        // Botão `Run` de cada projeto mostra os comandos do repositório da worktree na tela.
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, Command::LoadScripts { repository: id, .. } if *id == repository))
+        );
     }
 
     #[test]

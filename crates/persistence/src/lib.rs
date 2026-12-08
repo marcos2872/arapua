@@ -7,7 +7,9 @@ pub mod agentes;
 pub mod arquivo;
 pub mod caminhos;
 pub mod estado;
+pub mod recencia;
 pub mod rotas;
+pub mod scripts;
 
 pub use agentes::{Agentes, Integracao};
 pub use arquivo::{Documento, Leitura, VERSAO_ESTADO, escrever, escrever_json, ler, rotacionar};

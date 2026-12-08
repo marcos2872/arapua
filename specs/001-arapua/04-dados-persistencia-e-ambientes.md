@@ -28,12 +28,18 @@ Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
 | `routes.json` | `{ "local": ["/path/..."], "remote": ["user@host:22/srv/x"] }` | o app |
 | `repos.json` | `{ "<repo-id>": RepositorySettings }` — fallback para repos sem `arapua.json` (notadamente remotos) | o app |
 | `agents.json` | `{ "agents": [ { "agent": "claude", "path": null }, … ] }` — integrações instaladas (padrão ou pasta custom) | o app |
+| `scripts.json` | `{ "scripts": [ { "id": "run", "nome": "build", "tipo": "run", "comando": "cargo build" }, … ] }` — scripts **globais** (`03` §4.1) | usuário (o app só cria o exemplo) |
+| `palette.json` | `{ "recent": ["dividir-direita", …] }` — recência da command palette, teto de 40 | o app (debounce de 2 s) |
 | `config.ghostty` | config do Ghostty específica do arapua (opcional, criada pelo usuário) | usuário (o app abre) |
 | `.relocated` | marcador de que a migração de `~/.arapua` foi concluída | migrador |
 
 ### 1.2 Por repositório
 
-`<raiz-do-repo>/arapua.json` — `RepositorySettings` (scripts, open action, base ref,
+`<raiz-do-repo>/.arapua/scripts.json` — scripts **do repositório** (`03` §4.1), no lugar do
+`arapua.json` da visão completa: é o arquivo que a fase 7 entregou, versionável junto do código. O
+repo sobrepõe o global de mesmo `id`; arquivo ausente é "não configurado" (não é lista vazia).
+
+`<raiz-do-repo>/arapua.json` — `RepositorySettings` (open action, base ref,
 flags de cópia, forge, estratégia de merge). É a config que o usuário pode commitar.
 
 `<raiz-do-repo>/arapuaignore` — filtro de exclusão **da cópia de arquivos na criação de

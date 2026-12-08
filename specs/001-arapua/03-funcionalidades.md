@@ -237,6 +237,30 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 - Um worktree com script rodando sobe para a seção Active e mostra um ponto colorido na
   linha.
 
+> **Neste clone (fase 7)**: o botão fica no **canto direito da barra de título** e carrega os
+> comandos do repositório da **worktree em foco** (relidos ao trocar de worktree e ao abrir a lista).
+> Clique esquerdo roda o comando **do projeto**: o primeiro `run` do repositório, senão o primeiro
+> comando do repositório; sem nenhum comando local, abre o modal de adicionar (o rótulo é
+> `+ criar comando` e é isso que o clique faz). Global **não** roda pelo clique esquerdo — ele
+> aparece na lista do clique direito, junto com os locais (`deste repositório` / `globais`), seguida
+> de `adicionar comando…` e `gerenciar scripts…`. O gerenciar abre um modal com todos os comandos
+> **locais** para editar (nome, comando, tipo) ou remover, mais o adicionar. Comando criado pelo
+> botão é **sempre do repositório** — o modal nem oferece escopo; global só em Configurações →
+> scripts, que é uma lista editável dos globais (editar/remover/adicionar). O **menu principal não
+> lista scripts** — a lista mora no botão, para não ter duas telas do mesmo arquivo.
+>
+> Os scripts moram em `.arapua/scripts.json` **na raiz do repositório**
+> (versionável) e em `$XDG_CONFIG_HOME/arapua/scripts.json` (globais); o repo sobrepõe o global de
+> mesmo `id`. Tipos entregues: `setup`, `run`, `test`, `lint`, `format`, `deploy`, `custom` —
+> `archive`, `delete`, `open-file` e o bloqueio por exit code (`FR-024`) esperam a operação de
+> arquivar/deletar com espera e o explorador de arquivos. `ARAPUA_FILE_PATH`,
+> `ARAPUA_BLOCKING_SCRIPT` e `ARAPUA_EXIT` não são exportadas por isso. O `setup` roda sozinho na
+> primeira aba da worktree criada pelo app. Cada script roda em `$SHELL -c <comando>` numa aba
+> própria (sem `zmx`, sem hibernação) com `ARAPUA_SCRIPT_ID/KIND/SCOPE/NAME` + as `ARAPUA_*` da
+> sessão; rodar de novo **foca** a aba se o processo ainda está vivo, e "parar" mata a PTY e fecha a
+> aba. O menu de scripts fica no menu principal (`rodar <nome>` / `parar <nome>` + "gerenciar
+> scripts…"), reconstruído a cada abertura.
+
 ### 4.3 Menu de scripts (toolbar)
 
 - Item primário: **Run** (primeiro script de kind `run`), com `⌘R`.
@@ -498,6 +522,12 @@ Aparência e interações estão em `02` § 4.2. As regras de comportamento são
 - Executa qualquer item do catálogo (ver `02` § 5) e **comandos do Ghostty**, o que
   significa que keybinds do Ghostty são expostos como ações com nome.
 - Itens que exigem seleção ficam desabilitados (não ocultos) quando não há contexto.
+
+> **Neste clone (fase 7)**: entregue como acima menos os comandos do Ghostty (não há Ghostty
+> embutido). O catálogo cobre worktrees, abas, painéis, inspetores, notificações, scripts e as
+> seções de Configurações; `Ctrl+Alt+K` abre filtrado por worktree. **Abrir repositório não está na
+> paleta**: ao lado de `abrir pasta no gerenciador` os dois ficavam ambíguos — abrir repositório é o
+> `+` do cabeçalho `worktrees` da sidebar, que também abre na pasta do projeto em foco.
 
 ---
 

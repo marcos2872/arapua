@@ -44,5 +44,15 @@ actions!(
         PasteClipboard,
         /// Vai para a notificação não lida mais recente (Ctrl+Alt+U).
         JumpToLatestUnread,
+        /// Abre a command palette (Ctrl+Alt+P).
+        Palette,
+        /// Abre a palette já filtrada por worktree (Ctrl+Alt+K).
+        PaletteWorktree,
+        /// Mostra/oculta a sidebar (Ctrl+Alt+H).
+        ToggleSidebar,
+        /// Abre o inspetor de notificações (Ctrl+Alt+N).
+        InspectorNotifications,
+        /// Abre o inspetor de git (Ctrl+Alt+G).
+        InspectorGit,
     ]
 );

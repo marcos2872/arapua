@@ -12,6 +12,7 @@ use gpui::{
 use crate::{
     keymap::{Shortcut, Shortcuts},
     log::{Entry, Filter, Level},
+    settings::RETENCAO_OPCOES,
     settings::{
         APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_MIN, TerminalTheme,
         ThemePref,
@@ -33,19 +34,25 @@ pub enum Section {
     Atalhos,
     /// Paleta, fonte e caminho do terminal.
     Terminal,
+    /// Notificações e agentes: as chaves de `03` §5.3/§6.2.
+    Notificacoes,
     /// Agentes de código: instalar/remover a integração de cada um.
     Agentes,
+    /// Scripts do repositório e globais.
+    Scripts,
     /// Ferramentas de desenvolvimento: medição de quadro e registro de eventos.
     Dev,
 }
 
 impl Section {
     /// Todas as seções, na ordem da navegação.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Geral,
         Self::Atalhos,
         Self::Terminal,
+        Self::Notificacoes,
         Self::Agentes,
+        Self::Scripts,
         Self::Dev,
     ];
 
@@ -56,14 +63,16 @@ impl Section {
             Self::Geral => "geral",
             Self::Atalhos => "atalhos",
             Self::Terminal => "terminal",
+            Self::Notificacoes => "notificações",
             Self::Agentes => "agentes",
+            Self::Scripts => "scripts",
             Self::Dev => "dev",
         }
     }
 }
 
 /// O que a tela pede ao app.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SettingsAction {
     /// Volta para o workspace.
     Back,
@@ -79,6 +88,10 @@ pub enum SettingsAction {
     AppFontDelta(f32),
     /// Começa a editar o caminho padrão.
     FocusPath,
+    /// Começa a editar o comando do gerenciador de arquivos.
+    FocusManager,
+    /// Volta o gerenciador ao padrão do sistema (`xdg-open`).
+    ManagerPadrao,
     /// Liga/desliga o fps na barra de status.
     ShowFps(bool),
     /// Troca o filtro do registro.
@@ -97,6 +110,46 @@ pub enum SettingsAction {
     RemoverAgente(&'static str),
     /// Relê o `PATH` e as pastas de config (identificação dos agentes).
     RecarregarAgentes,
+    /// Liga/desliga uma chave de notificação/agente (`ChaveDeAgente`).
+    AlternarChave(ChaveDeAgente),
+    /// Troca o teto de retenção de notificações por worktree.
+    Retencao(usize),
+    /// Cria o `scripts.json` de exemplo.
+    CriarScriptsExemplo,
+    /// Abre o gerenciador dos scripts globais.
+    GerenciarScriptsGlobais,
+    /// Edita um script global no gerenciador.
+    EditarScriptGlobal(String),
+    /// Remove um script global.
+    RemoverScriptGlobal(String),
+}
+
+/// Chaves booleanas de notificação/agente editáveis na tela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChaveDeAgente {
+    /// Marca e ponto de agente.
+    Presenca,
+    /// Coleta de notificação in-app.
+    Notificacoes,
+    /// Silencia a superfície focada.
+    SilenciarFocada,
+    /// Aceita o notify rico.
+    Rico,
+}
+
+/// Uma linha da seção `scripts`, com o texto já resolvido.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptRow {
+    /// Id (o que vai em `ARAPUA_SCRIPT_ID`).
+    pub id: String,
+    /// Nome exibido.
+    pub nome: String,
+    /// `run`, `test`, `setup`…
+    pub tipo: &'static str,
+    /// `repo` ou `global`.
+    pub escopo: &'static str,
+    /// Cor do tipo.
+    pub cor: u32,
 }
 
 /// Uma linha da seção `agentes`, com o texto já resolvido pelo app.
@@ -133,6 +186,14 @@ pub struct SettingsProps<'a> {
     pub default_path: &'a str,
     /// Se o campo do caminho está em edição.
     pub editing_path: bool,
+    /// Comando do gerenciador de arquivos (vazio = padrão do sistema).
+    pub file_manager: &'a str,
+    /// O campo do gerenciador está em edição.
+    pub editing_manager: bool,
+    /// Fase da pisca do cursor (o do terminal).
+    pub cursor: bool,
+    /// Posição do cursor no campo em edição (byte).
+    pub caret: usize,
     /// Fps mostrado na barra de status.
     pub show_fps: bool,
     /// Filtro do registro aberto na aba `dev`.
@@ -147,6 +208,20 @@ pub struct SettingsProps<'a> {
     pub capturing: Option<Shortcut>,
     /// Agentes e o estado de cada integração.
     pub agentes: &'a [AgentRow],
+    /// Marca/ponto de agente (`03` §5.3).
+    pub agent_presence_badges: bool,
+    /// Coleta notificação in-app (`03` §6.2).
+    pub in_app_notifications: bool,
+    /// Silencia a superfície focada (`03` §6.2).
+    pub mute_notifications_for_active_surface: bool,
+    /// Aceita o notify rico do `OSC 3008`.
+    pub rich_agent_notifications: bool,
+    /// Teto de notificações por worktree (`0` = ilimitado).
+    pub notification_retention: usize,
+    /// Scripts efetivos da worktree ativa.
+    pub scripts: &'a [ScriptRow],
+    /// Caminho do `scripts.json` global.
+    pub scripts_globais_path: String,
 }
 
 /// Desenha a tela inteira (sem barra de título nem de status: quem monta é o `Root`).
@@ -431,8 +506,300 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 palette,
                 "caminho",
                 "caminho padrão",
-                field(palette, props.default_path, props.editing_path, focus).into_any_element(),
+                field(
+                    palette,
+                    props.default_path,
+                    props.editing_path,
+                    props.cursor,
+                    if props.editing_path {
+                        props.caret
+                    } else {
+                        usize::MAX
+                    },
+                    focus,
+                )
+                .into_any_element(),
                 Some("onde o shell abre quando não há worktree; Enter confirma, Esc sai".into()),
+            ));
+
+            // Onde o "abrir pasta no gerenciador" da paleta abre: padrão do sistema ou comando.
+            let padrao = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::ManagerPadrao, window, cx)
+                }
+            };
+            let comando = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FocusManager, window, cx)
+                }
+            };
+
+            let mut escolha = segmented("gerenciador");
+            escolha = escolha
+                .child(choice(
+                    palette,
+                    "gerenciador-padrao",
+                    "padrão do sistema",
+                    props.file_manager.is_empty(),
+                    padrao,
+                ))
+                .child(choice(
+                    palette,
+                    "gerenciador-comando",
+                    "comando",
+                    !props.file_manager.is_empty() || props.editing_manager,
+                    comando,
+                ));
+
+            column = column.child(row(
+                palette,
+                "gerenciador",
+                "abrir pasta com",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(escolha)
+                    .child(field(
+                        palette,
+                        props.file_manager,
+                        props.editing_manager,
+                        props.cursor,
+                        if props.editing_manager {
+                            props.caret
+                        } else {
+                            usize::MAX
+                        },
+                        {
+                            let on_action = on_action.clone();
+                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                on_action(SettingsAction::FocusManager, window, cx)
+                            }
+                        },
+                    ))
+                    .into_any_element(),
+                Some(
+                    "usado pelo item \"abrir pasta no gerenciador\" da paleta; ex.: superfile, yazi"
+                        .into(),
+                ),
+            ));
+        }
+        Section::Notificacoes => {
+            column = column.child(section_title(palette, Section::Notificacoes));
+
+            for (chave, rotulo, ligado, dica) in [
+                (
+                    ChaveDeAgente::Presenca,
+                    "marca de agente",
+                    props.agent_presence_badges,
+                    "marca e estado na sidebar e na aba",
+                ),
+                (
+                    ChaveDeAgente::Notificacoes,
+                    "notificações no app",
+                    props.in_app_notifications,
+                    "desligado, nenhuma notificação é registrada",
+                ),
+                (
+                    ChaveDeAgente::SilenciarFocada,
+                    "silenciar a aba focada",
+                    props.mute_notifications_for_active_surface,
+                    "a superfície na tela não notifica",
+                ),
+                (
+                    ChaveDeAgente::Rico,
+                    "notificação rica do agente",
+                    props.rich_agent_notifications,
+                    "título e corpo vindos do hook, não do OSC 9",
+                ),
+            ] {
+                let mut segment = segmented(format!("chave-{}", rotulo));
+                for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                    let on_action = on_action.clone();
+                    segment = segment.child(choice(
+                        palette,
+                        format!("chave-{}-{texto}", rotulo.replace(' ', "-")),
+                        texto,
+                        ligado == valor,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            if ligado != valor {
+                                on_action(SettingsAction::AlternarChave(chave), window, cx);
+                            }
+                        },
+                    ));
+                }
+
+                column = column.child(row(
+                    palette,
+                    format!("chave-{}", rotulo.replace(' ', "-")),
+                    rotulo,
+                    segment.into_any_element(),
+                    Some(dica.into()),
+                ));
+            }
+
+            let mut retencao = segmented("retencao");
+            for opcao in RETENCAO_OPCOES {
+                let on_action = on_action.clone();
+                retencao = retencao.child(choice(
+                    palette,
+                    format!("retencao-{opcao}"),
+                    if opcao == 0 {
+                        "ilimitado".to_owned()
+                    } else {
+                        opcao.to_string()
+                    },
+                    props.notification_retention == opcao,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::Retencao(opcao), window, cx)
+                    },
+                ));
+            }
+
+            column = column.child(row(
+                palette,
+                "retencao",
+                "retenção por worktree",
+                retencao.into_any_element(),
+                Some("ao estourar, caem as mais antigas daquela worktree".into()),
+            ));
+        }
+        Section::Scripts => {
+            column = column.child(section_title(palette, Section::Scripts));
+
+            column = column.child(row(
+                palette,
+                "scripts-globais",
+                "arquivo global",
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .text_xs()
+                    .truncate()
+                    .whitespace_nowrap()
+                    .text_color(rgb(palette.text))
+                    .child(props.scripts_globais_path.clone())
+                    .into_any_element(),
+                Some("valem em qualquer projeto; o repositório sobrepõe em colisão de id".into()),
+            ));
+
+            if props.scripts.is_empty() {
+                column = column.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(choice(
+                            palette,
+                            "scripts-exemplo",
+                            "criar exemplo",
+                            false,
+                            {
+                                let on_action = on_action.clone();
+                                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                    on_action(SettingsAction::CriarScriptsExemplo, window, cx)
+                                }
+                            },
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child("escreve o scripts.json global com setup, run e test"),
+                        ),
+                );
+            }
+
+            // Lista editável: editar abre o formulário no gerenciador, remover tira do arquivo.
+            for script in props.scripts {
+                let editar = {
+                    let on_action = on_action.clone();
+                    let id = script.id.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::EditarScriptGlobal(id.clone()), window, cx)
+                    }
+                };
+                let remover = {
+                    let on_action = on_action.clone();
+                    let id = script.id.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::RemoverScriptGlobal(id.clone()), window, cx)
+                    }
+                };
+
+                column = column.child(
+                    div()
+                        .id(ElementId::Name(format!("script-{}", script.id).into()))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(rgb(palette.border))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .truncate()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(script.cor))
+                                        .child(script.nome.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(format!("{} · {}", script.tipo, script.id)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(choice(
+                                    palette,
+                                    format!("script-editar-{}", script.id),
+                                    "editar",
+                                    false,
+                                    editar,
+                                ))
+                                .child(choice(
+                                    palette,
+                                    format!("script-remover-{}", script.id),
+                                    "remover",
+                                    false,
+                                    remover,
+                                )),
+                        ),
+                );
+            }
+
+            column = column.child(choice(
+                palette,
+                "script-adicionar",
+                "+ adicionar comando",
+                false,
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::GerenciarScriptsGlobais, window, cx)
+                    }
+                },
             ));
         }
         Section::Agentes => {
@@ -1020,7 +1387,8 @@ fn choice_disabled(
 }
 
 /// Grupo de escolha exclusiva (um botão por opção).
-fn segmented(key: &'static str) -> Stateful<Div> {
+fn segmented(key: impl Into<gpui::SharedString>) -> Stateful<Div> {
+    let key: gpui::SharedString = key.into();
     div()
         .id(ElementId::Name(format!("segment-{key}").into()))
         .flex()
@@ -1164,6 +1532,8 @@ fn field(
     palette: &Palette,
     value: &str,
     editing: bool,
+    cursor: bool,
+    caret: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = *palette;
@@ -1185,6 +1555,7 @@ fn field(
         .items_center()
         .h(px(28.0))
         .px_2()
+        .overflow_hidden()
         .w(px(360.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(rgb(palette.surface))
@@ -1195,7 +1566,27 @@ fn field(
         .text_color(rgb(cor))
         .cursor_pointer()
         .on_click(on_click)
-        .child(texto)
+        .child({
+            let (antes, depois) = crate::app::texto::dividir(&texto, caret);
+            div()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .child(div().flex_none().child(antes.to_owned()))
+                // Cursor de texto do campo em edição, piscando como o do terminal.
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .bg(rgb(if editing && cursor {
+                            palette.accent
+                        } else {
+                            palette.surface
+                        })),
+                )
+                .child(div().flex_none().child(depois.to_owned()))
+        })
 }
 
 /// Botão de ícone da tela (voltar).
@@ -1228,7 +1619,15 @@ mod tests {
     fn secoes_tem_rotulo_e_ordem_estavel() {
         assert_eq!(
             Section::ALL.map(Section::label),
-            ["geral", "atalhos", "terminal", "agentes", "dev"]
+            [
+                "geral",
+                "atalhos",
+                "terminal",
+                "notificações",
+                "agentes",
+                "scripts",
+                "dev"
+            ]
         );
         assert_eq!(Section::default(), Section::Geral);
     }

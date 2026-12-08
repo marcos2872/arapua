@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (86 testes, `crates/core-state/src/`)
+## core-state (112 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -58,7 +58,15 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Badge: um registro por agente com o estado mais urgente (não empilha por aba); `concluído` vence `trabalhando`, mas o já reconhecido não | `agente::tests::{badge_do_agente_nao_empilha_por_aba, concluido_vence_trabalhando_e_o_ja_visto_nao}` |
 | Notify rico leva o agente (marca na lista) e título vazio cai no nome do agente | `agente::tests::notify_rico_decodifica_titulo_e_corpo` |
 
-## git-repo (10 testes, `crates/git-repo/src/lib.rs`)
+| Scripts: repo sobrepõe o global de mesmo id, ordem repo→globais, `id`/`nome`/`comando` validados, `principal` e `setup` | `script::tests::{repo_sobrepoe_o_global_de_mesmo_id, id_invalido_e_recusado, nome_vazio_vira_id_e_limites_sao_conferidos, primario_e_o_primeiro_run_e_setup_e_o_de_preparacao}` |
+| Palette: fuzzy por subsequência, sem acento, início de palavra pontua mais, atalho entra na busca, desabilitado visível e no fim, recência desempata e tem teto | `paleta::tests::{fuzzy_acha_por_subsequencia_e_recusa_fora_de_ordem, acento_nao_atrapalha_a_busca, inicio_de_palavra_pontua_mais_que_meio_de_palavra, atalho_entra_na_busca, desabilitado_continua_visivel_e_vai_para_o_fim, recencia_sobe_no_desempate_e_nao_duplica, recencia_tem_teto}` |
+| Worktrees carregadas pedem os scripts do repositório (o botão `Run` é o do projeto em foco) | `event::tests::worktrees_carregadas_pedem_os_scripts_do_repositorio` |
+| Roda script: cria aba com o nome, devolve `RunScript`; id desconhecido e `setup` ausente não criam aba; scripts de outro repo não roubam o menu | `event::tests::{run_script_cria_aba_com_o_nome_e_devolve_o_comando, run_script_desconhecido_nao_cria_aba, run_setup_sem_script_de_preparacao_nao_cria_aba, run_setup_roda_o_script_de_preparacao, scripts_de_outro_repositorio_nao_roubam_o_menu, trocar_de_worktree_limpa_os_scripts_ate_recarregar}` |
+| Marcar uma notificação como lida (linha do inspetor) | `event::tests::marcar_notificacao_lida_marca_uma_so` |
+| Id do script vem do nome (sem acento, sem espaço, teto de 32) e colisão ganha sufixo | `script::tests::{id_vem_do_nome_sem_acento_e_sem_espaco, id_repetido_ganha_sufixo}` |
+| Script novo do modal: id derivado, comando vazio recusado, nome vazio vira o id | `script::tests::novo_confere_nome_e_comando` |
+
+## git-repo (14 testes, `crates/git-repo/src/lib.rs`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -71,7 +79,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Bases da worktree: remota só entra sem local homônima e nunca o `<remoto>/HEAD` | `branches_remotas_sem_repetir_a_local_e_sem_head` |
 | Parser do porcelain: detached, bare, bloco inválido | `parse_porcelain_le_head_destacado_sem_branch`, `parse_porcelain_ignora_bare_e_bloco_sem_worktree` |
 
-## terminal (56 testes, `crates/terminal/src/`)
+| Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
+
+## terminal (59 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -115,7 +125,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Tecla morta em composição não manda nada ao shell (o `~` do ABNT2 não vira `'`) | `input::tests::{tecla_morta_nao_leva_texto, pontuacao_digitavel_ainda_leva_texto}`, `screen::tests::tecla_morta_nao_escreve_no_shell` |
 | Scanner no stream vivo: presença do `3008` e status do `7501` chegam em `take_eventos` | `scanner_ve_presenca_e_status_no_stream_vivo` |
 
-## arapua (binário, 70 testes)
+| Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
+
+## arapua (binário, 74 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -145,12 +157,19 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Métrica de emergência segue o ratio do tema | `ui::terminal_view::tests::metrica_de_emergencia_segue_o_ratio_do_tema` |
 | Moldura/bloco desenhados pelo app: `─` e `│` atravessam a célula inteira (é o que emenda a linha entre uma linha e a seguinte), canto fecha nas duas bordas do lado que abre, pesado é mais grosso, duplo são duas linhas, tracejado deixa fresta, bloco preenche a célula, sombreado é alfa, diagonal fica para a fonte | `ui::box_draw::tests::{horizontal_atravessa_a_celula_inteira, vertical_atravessa_a_altura_inteira, canto_toca_as_duas_bordas_do_lado_que_abre, cruz_abre_nos_quatro_lados, pesado_e_mais_grosso_que_leve, duplo_sao_dois_tracos_paralelos, tracejado_deixa_fresta, bloco_preenche_a_celula, sombreado_e_alfa_e_nao_traco, o_que_nao_e_moldura_fica_para_a_fonte}` |
 | Blink de texto (SGR 5) apaga o glifo na fase escura e não pinta o fundo | `ui::terminal_view::tests::blink_apaga_o_texto_e_nao_o_fundo` |
+| Chave `inspector` no `config.json`: default fechado, ida e volta, valor desconhecido cai no padrão | `settings::tests::inspetor_ida_e_volta_e_valor_desconhecido_cai_no_padrao` |
+| Colar num campo de texto deixa tudo em uma linha (quebra e tab viram espaço; vazio não cola) | `app::tests::colagem_vira_uma_linha` |
+| Cursor de campo anda por caractere (acento tem dois bytes), insere e apaga na posição, grampeia nas pontas | `app::texto::tests::{cursor_anda_por_caractere_nao_por_byte, inserir_no_meio_e_apagar_antes_do_cursor, cursor_fora_do_texto_e_grampeado}` |
+| Gerenciador de arquivos: `null` = padrão do sistema, ida e volta, vazio cai no padrão | `settings::tests::gerenciador_de_arquivos_ida_e_volta_e_vazio_e_o_padrao` |
+| Largura do inspetor ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_do_inspetor_ida_e_volta_e_respeita_os_limites` |
+| Atalho formatado para a UI (`ctrl-alt-p` → `Ctrl+Alt+P`, setas e PageDown) | `app::tests::label_do_atalho_fica_legivel` |
+| Item de palette desabilitado carrega o motivo e não executa | `app::tests::item_desabilitado_carrega_o_motivo` |
 | Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |
 | Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 
-## persistence (37 testes, `crates/persistence/src/`)
+## persistence (52 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -165,6 +184,10 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | `agents.json`: ida e volta, instalar é idempotente, remover tira o agente, registro ruim descartado | `agentes::tests::agents_json_ida_e_volta_e_registro_ruim_descartado` |
 | Hooks em JSON: instalar em arquivo vazio, instalar duas vezes, preserva terceiro, poda versão antiga | `agentes::tests::{instala_em_arquivo_novo_e_e_idempotente, preserva_hook_de_terceiro_e_chaves_desconhecidas, poda_duplicata_de_versao_antiga}` |
 | Hooks em JSON: `remove` só tira o nosso, JSON inválido é erro sem escrever, três estados de instalação, comando com marcador | `agentes::tests::{remove_so_o_que_e_nosso, json_invalido_e_erro_sem_texto_novo, estado_distingue_instalado_de_atualizado_e_de_ausente, comando_leva_o_marcador_e_o_script}` |
+
+| Scripts: ausente ≠ vazio, JSON torto, script inválido descartado, id repetido fica com o primeiro, ida e volta, exemplo carrega | `scripts::tests::{arquivo_ausente_nao_e_lista_vazia, json_quebrado_nao_derruba_e_nao_inventa_script, script_invalido_e_descartado_sem_derrubar_os_outros, id_repetido_fica_com_o_primeiro, ida_e_volta_no_repositorio, exemplo_do_botao_carrega_sem_problema}` |
+| Recência: ausente = vazia, ida e volta, arquivo torto, teto e repetidos | `recencia::tests::{arquivo_ausente_e_recencia_vazia, ida_e_volta, arquivo_torto_vira_recencia_vazia, repetido_e_excedente_ficam_de_fora}` |
+| Gerenciador de comandos no arquivo: adicionar preserva o que já estava (inclusive campo desconhecido), remove só o pedido, atualiza o de mesmo id | `scripts::tests::{adicionar_preserva_o_que_ja_estava_no_arquivo, adicionar_cria_o_arquivo_quando_nao_existe, remover_tira_so_o_script_pedido, atualizar_troca_o_script_de_mesmo_id}` |
 
 ## sessions (36 testes, `crates/sessions/src/`)
 

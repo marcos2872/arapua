@@ -115,11 +115,25 @@ commits): [fase-6-plano.md](fase-6-plano.md).
 
 ## Fase 7 — Conforto
 
-- [ ] **T601** Command palette (fuzzy, recência, itens desabilitados sem contexto)
-- [ ] **T602** Inspetores (git/PR, arquivos, notificações)
-- [ ] **T603** Scripts (setup, run, archive, delete) com env vars
-- [ ] **T604** Janela de Ajustes (atalhos customizáveis já entregues em T257)
-  (seção `agentes` — instalar/desinstalar/recarregar por agente — entregue junto da fase 6)
+Plano detalhado: [fase-7-plano.md](fase-7-plano.md).
+
+- [x] **T601** Command palette (fuzzy, recência, itens desabilitados sem contexto)
+  (`core-state::paleta`: match sem acento, bônus de início de palavra, atalho na busca, recência
+  persistida em `palette.json`; catálogo montado pelo `Root` com o contexto da tela; `Ctrl+Alt+P`,
+  `Ctrl+Alt+K` já filtrado por worktree)
+- [x] **T602** Inspetores (git/PR, arquivos, notificações)
+  (painel à direita de 320 px com `notificações` — filtros, marcar lida, remover, pular — e `git`
+  local: branch, ahead/behind, `+N/−N` do índice e da árvore, conflitos; leitura do git em thread a
+  cada 3 s. **Arquivos** fica fora: lazygit e superfile cobrem. **PR** é a fase 8)
+- [x] **T603** Scripts (setup, run, archive, delete) com env vars
+  (`.arapua/scripts.json` na raiz do repo + global em `$XDG_CONFIG_HOME/arapua/scripts.json`, repo
+  vence em colisão de id; tipos `setup`/`run`/`test`/`lint`/`format`/`deploy`/`custom`; aba própria
+  com `ARAPUA_SCRIPT_*`, rodar de novo foca, parar mata a PTY, `setup` automático na worktree nova.
+  `archive`/`delete`/`open-file` e o bloqueio por exit code ficam para quando existir o explorador e
+  a operação de arquivar/deletar com espera)
+- [x] **T604** Janela de Ajustes (atalhos customizáveis já entregues em T257)
+  (seções `notificações` — as cinco chaves que só existiam no JSON — e `scripts`; seção `agentes` veio
+  na fase 6. `worktrees`/`updates`/`forges` continuam fora: dependem de features que não existem)
 
 ## Fase 8 — Forges
 

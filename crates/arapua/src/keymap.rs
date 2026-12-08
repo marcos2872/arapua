@@ -10,9 +10,10 @@
 use gpui::{App, KeyBinding, Keystroke};
 
 use crate::actions::{
-    CloseTab, CopySelection, GrowHeight, GrowWidth, JumpToLatestUnread, NewTab, NextPane, NextTab,
-    OpenSettings, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown,
-    SplitRight, ZoomIn, ZoomOut,
+    CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
+    JumpToLatestUnread, NewTab, NextPane, NextTab, OpenSettings, Palette, PaletteWorktree,
+    PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
+    ToggleSidebar, ZoomIn, ZoomOut,
 };
 
 /// Identificador do contexto de teclado da janela principal.
@@ -57,11 +58,21 @@ pub enum Shortcut {
     OpenSettings,
     /// Vai para a notificação não lida mais recente.
     JumpToLatestUnread,
+    /// Abre a command palette.
+    Palette,
+    /// Abre a palette filtrada por worktree.
+    PaletteWorktree,
+    /// Mostra ou oculta a sidebar.
+    ToggleSidebar,
+    /// Abre o inspetor de notificações.
+    InspectorNotifications,
+    /// Abre o inspetor de git.
+    InspectorGit,
 }
 
 impl Shortcut {
     /// Todos os atalhos, na ordem da tela de Configurações.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 23] = [
         Self::NewTab,
         Self::CloseTab,
         Self::SplitRight,
@@ -80,6 +91,11 @@ impl Shortcut {
         Self::PasteClipboard,
         Self::OpenSettings,
         Self::JumpToLatestUnread,
+        Self::Palette,
+        Self::PaletteWorktree,
+        Self::ToggleSidebar,
+        Self::InspectorNotifications,
+        Self::InspectorGit,
     ];
 
     /// Nome estável no arquivo de configuração (`shortcut.<nome>`).
@@ -104,6 +120,11 @@ impl Shortcut {
             Self::PasteClipboard => "paste_clipboard",
             Self::OpenSettings => "open_settings",
             Self::JumpToLatestUnread => "jump_to_latest_unread",
+            Self::Palette => "palette",
+            Self::PaletteWorktree => "palette_worktree",
+            Self::ToggleSidebar => "toggle_sidebar",
+            Self::InspectorNotifications => "inspector_notifications",
+            Self::InspectorGit => "inspector_git",
         }
     }
 
@@ -129,6 +150,11 @@ impl Shortcut {
             Self::PasteClipboard => "colar",
             Self::OpenSettings => "configurações",
             Self::JumpToLatestUnread => "ir para a não lida",
+            Self::Palette => "paleta de comandos",
+            Self::PaletteWorktree => "ir para worktree",
+            Self::ToggleSidebar => "mostrar/ocultar sidebar",
+            Self::InspectorNotifications => "inspetor de notificações",
+            Self::InspectorGit => "inspetor de git",
         }
     }
 
@@ -158,6 +184,12 @@ impl Shortcut {
             // `02` §9 pede `⇧⌘U`; o backend Wayland não reporta `Shift` no chord, então o padrão é
             // `Ctrl+Alt+U` (`AGENTS.md`).
             Self::JumpToLatestUnread => "ctrl-alt-u",
+            // `02` §5 pede `⇧⌘P`; Wayland não reporta `Shift` no chord e `Ctrl+P` é do shell.
+            Self::Palette => "ctrl-alt-p",
+            Self::PaletteWorktree => "ctrl-alt-k",
+            Self::ToggleSidebar => "ctrl-alt-h",
+            Self::InspectorNotifications => "ctrl-alt-n",
+            Self::InspectorGit => "ctrl-alt-g",
         }
     }
 
@@ -191,6 +223,11 @@ impl Shortcut {
             Self::PasteClipboard => KeyBinding::new(chord, PasteClipboard, context),
             Self::OpenSettings => KeyBinding::new(chord, OpenSettings, context),
             Self::JumpToLatestUnread => KeyBinding::new(chord, JumpToLatestUnread, context),
+            Self::Palette => KeyBinding::new(chord, Palette, context),
+            Self::PaletteWorktree => KeyBinding::new(chord, PaletteWorktree, context),
+            Self::ToggleSidebar => KeyBinding::new(chord, ToggleSidebar, context),
+            Self::InspectorNotifications => KeyBinding::new(chord, InspectorNotifications, context),
+            Self::InspectorGit => KeyBinding::new(chord, InspectorGit, context),
         }
     }
 }
@@ -256,6 +293,28 @@ impl Shortcuts {
 pub fn apply(cx: &mut App, shortcuts: &Shortcuts) {
     cx.clear_key_bindings();
     cx.bind_keys(Shortcut::ALL.map(|shortcut| shortcut.binding(shortcuts.chord(shortcut))));
+}
+
+/// Chord em vigor, escrito para a UI (`ctrl-alt-p` → `Ctrl+Alt+P`).
+#[must_use]
+pub fn label(shortcuts: &Shortcuts, shortcut: Shortcut) -> String {
+    shortcuts
+        .chord(shortcut)
+        .split('-')
+        .map(|parte| match parte {
+            "ctrl" => "Ctrl".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "pagedown" => "PageDown".to_owned(),
+            "pageup" => "PageUp".to_owned(),
+            "left" => "←".to_owned(),
+            "right" => "→".to_owned(),
+            "up" => "↑".to_owned(),
+            "down" => "↓".to_owned(),
+            outra => outra.to_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 /// O atalho que responde por este chord, se for do app.

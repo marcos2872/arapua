@@ -97,6 +97,25 @@ pub const ICON_SIZE_SM: f32 = 13.0;
 pub const DIVIDER: f32 = 4.0;
 /// Largura do popover do menu principal.
 pub const MENU_WIDTH: f32 = 220.0;
+
+/// Largura padrão e arrastável do painel de inspetor (`02` §4).
+pub const INSPECTOR_WIDTH: f32 = 320.0;
+/// Menor largura aceita para o inspetor.
+pub const INSPECTOR_MIN_WIDTH: f32 = 240.0;
+/// Maior largura aceita para o inspetor.
+pub const INSPECTOR_MAX_WIDTH: f32 = 720.0;
+
+/// Largura do cartão da command palette.
+pub const PALETTE_WIDTH: f32 = 560.0;
+
+/// Quantos itens a palette mostra por vez (o bastante para filtrar; sem rolagem).
+pub const PALETTE_MAX_ITENS: usize = 9;
+
+/// Espaçamento pequeno (dentro de uma linha de lista).
+pub const SPACE_S: f32 = 8.0;
+
+/// Espaçamento médio (entre blocos de um painel).
+pub const SPACE_M: f32 = 12.0;
 /// Largura do cartão do "Sobre".
 pub const OVERLAY_CARD_WIDTH: f32 = 420.0;
 /// Largura da coluna de navegação da tela de Configurações.
