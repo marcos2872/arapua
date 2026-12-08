@@ -130,7 +130,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 75 testes)
+## arapua (binário, 76 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -175,6 +175,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 | Env da sessão se identifica (`TERM_PROGRAM`): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
+| Retomada de sessão nasce no tamanho do painel medido (e não em 80×24) | `app::tests::retomada_nasce_no_tamanho_do_painel` |
 
 ## persistence (52 testes, `crates/persistence/src/`)
 

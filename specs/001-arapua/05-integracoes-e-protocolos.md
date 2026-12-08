@@ -147,6 +147,14 @@ Detalhes que mudam o resultado:
 - O attach é **idempotente**: se a sessão existe, `attach` reata; se não, cria. Por isso
   o app nunca “consulta antes” para decidir se roda o setup script — um `attach` a uma
   sessão existente apenas entrega o input.
+- O attach **nasce no tamanho do painel**, nunca num 80×24 fixo: o primeiro cliente vira
+  *leader* e o `zmx` reflui a própria tela e a PTY para o tamanho dele **antes** de
+  serializar o snapshot (medido no `zmx` 1.0.2, `loop.zig`: `resizeTerm` antes do
+  `serializeTerminalState`). Anexar em 80×24 reflui a tela restaurada para 80 colunas —
+  e quem só repinta no `SIGWINCH` do *segundo* resize, ou que só imprime histórico (o pi
+  é assim), fica com a tela cortada até a próxima saída. O tamanho sai de `pane_bounds` +
+  `grid_size`; num painel ainda não medido cai em 80×24 e o primeiro
+  `apply_pending_sizes` acerta.
 
 ### 2.3 Leitura passiva de sessão dormente
 
