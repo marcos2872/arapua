@@ -44,6 +44,12 @@ pub struct Tab {
     /// (`04` §2.3; eles só emitem `session_start` uma vez por processo).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<Agente>,
+    /// Diretório do shell (último `OSC 7`): é onde a aba reabre depois de reiniciar a máquina.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Comando que retoma o agente desta aba (o hook manda pelo `OSC 3008`), se houver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retomada: Option<Retomada>,
 }
 
 impl Tab {
@@ -53,8 +59,22 @@ impl Tab {
             id,
             title: title.into(),
             agents: Vec::new(),
+            cwd: None,
+            retomada: None,
         }
     }
+}
+
+/// Como reabrir o agente que estava nesta aba (`03` §5.2).
+///
+/// É o que sobrevive a um reboot: o processo morre com a máquina, a conversa não — o agente
+/// volta pelo próprio `--resume`/`--session`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Retomada {
+    /// Agente dono do comando (`pi`, `claude`, `codex`, `opencode`).
+    pub agente: String,
+    /// Linha de comando completa, já validada por quem a recebeu (`OSC 3008`).
+    pub comando: String,
 }
 
 /// Folha da árvore: um painel com abas.

@@ -72,9 +72,24 @@ if [ -n "$ARAPUA_SOCKET_PATH" ] && [ -n "$pai" ]; then
     pid=";pid=$pai"
 fi
 
+# Comando que reabre a conversa depois de um reboot (`03` §5.2). O Claude manda o JSON do hook
+# no stdin e o `session_id` dele é o que permite `--resume`; o `timeout` existe porque um stdin
+# de terminal não fecha sozinho (invocação manual do hook).
+retomada=""
+if [ "$agente" = claude ] && [ "$evento" = SessionStart ] && command -v timeout >/dev/null 2>&1; then
+    json=$(timeout 1 cat 2>/dev/null)
+    id=$(printf '%s' "$json" \
+        | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+        | head -n 1)
+    if [ -n "$id" ] && command -v base64 >/dev/null 2>&1; then
+        retomada=";retomar=$(printf 'claude --resume %s' "$id" | base64 | tr -d '\n')"
+    fi
+    rastro "retomada=${retomada:+sim}"
+fi
+
 rastro "pai=$pai tty=${tty:-nenhum} destino=${destino:-socket} pid=$pid"
 
-if [ -n "$destino" ] && printf '\033]3008;start=%s;event=%s%s\033\\' "$agente" "$evento" "$pid" >"$destino" 2>/dev/null; then
+if [ -n "$destino" ] && printf '\033]3008;start=%s;event=%s%s%s\033\\' "$agente" "$evento" "$pid" "$retomada" >"$destino" 2>/dev/null; then
     rastro "presenca enviada no tty"
 elif "$CLI" agent report --agent "$agente" --event "$evento" --cwd "$PWD" >/dev/null 2>&1; then
     rastro "presenca enviada pelo socket (cwd=$PWD)"
@@ -240,13 +255,26 @@ function textoUtil(valor) {
   return texto.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 160);
 }
 
-function emitir(evento, corpo) {
+// Comando que reabre esta conversa depois de um reboot (`03` §5.2): o id da sessão vem do
+// gerenciador do Pi, e `--session` retoma exatamente esta, não a última do diretório.
+function retomada(ctx) {
+  try {
+    const id = ctx && ctx.sessionManager && ctx.sessionManager.getSessionId();
+    if (!id) return "";
+    return ";retomar=" + Buffer.from("pi --session " + id, "utf8").toString("base64");
+  } catch {
+    return "";
+  }
+}
+
+function emitir(evento, corpo, ctx) {
   if (!process.env.ARAPUA_SURFACE_ID) return;
 
   const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
   const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
+  const retomar = evento === "session_start" ? retomada(ctx) : "";
 
-  let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + "\u001b\\";
+  let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + retomar + "\u001b\\";
 
   if (evento === "done" || evento === "error") {
     texto +=
@@ -281,7 +309,7 @@ function ultimaMensagem(mensagens) {
 export default function arapuaPresence(pi) {
   let ultima = "";
 
-  pi.on("session_start", () => emitir("session_start"));
+  pi.on("session_start", (_evento, ctx) => emitir("session_start", "", ctx));
   pi.on("agent_start", () => emitir("busy"));
   pi.on("agent_end", (event) => {
     ultima = ultimaMensagem(event && event.messages);
@@ -928,6 +956,22 @@ mod tests {
         assert!(PLUGIN_OPENCODE_TUI.contains("ARAPUA_SURFACE_ID"));
         assert!(PLUGIN_OPENCODE_TUI.contains("3008"));
         assert!(PLUGIN_OPENCODE_SERVIDOR.contains("@opencode/plugin"));
+    }
+
+    #[test]
+    fn hooks_mandam_o_comando_de_retomada() {
+        // O que sobrevive a um reboot é o comando (`03` §5.2), não o processo: cada integração
+        // manda o id da própria sessão no `session_start`.
+        assert!(EXTENSAO_PI.contains("ctx.sessionManager.getSessionId()"));
+        assert!(EXTENSAO_PI.contains("pi --session "));
+        assert!(EXTENSAO_PI.contains(";retomar="));
+
+        // O Claude manda o JSON do hook no stdin; o `session_id` sai de lá.
+        assert!(SCRIPT.contains("\"session_id\""));
+        assert!(SCRIPT.contains("claude --resume"));
+        assert!(SCRIPT.contains(";retomar="));
+        // Ler stdin sem `timeout` travaria quando o hook roda à mão num terminal.
+        assert!(SCRIPT.contains("timeout 1 cat"));
     }
 
     #[test]

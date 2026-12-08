@@ -327,7 +327,7 @@ context signal”, não um escape privado):
 
 ```
 ESC ] 3008 ; <start|end>=<agente> [ ; <metadata> ] ST
-  metadata de presença: event=<evento>[;pid=<pid>]
+  metadata de presença: event=<evento>[;pid=<pid>][;retomar=<base64>]
   metadata de notifica : kind=notify;title=<base64>;body=<base64>
 ```
 
@@ -343,8 +343,14 @@ Regras do formato:
 - `pid` só vai no fio quando o hook rodou no **mesmo host** (gate: `ARAPUA_SOCKET_PATH`
   presente) e o pai resolveu; ele alimenta o sweep de liveness.
 - Emissão é no-op fora de uma superfície do app (gate `ARAPUA_SURFACE_ID`).
+- `retomar` (base64) é o comando que reabre a conversa do agente depois de um reboot:
+  `pi --session <id>` no `session_start` do Pi, `claude --resume <id>` no `SessionStart`
+  do Claude. Fica na aba (persistido no `state.json`) e é o argv do `zmx attach` na volta.
+  Só é aceito quando o binário é o **próprio** agente, ele está na lista de retomáveis
+  (`pi`, `claude`, `codex`, `opencode`), o comando tem até 256 bytes e nenhum metacaractere
+  de shell — ele roda via `sh -lc`, e o sinal vem de dentro do terminal.
 - Sinais não são autenticados: o pior caso é um badge/notificação espúria (texto é
-  sanitizado e cortado do lado do app).
+  sanitizado e cortado do lado do app) ou um comando de retomada do próprio agente.
 - Origem que fala o protocolo nativamente reporta presença por **OSC 7501** (program
   status): `idle`, `done`, `working`, `blocked`, `error`, `clear` — ver `05` § 4.2.
 

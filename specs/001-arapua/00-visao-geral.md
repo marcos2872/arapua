@@ -33,8 +33,10 @@ próprio *git worktree*. A janela é um centro de comando:
 Os dois diferenciais que sustentam o resto:
 
 1. **Sessões persistentes.** Cada superfície de terminal roda dentro do `zmx`, um daemon
-   de sessão. Fechar o app, reiniciar a máquina, cair a conexão SSH: ao voltar, cada
-   sessão reata exatamente onde estava, com scrollback.
+   de sessão. Fechar o app ou cair a conexão SSH: ao voltar, cada sessão reata exatamente
+   onde estava, com scrollback. Reiniciar a máquina mata os processos (sessão = processo):
+   o que volta é a **aba** — no mesmo diretório e, quando o agente reportou o comando de
+   retomada, com a conversa dele (`pi --session`, `claude --resume`) —, não o processo.
 2. **Presença de agente.** O app detecta qual agente está em cada painel e mostra um
    badge vivo — trabalhando, aguardando você, ocioso, com erro — inclusive por SSH,
    porque o canal de eventos é o próprio stream do terminal (OSC).

@@ -21,7 +21,7 @@ pub mod script;
 
 pub use event::{Event, update};
 pub use id::{PaneId, RepoId, TabId, WorktreeId};
-pub use layout::{Axis, Direction, Layout, Pane, Restauracao, Split, Tab};
+pub use layout::{Axis, Direction, Layout, Pane, Restauracao, Retomada, Split, Tab};
 pub use names::worktree_name;
 pub use notificacoes::{Notificacao, Notificacoes};
 pub use repo::{Bucket, RepoKind, Repository, Worktree, WorktreeEntry};

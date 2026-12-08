@@ -57,9 +57,10 @@ impl Terminal {
         cwd: Option<&std::path::Path>,
         prefixo: &[std::ffi::OsString],
         envs: &[(&str, &str)],
+        comando: Option<&str>,
     ) -> anyhow_like::Result<Self> {
         Ok(Self {
-            session: Session::spawn_with(cols, rows, cwd, prefixo, envs)?,
+            session: Session::spawn_with(cols, rows, cwd, prefixo, envs, comando)?,
             screen: Screen::new(cols, rows)?,
             clipboard: None,
             scanner: sessions::osc::Scanner::new(),

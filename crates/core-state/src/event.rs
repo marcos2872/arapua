@@ -7,7 +7,7 @@ use crate::{
     Command, State,
     agente::{self, EventoPresenca, Presenca, Status},
     id::{PaneId, RepoId, TabId, WorktreeId},
-    layout::{Axis, Direction, Layout, Restauracao, Tab},
+    layout::{Axis, Direction, Layout, Restauracao, Retomada, Tab},
     notificacoes::{Fonte, Notificacao, osc9_e_conemu},
     repo::{RepoKind, Repository, Worktree, WorktreeEntry},
     script::{self, Efetivo},
@@ -44,6 +44,13 @@ pub enum Event {
         tab: TabId,
         /// Título novo; vazio é ignorado.
         title: String,
+    },
+    /// Diretório do shell (`OSC 7`): é onde a aba reabre depois de reiniciar a máquina.
+    DiretorioDaAba {
+        /// Aba que reportou.
+        tab: TabId,
+        /// Caminho absoluto.
+        caminho: String,
     },
     /// Restaura um layout vindo do disco (boot do app).
     Restore(Restauracao),
@@ -105,6 +112,8 @@ pub enum Event {
         pid: Option<u32>,
         /// `end=` no fio: o agente saiu.
         fim: bool,
+        /// `retomar=` no fio: comando que reabre a conversa depois de um reboot.
+        retomar: Option<String>,
     },
     /// Status de programa vindo do `OSC 7501`.
     StatusDePrograma {
@@ -640,6 +649,14 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 break;
             }
         }
+        Event::DiretorioDaAba { tab, caminho } => {
+            if !caminho.starts_with('/') {
+                return Vec::new();
+            }
+            if let Some(alvo) = tab_mut(state, tab) {
+                alvo.cwd = Some(caminho);
+            }
+        }
         Event::Restore(restauracao) => {
             // Registro ruim é descartado, o resto do arquivo fica (`04` §5.8).
             if !restauracao.layout.ids_validos() {
@@ -716,16 +733,28 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             evento,
             pid,
             fim,
+            retomar,
         } => {
             let sinal = agente::Sinal::Presenca {
-                agente: id,
+                agente: id.clone(),
                 evento,
                 pid,
                 fim,
+                retomar: retomar.clone(),
             };
 
             if let Some(alvo) = tab_mut(state, tab) {
                 agente::aplicar(&mut alvo.agents, &sinal);
+
+                // Agente saiu: nada a retomar. Agente mandou o comando: é este que o boot roda.
+                if fim || evento == EventoPresenca::SessionEnd {
+                    alvo.retomada = None;
+                } else if let Some(comando) = retomar {
+                    alvo.retomada = Some(Retomada {
+                        agente: id,
+                        comando,
+                    });
+                }
             }
         }
         Event::StatusDePrograma {
@@ -1036,6 +1065,8 @@ fn assinar_layout(layout: &crate::layout::Layout, hasher: &mut impl std::hash::H
             for tab in &pane.tabs {
                 tab.id.get().hash(hasher);
                 tab.title.hash(hasher);
+                tab.cwd.hash(hasher);
+                tab.retomada.hash(hasher);
             }
         }
         crate::layout::Layout::Split(split) => {
@@ -2373,6 +2404,70 @@ mod tests {
             comandos.contains(&Command::SaveState),
             "título é persistido"
         );
+    }
+
+    #[test]
+    fn diretorio_do_shell_fica_na_aba_e_e_persistido() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+
+        let comandos = update(
+            &mut state,
+            Event::DiretorioDaAba {
+                tab,
+                caminho: "/home/ana/api/src".to_owned(),
+            },
+        );
+
+        assert_eq!(
+            state.layout.panes()[0].tabs[0].cwd.as_deref(),
+            Some("/home/ana/api/src")
+        );
+        assert!(comandos.contains(&Command::SaveState), "cwd é persistido");
+
+        // Caminho relativo não é diretório de shell: ignorado.
+        update(
+            &mut state,
+            Event::DiretorioDaAba {
+                tab,
+                caminho: "src".to_owned(),
+            },
+        );
+        assert_eq!(
+            state.layout.panes()[0].tabs[0].cwd.as_deref(),
+            Some("/home/ana/api/src")
+        );
+    }
+
+    #[test]
+    fn presenca_guarda_e_limpa_o_comando_de_retomada() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+
+        let presenca = |retomar: Option<&str>, fim: bool| Event::PresencaDeAgente {
+            tab,
+            agente: "pi".to_owned(),
+            evento: if fim {
+                EventoPresenca::SessionEnd
+            } else {
+                EventoPresenca::SessionStart
+            },
+            pid: Some(42),
+            fim,
+            retomar: retomar.map(str::to_owned),
+        };
+
+        update(&mut state, presenca(Some("pi --session 01a2"), false));
+        let retomada = state.layout.panes()[0].tabs[0]
+            .retomada
+            .clone()
+            .expect("retomada gravada");
+        assert_eq!(retomada.agente, "pi");
+        assert_eq!(retomada.comando, "pi --session 01a2");
+
+        // O agente saiu: não há o que retomar.
+        update(&mut state, presenca(None, true));
+        assert_eq!(state.layout.panes()[0].tabs[0].retomada, None);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use core_state::{
     Axis, Bucket, Command, Direction, Event, Layout, Pane, PaneId, RepoId, RepoKind, Repository,
-    Restauracao, State, TabId, Worktree, WorktreeEntry, WorktreeId,
+    Restauracao, State, Tab, TabId, Worktree, WorktreeEntry, WorktreeId,
     agente::{self, Presenca, Sinal},
     notificacoes::Fonte,
     update,
@@ -1110,7 +1110,9 @@ impl Root {
             sessions::Evento::Titulo(titulo) => {
                 self.dispatch(Event::SetTabTitle { tab, title: titulo }, cx);
             }
-            sessions::Evento::Diretorio(_) => {}
+            sessions::Evento::Diretorio(caminho) => {
+                self.dispatch(Event::DiretorioDaAba { tab, caminho }, cx);
+            }
             sessions::Evento::Sino => {
                 let silenciar = self.silenciar(tab);
                 self.dispatch(
@@ -1169,6 +1171,7 @@ impl Root {
                         evento,
                         pid,
                         fim,
+                        retomar,
                     } => {
                         self.dispatch(
                             Event::PresencaDeAgente {
@@ -1177,6 +1180,7 @@ impl Root {
                                 evento,
                                 pid,
                                 fim,
+                                retomar,
                             },
                             cx,
                         );
@@ -1334,6 +1338,7 @@ impl Root {
                     },
                     pid: None,
                     fim: false,
+                    retomar: None,
                 },
                 cx,
             );
@@ -1389,6 +1394,35 @@ impl Root {
         Some(worktree.path.clone())
     }
 
+    /// A aba, em qualquer layout (a que está na tela ou a de outra worktree).
+    fn aba(&self, tab: TabId) -> Option<&Tab> {
+        std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(core_state::Layout::panes)
+            .flat_map(|pane| &pane.tabs)
+            .find(|aba| aba.id == tab)
+    }
+
+    /// Diretório em que a aba deve reabrir: o último `OSC 7` quando ele ainda existe, senão o da
+    /// worktree.
+    fn diretorio_da_aba(&self, tab: TabId) -> Option<std::path::PathBuf> {
+        let da_aba = self
+            .aba(tab)
+            .and_then(|aba| aba.cwd.as_deref())
+            .map(std::path::PathBuf::from)
+            .filter(|caminho| caminho.is_dir());
+
+        da_aba.or_else(|| self.worktree_directory(tab))
+    }
+
+    /// Comando que retoma o agente desta aba, quando ele foi reportado e a retomada está ligada.
+    fn retomada_da_aba(&self, tab: TabId) -> Option<String> {
+        if !self.settings.resume_sessions {
+            return None;
+        }
+        self.aba(tab)?.retomada.as_ref().map(|r| r.comando.clone())
+    }
+
     /// Terminal da aba, criando na primeira vez — no diretório da worktree selecionada.
     ///
     /// `None` quando a PTY não sobe: a falha vai para a barra de status em vez de derrubar o app.
@@ -1403,7 +1437,9 @@ impl Root {
                 );
             }
             self.tabs_vistas.insert(tab.get(), Instant::now());
-            let cwd = self.worktree_directory(tab);
+            // O diretório do shell vale mais que a raiz da worktree: é onde a pessoa estava
+            // quando a máquina caiu (`OSC 7`). Só quando ele ainda existe.
+            let cwd = self.diretorio_da_aba(tab);
             let prefixo = self.sessao_para(tab);
             let ambiente = self.ambiente_da_aba(tab);
             let envs: Vec<(&str, &str)> = ambiente
@@ -1417,7 +1453,17 @@ impl Root {
                 let bounds = self.pane_bounds.borrow();
                 tamanho_do_painel(&self.state, &bounds, self.cell, tab).unwrap_or((80, 24))
             };
-            match terminal::Terminal::spawn_with(cols, rows, cwd.as_deref(), &prefixo, &envs) {
+            // O `zmx` só usa o argv na criação da sessão: se ela está viva, o comando é ignorado
+            // e nada roda duas vezes.
+            let retomada = self.retomada_da_aba(tab);
+            match terminal::Terminal::spawn_with(
+                cols,
+                rows,
+                cwd.as_deref(),
+                &prefixo,
+                &envs,
+                retomada.as_deref(),
+            ) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
@@ -4690,6 +4736,9 @@ impl Root {
                         self.settings.rich_agent_notifications =
                             !self.settings.rich_agent_notifications;
                     }
+                    crate::ui::settings::ChaveDeAgente::Retomada => {
+                        self.settings.resume_sessions = !self.settings.resume_sessions;
+                    }
                 }
                 self.save_settings();
                 cx.notify();
@@ -4909,6 +4958,7 @@ impl Root {
                     .settings
                     .mute_notifications_for_active_surface,
                 rich_agent_notifications: self.settings.rich_agent_notifications,
+                resume_sessions: self.settings.resume_sessions,
                 notification_retention: self.settings.notification_retention,
                 scripts: &self.scripts_globais_da_tela(),
                 scripts_globais_path: persistence::scripts::caminho_global().map_or_else(

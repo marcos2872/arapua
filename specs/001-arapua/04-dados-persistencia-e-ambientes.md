@@ -183,6 +183,11 @@ Cada superfície persistida também pode carregar `agents: [ {agent, pids, activ
 source} ]` — capturado no quit para que os badges sobrevivam ao relançamento (os agentes
 só emitem `session_start` uma vez por processo).
 
+Duas chaves da aba sobrevivem a um **reboot** (`03` §5.2): `cwd` (último `OSC 7`, o
+diretório onde o shell reabre) e `retomada: { agente, comando }` (o comando que o hook do
+agente reportou, ex.: `pi --session <id>`). O processo morre com a máquina; a aba volta com
+o diretório e, quando há retomada, com a conversa do agente.
+
 Casos de borda que o formato precisa suportar:
 
 - worktree sem painéis (layout vazio) é válido → registro apagado;
