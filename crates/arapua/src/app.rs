@@ -277,6 +277,9 @@ pub struct Root {
     /// Conta escolhida no card esperando o token chegar da thread do `gh`, com o repositório
     /// para que ela foi escolhida (trocar de worktree no meio não muda o destino).
     escolha_pendente: Option<(PathBuf, String)>,
+    /// Alguma aba fechou desde o último `render`: é quando o atlas precisa largar texturas
+    /// (fazer isso todo quadro alocaria o conjunto de abas 60×/s).
+    atlas_sujo: bool,
 }
 
 /// O que a thread das contas devolve: as contas e, por login, token + identidade.
@@ -621,6 +624,7 @@ impl Root {
             contas_por_repo: persistence::github::Contas::default(),
             contas_thread: None,
             escolha_pendente: None,
+            atlas_sujo: false,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -1754,6 +1758,10 @@ impl Root {
             .filter(|id| !live.contains(id))
             .copied()
             .collect();
+
+        if !fechadas.is_empty() {
+            self.atlas_sujo = true;
+        }
 
         self.terminals.retain(|id, _| live.contains(id));
         // Watcher de aba fechada para de ler antes de qualquer kill (`05` §2.3, item 8).
@@ -4182,15 +4190,20 @@ impl Render for Root {
         self.atender_pedido_de_scripts();
 
         // Textura de aba fechada sai do atlas: sem isso o `drop_image` só aconteceria na
-        // expulsão por orçamento, e a prévia do gerenciador ficaria na GPU para sempre.
-        let vivas: std::collections::HashSet<u64> = std::iter::once(&self.state.layout)
-            .chain(self.state.layouts.values())
-            .flat_map(core_state::Layout::tabs_ids)
-            .map(core_state::TabId::get)
-            .collect();
-        self.images
-            .borrow_mut()
-            .podar(|aba| vivas.contains(&aba), window);
+        // expulsão por orçamento, e a prévia do gerenciador ficaria na GPU para sempre. Só quando
+        // uma aba fechou de fato (`forget_closed_terminals` avisa): montar o conjunto de abas a
+        // cada quadro seria alocação a 60 fps.
+        if self.atlas_sujo {
+            self.atlas_sujo = false;
+            let vivas: std::collections::HashSet<u64> = std::iter::once(&self.state.layout)
+                .chain(self.state.layouts.values())
+                .flat_map(core_state::Layout::tabs_ids)
+                .map(core_state::TabId::get)
+                .collect();
+            self.images
+                .borrow_mut()
+                .podar(|aba| vivas.contains(&aba), window);
+        }
 
         if self.pedido_abrir_repositorio {
             self.pedido_abrir_repositorio = false;

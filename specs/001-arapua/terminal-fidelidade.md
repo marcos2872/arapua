@@ -79,11 +79,15 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
      gerenciador muda de imagem o tempo todo). O recorte entra na chave porque o placeholder
      unicode chega fatiado — uma textura por linha de células;
    - a expulsão do atlas é **LRU por uso e por bytes**: 256 texturas ou 128 MB de RGBA, o que
-     vier primeiro, sempre a mais antiga e **nunca** a do quadro que está sendo pintado (senão
-     uma imagem grande sozinha na tela seria recriada e reenviada a cada quadro). Contar só
-     texturas não bastava: um print 2059×1406 ocupa 11,6 MB de pixels no atlas;
-   - aba fechada devolve as texturas dela (`TerminalImages::podar`, no `render`): sem isso, cada
-     arquivo navegado com prévia deixaria a textura na GPU até a expulsão por orçamento;
+     vier primeiro, sempre a mais antiga — e a textura pedida agora **nunca** sai (senão uma
+     imagem grande sozinha na tela seria recriada e reenviada a cada quadro). As outras do mesmo
+     quadro ainda são evictáveis: um quadro com imagens somando mais que o orçamento volta a
+     fazer churn (`shortcut:` em `expulsar`). Contar só texturas não bastava: um print 2059×1406
+     ocupa 11,6 MB de pixels no atlas;
+   - aba fechada devolve as texturas dela (`TerminalImages::podar`) — chamado quando uma aba
+     fecha (`forget_closed_terminals`), não a cada quadro, que seria alocar o conjunto de abas a
+     60 fps. Sem isso, cada arquivo navegado com prévia deixaria a textura na GPU até a expulsão
+     por orçamento;
    - a célula do placeholder **não** vira glifo (`cell_of` limpa o `U+10EEEE` e os diacríticos).
      Sem isso a prévia da TUI vira uma parede de `@`;
    - o armazenamento de imagem sobe para 320 MB por tela, o mesmo default do Ghostty: com os

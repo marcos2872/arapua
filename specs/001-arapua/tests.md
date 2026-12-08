@@ -185,7 +185,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Env da sessão se identifica (`TERM_PROGRAM` + versão do emulador): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
 | Atlas das imagens: expulsão é LRU e nunca a textura do quadro | `terminal_images::tests::excedente_e_o_mais_antigo_e_nunca_a_textura_do_quadro` |
 | Atlas das imagens: orçamento em bytes, não em número de texturas | `terminal_images::tests::orcamento_em_bytes_conta_o_peso_e_nao_o_numero_de_texturas` |
-| Fechar a aba larga as texturas dela | `terminal_images::tests::podar_larga_a_textura_da_aba_fechada` |
+| Atlas das imagens: reinserir a mesma chave troca a textura, sem somar o peso duas vezes | `terminal_images::tests::reinserir_a_mesma_chave_nao_soma_o_peso_duas_vezes` |
+| Texturas mortas são as da aba que sumiu | `terminal_images::tests::mortas_sao_as_da_aba_que_sumiu` |
 | Retomada de sessão nasce no tamanho do painel medido (e não em 80×24) | `app::tests::retomada_nasce_no_tamanho_do_painel` |
 | Hooks mandam o comando de retomada (`pi --session`, `claude --resume`) no `session_start` | `agente::tests::hooks_mandam_o_comando_de_retomada` |
 

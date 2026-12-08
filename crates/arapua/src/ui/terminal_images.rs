@@ -88,8 +88,9 @@ impl TerminalImages {
 
     /// Larga as texturas de abas que não existem mais (aba fechada).
     ///
-    /// Sem isso, cada arquivo navegado no gerenciador com prévia deixaria a textura para sempre
-    /// no atlas: o `drop_image` só aconteceria na expulsão por orçamento.
+    /// Chamado quando uma aba fecha, não a cada quadro: sem isso, cada arquivo navegado no
+    /// gerenciador com prévia deixaria a textura para sempre no atlas — o `drop_image` só
+    /// aconteceria na expulsão por orçamento.
     pub fn podar(&mut self, vivo: impl Fn(u64) -> bool, window: &mut Window) {
         for key in self.mortas(vivo) {
             self.remover(key, window);
@@ -114,7 +115,8 @@ impl TerminalImages {
     fn inserir(&mut self, key: Key, aba: Option<u64>, imagem: Arc<RenderImage>, bytes: usize) {
         self.relogio += 1;
         self.bytes += bytes;
-        self.cache.insert(
+        // Reinserir a mesma chave troca a textura: os bytes da antiga saem da conta junto.
+        if let Some(antiga) = self.cache.insert(
             key,
             Textura {
                 imagem,
@@ -122,13 +124,19 @@ impl TerminalImages {
                 bytes,
                 uso: self.relogio,
             },
-        );
+        ) {
+            self.bytes -= antiga.bytes;
+        }
     }
 
     /// Tira do atlas o que passou do teto, do mais antigo para o mais novo.
     ///
-    /// `atual` é a textura deste quadro: ela nunca sai, senão uma imagem grande sozinha na tela
+    /// `atual` é a textura pedida agora: ela nunca sai, senão uma imagem grande sozinha na tela
     /// seria recriada e reenviada a cada quadro.
+    ///
+    /// shortcut: só a textura do placement corrente fica presa; as outras do mesmo quadro são
+    /// evictáveis. Num quadro com imagens somando mais que `ORCAMENTO_BYTES` o churn volta —
+    /// pine o conjunto do quadro se isso aparecer.
     fn expulsar(&mut self, window: &mut Window, atual: Key) {
         while let Some(key) = self.excedente(atual) {
             self.remover(key, window);
@@ -234,7 +242,17 @@ mod tests {
     }
 
     #[test]
-    fn podar_larga_a_textura_da_aba_fechada() {
+    fn reinserir_a_mesma_chave_nao_soma_o_peso_duas_vezes() {
+        let mut images = TerminalImages::default();
+        images.inserir(chave(7, 0), Some(7), textura(), 10);
+        images.inserir(chave(7, 0), Some(7), textura(), 10);
+
+        assert_eq!(images.bytes, 10);
+        assert_eq!(images.texturas(), 1);
+    }
+
+    #[test]
+    fn mortas_sao_as_da_aba_que_sumiu() {
         let mut images = TerminalImages::default();
         encher(&mut images, 3, 7);
         encher(&mut images, 2, 8);
