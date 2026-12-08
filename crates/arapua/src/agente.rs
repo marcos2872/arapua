@@ -73,11 +73,12 @@ if [ -n "$ARAPUA_SOCKET_PATH" ] && [ -n "$pai" ]; then
 fi
 
 # Comando que reabre a conversa depois de um reboot (`03` §5.2). O Claude manda o JSON do hook
-# no stdin e o `session_id` dele é o que permite `--resume`; o `timeout` existe porque um stdin
-# de terminal não fecha sozinho (invocação manual do hook).
+# no stdin e o `session_id` dele é o que permite `--resume`. O `cat` só roda quando o stdin é um
+# pipe (o agente escreve e fecha): com stdin de terminal — invocação manual do hook — ele ficaria
+# esperando, e a espera era o que segurava o `session_start` por um segundo.
 retomada=""
-if [ "$agente" = claude ] && [ "$evento" = SessionStart ] && command -v timeout >/dev/null 2>&1; then
-    json=$(timeout 1 cat 2>/dev/null)
+if [ "$agente" = claude ] && [ "$evento" = SessionStart ] && [ ! -t 0 ]; then
+    json=$(cat 2>/dev/null)
     id=$(printf '%s' "$json" \
         | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
         | head -n 1)
@@ -970,8 +971,8 @@ mod tests {
         assert!(SCRIPT.contains("\"session_id\""));
         assert!(SCRIPT.contains("claude --resume"));
         assert!(SCRIPT.contains(";retomar="));
-        // Ler stdin sem `timeout` travaria quando o hook roda à mão num terminal.
-        assert!(SCRIPT.contains("timeout 1 cat"));
+        // Ler o stdin só quando ele é um pipe: um terminal ali (hook rodado à mão) travaria tudo.
+        assert!(SCRIPT.contains("[ ! -t 0 ]"));
     }
 
     #[test]
