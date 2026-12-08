@@ -33,16 +33,16 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 321):
+Testes individualizados (`make test` roda os 440):
 
 ```sh
 cargo test -p control               # socket, protocolo, deeplinks, CLI, política (50)
-cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (81)
-cargo test -p git-repo              # worktrees com git real (8)
-cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (37)
-cargo test -p sessions              # zmx, frames do socket, OSC (36)
-cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (55)
-cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (54)
+cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (117)
+cargo test -p git-repo              # worktrees com git real (14)
+cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (58)
+cargo test -p sessions              # zmx, frames do socket, OSC (38)
+cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (64)
+cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (99)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -241,12 +241,16 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   `retomar=<base64>` (`pi --session <id>`, `claude --resume <id>`): é o que faz a **conversa**
   voltar depois de um reboot — o processo não volta (sessão é processo; o socket do `zmx` vive em
   `/run`, que é tmpfs). O comando é validado em `core-state::agente` (binário do próprio agente,
-  allowlist, sem metacaractere de shell) e vira o argv do `zmx attach`, que só usa argv na
-  **criação** da sessão.
+  allowlist, sem metacaractere de shell) e vira **argv** do `zmx attach` (`zmx attach <sessão> pi
+  --session <id>`), que só usa argv na **criação** da sessão. **Nenhum shell é intermediário**: o
+  agente é o processo da PTY, e quando ele sai a aba fica com o último quadro (não sobra um shell,
+  como antes do `fix/pendencias-17-18-19`).
 - **Aba guarda `cwd` e `retomada`** no `state.json`: o `cwd` vem do `OSC 7` (já lido pelo scanner;
   `Root::sinal` traduz) e a `retomada` do `OSC 3008`. Os dois entram na assinatura do layout, então
   mudar de diretório já agenda a gravação; o spawn usa `diretorio_da_aba`/`retomada_da_aba` (com a
-  chave `resumeSessions` para desligar).
+  chave `resumeSessions` para desligar, em Configurações → **agentes**). Como a `retomada` agora vem
+  do disco, `retomada_da_aba` valida de novo (`agente::retomada_argv`): arquivo editado à mão não
+  escolhe o que roda no boot.
 - **Sessão recebe `ARAPUA_*`** (`terminal_for` → `app/controle.rs::ambiente_da_sessao`):
   `ARAPUA_TAB_ID`, `ARAPUA_SURFACE_ID`, `ARAPUA_WORKTREE_ID` (caminho percent-encoded),
   `ARAPUA_WORKTREE_PATH`, `ARAPUA_REPO_ID`, `ARAPUA_ROOT_PATH`, `ARAPUA_SOCKET_PATH`,

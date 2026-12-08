@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (116 testes, `crates/core-state/src/`)
+## core-state (117 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -45,7 +45,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | `OSC 7` guarda o diretório da aba (é onde ela reabre) e é persistido; caminho relativo é ignorado | `diretorio_do_shell_fica_na_aba_e_e_persistido` |
 | Presença grava o comando de retomada na aba e o limpa quando o agente sai | `presenca_guarda_e_limpa_o_comando_de_retomada` |
 | `retomar=` do `OSC 3008` vem em base64 | `agente::tests::retomada_do_osc_3008_vem_em_base64` |
-| Comando de retomada recusado fora do próprio agente, com metacaractere de shell ou longo | `agente::tests::retomada_recusa_comando_que_nao_e_do_agente` |, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
+| Comando de retomada recusado fora do próprio agente, com metacaractere de shell ou longo | `agente::tests::retomada_recusa_comando_que_nao_e_do_agente` |
+| Comando de retomada vira argv pela mesma validação (vem do disco no boot) | `agente::tests::argv_da_retomada_vem_da_validacao_do_comando` |, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
 | Maior id percorre a árvore inteira | `maior_id_percorre_a_arvore_inteira` |
 
 | Presença: `start`/`end` do `3008`, `event`/`pid`, `kind=notify` com base64, campo repetido e agente inválido descartados | `agente::tests::{start_sem_evento_e_session_start, end_marca_fim_e_traz_pid, evento_desconhecido_e_descartado, campo_repetido_invalida_a_mensagem, agente_fora_do_formato_e_descartado, notify_rico_decodifica_titulo_e_corpo, notify_sem_titulo_ou_com_base64_torto_e_descartado}` |
@@ -85,7 +86,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (63 testes, `crates/terminal/src/`)
+## terminal (64 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -102,7 +103,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Scroll no histórico e volta ao fim | `screen::tests::scroll_sobe_no_historico_e_volta_ao_fim` |
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
 | Imagem do kitty gráfico (`APC _G`, RGB cru) vira placement com RGBA na célula certa | `screen::tests::imagem_do_kitty_grafico_chega_na_grade` |
-| Comando de retomada roda antes do shell e deixa o shell no lugar dele | `pty::tests::comando_de_retomada_roda_antes_do_shell` |
+| Comando de retomada é o processo da PTY, sem shell no meio (a PTY encerra quando ele sai) | `pty::tests::comando_de_retomada_e_o_processo_da_pty_sem_shell` |
+| Comando de retomada entra no fim do argv do prefixo (`zmx attach <sessão> <agente>`) | `pty::tests::comando_de_retomada_entra_depois_do_prefixo` |
 | Pixels da imagem ficam em cache por geração (sem `vt_write`, não recopia) | `screen::tests::pixels_da_imagem_ficam_em_cache` |
 | Placeholder unicode (`U+10EEEE`, o que o superfile manda) vira imagem e não vira glifo | `screen::tests::placeholder_unicode_do_kitty_vira_imagem` |
 | Título por OSC 0/2 | `screen::tests::titulo_reportado_por_osc_e_lido` |
@@ -135,7 +137,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 78 testes)
+## arapua (binário, 99 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -180,14 +182,17 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
-| Env da sessão se identifica (`TERM_PROGRAM`): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
+| Env da sessão se identifica (`TERM_PROGRAM` + versão do emulador): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
+| Atlas das imagens: expulsão é LRU e nunca a textura do quadro | `terminal_images::tests::excedente_e_o_mais_antigo_e_nunca_a_textura_do_quadro` |
+| Atlas das imagens: orçamento em bytes, não em número de texturas | `terminal_images::tests::orcamento_em_bytes_conta_o_peso_e_nao_o_numero_de_texturas` |
+| Fechar a aba larga as texturas dela | `terminal_images::tests::podar_larga_a_textura_da_aba_fechada` |
 | Retomada de sessão nasce no tamanho do painel medido (e não em 80×24) | `app::tests::retomada_nasce_no_tamanho_do_painel` |
 | Hooks mandam o comando de retomada (`pi --session`, `claude --resume`) no `session_start` | `agente::tests::hooks_mandam_o_comando_de_retomada` |
 
 | Conta do GitHub por projeto: o parse do `gh auth status` (login e ativa), sem conta e inválido; identidade com email do perfil e cair no `noreply`; sem `id` não inventa email | `github::tests::{contas_de_json_le_login_e_ativa, contas_de_json_sem_conta_fica_vazio, contas_de_json_invalido_e_erro, identidade_usa_o_email_do_perfil_quando_existe, identidade_sem_email_cai_no_noreply_da_conta, identidade_sem_id_nao_inventa_email}` |
 | `GH_TOKEN` e `GIT_AUTHOR_*`/`GIT_COMMITTER_*` da conta escolhida entram no ambiente da sessão; sem identidade só o token | `ambiente_leva_a_conta_do_github_do_projeto`, `sem_identidade_so_o_token_entra` |
 
-## persistence (53 testes, `crates/persistence/src/`)
+## persistence (58 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -208,7 +213,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Recência: ausente = vazia, ida e volta, arquivo torto, teto e repetidos | `recencia::tests::{arquivo_ausente_e_recencia_vazia, ida_e_volta, arquivo_torto_vira_recencia_vazia, repetido_e_excedente_ficam_de_fora}` |
 | Gerenciador de comandos no arquivo: adicionar preserva o que já estava (inclusive campo desconhecido), remove só o pedido, atualiza o de mesmo id | `scripts::tests::{adicionar_preserva_o_que_ja_estava_no_arquivo, adicionar_cria_o_arquivo_quando_nao_existe, remover_tira_so_o_script_pedido, atualizar_troca_o_script_de_mesmo_id}` |
 
-## sessions (37 testes, `crates/sessions/src/`)
+## sessions (38 testes, `crates/sessions/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -220,6 +225,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Frame: inteiro, partido, dois no mesmo chunk, tag desconhecida | `frame::tests::{le_um_frame_inteiro, le_frame_partido_em_dois_chunks, le_dois_frames_no_mesmo_chunk, tag_desconhecida_vira_outra_e_init_e_reconhecida, payload_vazio_e_frame_valido}` |
 | Versão de protocolo diferente e payload acima do teto desalinham | `frame::tests::{versao_diferente_desalinha_em_vez_de_virar_lixo, tamanho_absurdo_desalinha}` |
 | `OSC 7` com espaço percent-encoded vira caminho com espaço (é o que `make shell` emite) | `osc::tests::osc7_com_espaco_percent_encoded_vira_caminho` |
+| `OSC 7` desfaz `%25` uma vez só (`100%25%20ok` vira `100% ok`) | `osc::tests::osc7_desfaz_o_porcento_escapado_uma_vez_so` |
 | OSC: título com BEL e com ST, sino, cwd, notificação, presença, fim de comando | `osc::tests::{titulo_com_bel, titulo_com_st, sino_fora_de_sequencia, osc7_vira_diretorio_sem_host, notificacao_presenca_e_fim_de_comando}` |
 | OSC: sequência partida, gigante descartada, CSI/escape ignorados, código desconhecido | `osc::tests::{sequencia_partida_entre_chamadas, sequencia_gigante_e_descartada_sem_engolir_a_seguinte, csi_e_escape_solto_sao_ignorados, escape_dentro_da_sequencia_nao_termina_errado, codigo_desconhecido_nao_gera_evento}` |
 | Leitor passivo contra socket de mentira: título, tags ignoradas, socket ausente | `passivo::tests::{le_titulo_de_sessao_dormente, frames_de_outras_tags_nao_viram_evento, socket_que_nao_existe_nao_derruba_o_app}` |
