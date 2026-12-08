@@ -39,8 +39,9 @@ ausente, torto ou com caminho desconhecido não derruba nada: o repositório cai
 
 ## Na tela
 
-- **Chip na barra de título**, à direita, antes do botão de rodar: ícone do GitHub + login. Cor de
-  destaque quando o projeto tem conta escolhida; apagado quando é a conta ativa do `gh` (herdada).
+- **Chip na barra de título**, à direita, antes do botão de rodar: ícone do GitHub + login. Texto
+  pleno quando o projeto tem conta escolhida; tom suave (`text_muted`) quando é a conta ativa do
+  `gh` (herdada) — as duas leem bem, a diferença é só o peso.
   Só aparece para repositório git com worktree em foco.
 - **Clique** abre o card ancorado abaixo, uma linha por conta logada (`✓` na escolhida, `ativa do
   gh` na ativa) e, quando há escolha fixa, `seguir a conta ativa do gh`.

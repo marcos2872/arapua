@@ -187,11 +187,12 @@ fn github_chip(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
-    // Herdada é mais apagada: o projeto não escolheu esta conta, ela é a ativa do `gh`.
+    // Herdada já é legível: sem escolha do projeto, a conta ativa do `gh` aparece normal. Só a
+    // escolhida ganha o texto pleno.
     let cor = if github.escolhida {
-        palette.text_muted
+        palette.text
     } else {
-        palette.border
+        palette.text_muted
     };
     let dica = if github.escolhida {
         "conta deste projeto · clique para trocar"
