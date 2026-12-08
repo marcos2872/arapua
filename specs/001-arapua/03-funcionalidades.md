@@ -348,7 +348,8 @@ Regras do formato:
   do Claude. Fica na aba (persistido no `state.json`) e é o argv do `zmx attach` na volta.
   Só é aceito quando o binário é o **próprio** agente, ele está na lista de retomáveis
   (`pi`, `claude`, `codex`, `opencode`), o comando tem até 256 bytes e nenhum metacaractere
-  de shell — ele roda via `sh -lc`, e o sinal vem de dentro do terminal.
+  de shell — ele vira **argv** (`pi --session <id>`, sem `sh -c` no meio), e o sinal vem de
+  dentro do terminal. Na volta o comando é validado de novo, porque agora ele vem do disco.
 - Sinais não são autenticados: o pior caso é um badge/notificação espúria (texto é
   sanitizado e cortado do lado do app) ou um comando de retomada do próprio agente.
 - Origem que fala o protocolo nativamente reporta presença por **OSC 7501** (program

@@ -285,7 +285,8 @@ const LIMITE_RETOMADA: usize = 256;
 
 /// O comando de retomada é do próprio agente, é curto e não tem metacaractere de shell?
 ///
-/// O comando roda via `sh -lc` no boot: `|`, `;`, `$`, crase e aspas ficam de fora por construção.
+/// O comando vira argv no boot (`retomada_argv`), e é a validação que garante que ele é mesmo
+/// do agente: `|`, `;`, `$`, crase e aspas ficam de fora por construção.
 fn retomada_valida(agente: &str, comando: &str) -> bool {
     if !RETOMAVEIS.contains(&agente) || comando.len() > LIMITE_RETOMADA {
         return false;
@@ -301,6 +302,16 @@ fn retomada_valida(agente: &str, comando: &str) -> bool {
                     b' ' | b'-' | b'_' | b'.' | b'/' | b':' | b'@' | b'+' | b'=' | b','
                 )
         })
+}
+
+/// O comando de retomada em argv, se ele for válido para o agente.
+///
+/// É a única porta para executar o que está gravado em `state.json`: o comando vem do disco no
+/// boot, então é validado de novo aqui (um arquivo editado à mão não escolhe o que roda).
+/// O charset da validação dispensa aspas: separar por espaço basta.
+#[must_use]
+pub fn retomada_argv(agente: &str, comando: &str) -> Option<Vec<String>> {
+    retomada_valida(agente, comando).then(|| comando.split(' ').map(str::to_owned).collect())
 }
 
 /// Interpreta o corpo de um `OSC 7501`.
@@ -613,6 +624,18 @@ mod tests {
         // Agente fora da lista de retomáveis também não.
         let corpo = format!("start=vim;event=busy;retomar={}", b64("vim -c q"));
         assert_eq!(retomada_de(&corpo), None);
+    }
+
+    #[test]
+    fn argv_da_retomada_vem_da_validacao_do_comando() {
+        // O que está no disco passa por aqui antes de virar processo: sem interpolação.
+        assert_eq!(
+            super::retomada_argv("claude", "claude --resume abc").as_deref(),
+            Some(&["claude".to_owned(), "--resume".to_owned(), "abc".to_owned()][..])
+        );
+        // Arquivo editado à mão não escolhe o que roda no boot.
+        assert_eq!(super::retomada_argv("pi", "pi --session x; rm -rf ~"), None);
+        assert_eq!(super::retomada_argv("bash", "bash -lc id"), None);
     }
 
     #[test]

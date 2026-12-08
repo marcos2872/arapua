@@ -65,15 +65,16 @@ impl Terminal {
     /// Abre o shell embrulhado por um prefixo de argv (`zmx attach …`), com as variáveis
     /// `ARAPUA_*` da sessão.
     ///
-    /// `specs/001-arapua/05-integracoes-e-protocolos.md` §2.1: o prefixo é argv extra, então o
-    /// shell do usuário continua sendo o shell real.
+    /// `specs/001-arapua/05-integracoes-e-protocolos.md` §2.1: tudo é argv, então o shell do
+    /// usuário continua sendo o shell real — e, com `comando` (a retomada do agente), o agente é
+    /// o processo da PTY, sem `sh -c` no meio.
     pub fn spawn_with(
         cols: u16,
         rows: u16,
         cwd: Option<&std::path::Path>,
         prefixo: &[std::ffi::OsString],
         envs: &[(&str, &str)],
-        comando: Option<&str>,
+        comando: &[std::ffi::OsString],
     ) -> anyhow_like::Result<Self> {
         Ok(Self {
             session: Session::spawn_with(cols, rows, cwd, prefixo, envs, comando)?,

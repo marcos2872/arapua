@@ -1449,12 +1449,26 @@ impl Root {
         da_aba.or_else(|| self.worktree_directory(tab))
     }
 
-    /// Comando que retoma o agente desta aba, quando ele foi reportado e a retomada está ligada.
-    fn retomada_da_aba(&self, tab: TabId) -> Option<String> {
+    /// Argv que retoma o agente desta aba, quando ele foi reportado e a retomada está ligada.
+    ///
+    /// O comando vem do `state.json`, então é validado de novo aqui (`core_state::agente`: binário
+    /// do próprio agente, allowlist, sem metacaractere): um arquivo editado à mão não escolhe o que
+    /// roda no boot. Ele vira argv — nenhum shell interpreta nada.
+    fn retomada_da_aba(&self, tab: TabId) -> Option<Vec<std::ffi::OsString>> {
         if !self.settings.resume_sessions {
             return None;
         }
-        self.aba(tab)?.retomada.as_ref().map(|r| r.comando.clone())
+        let retomada = self.aba(tab)?.retomada.as_ref()?;
+        let argv = agente::retomada_argv(&retomada.agente, &retomada.comando);
+
+        if argv.is_none() {
+            crate::log_warn!(
+                "retomada descartada para a aba {}: comando inválido",
+                tab.get()
+            );
+        }
+
+        argv.map(|argv| argv.into_iter().map(std::ffi::OsString::from).collect())
     }
 
     /// Terminal da aba, criando na primeira vez — no diretório da worktree selecionada.
@@ -1488,15 +1502,15 @@ impl Root {
                 tamanho_do_painel(&self.state, &bounds, self.cell, tab).unwrap_or((80, 24))
             };
             // O `zmx` só usa o argv na criação da sessão: se ela está viva, o comando é ignorado
-            // e nada roda duas vezes.
-            let retomada = self.retomada_da_aba(tab);
+            // e nada roda duas vezes. Sem shell: o agente é o processo da PTY.
+            let retomada = self.retomada_da_aba(tab).unwrap_or_default();
             match terminal::Terminal::spawn_with(
                 cols,
                 rows,
                 cwd.as_deref(),
                 &prefixo,
                 &envs,
-                retomada.as_deref(),
+                &retomada,
             ) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o

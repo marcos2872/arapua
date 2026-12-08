@@ -625,12 +625,6 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     props.rich_agent_notifications,
                     "título e corpo vindos do hook, não do OSC 9",
                 ),
-                (
-                    ChaveDeAgente::Retomada,
-                    "retomar agente ao abrir",
-                    props.resume_sessions,
-                    "reabre o agente da aba no comando que ele reportou, depois de reiniciar",
-                ),
             ] {
                 let mut segment = segmented(format!("chave-{}", rotulo));
                 for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
@@ -828,6 +822,42 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     on_action(SettingsAction::RecarregarAgentes, window, cx)
                 }
             };
+
+            // Ciclo de vida do agente, não notificação: a retomada reabre a conversa depois de
+            // reiniciar a máquina (`03` §5.2).
+            let retomada = {
+                let ligado = props.resume_sessions;
+                let mut segment = segmented("chave-retomar");
+                for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                    let on_action = on_action.clone();
+                    segment = segment.child(choice(
+                        palette,
+                        format!("chave-retomar-{texto}"),
+                        texto,
+                        ligado == valor,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            if ligado != valor {
+                                on_action(
+                                    SettingsAction::AlternarChave(ChaveDeAgente::Retomada),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        },
+                    ));
+                }
+                segment.into_any_element()
+            };
+            column = column.child(row(
+                palette,
+                "chave-retomar",
+                "retomar agente ao abrir",
+                retomada,
+                Some(
+                    "reabre o agente da aba no comando que ele reportou, depois de reiniciar"
+                        .into(),
+                ),
+            ));
 
             column = column.child(
                 div()

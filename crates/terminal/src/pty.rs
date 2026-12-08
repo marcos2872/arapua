@@ -27,13 +27,14 @@ impl std::fmt::Debug for Session {
 impl Session {
     /// Sobe o shell padrão do usuário (`$SHELL`, senão `/bin/sh`) no diretório dado.
     pub fn spawn(cols: u16, rows: u16, cwd: Option<&std::path::Path>) -> Result<Self> {
-        Self::spawn_with(cols, rows, cwd, &[], &[], None)
+        Self::spawn_with(cols, rows, cwd, &[], &[], &[])
     }
 
     /// Sobe um comando prefixado ao shell (usado para `zmx attach … <shell>`), com variáveis de
     /// ambiente extras (`ARAPUA_*` de cada sessão, `04` §4.1).
     ///
-    /// O prefixo é argv, não string de shell: o shell do usuário continua sendo o shell real
+    /// Tudo é argv, não string de shell: o prefixo (`zmx attach …`) e o `comando` (o agente da
+    /// retomada, `03` §5.2) nunca passam por um shell no meio
     /// (`specs/001-arapua/05-integracoes-e-protocolos.md` §2.1).
     pub fn spawn_with(
         cols: u16,
@@ -41,39 +42,25 @@ impl Session {
         cwd: Option<&std::path::Path>,
         prefixo: &[std::ffi::OsString],
         envs: &[(&str, &str)],
-        comando: Option<&str>,
+        comando: &[std::ffi::OsString],
     ) -> Result<Self> {
-        // Comando de retomada: roda antes do shell e deixa o shell no lugar dele quando o
-        // agente sai (`03` §5.2). Vai como argv do `sh -c`, nunca interpolado numa string.
-        let corpo = comando.map(|comando| format!("{comando}; exec {} -l", shell()));
+        let mut argv: Vec<std::ffi::OsString> = prefixo.to_vec();
 
-        let mut command = match prefixo.split_first() {
-            Some((programa, args)) => {
-                let mut command = CommandBuilder::new(programa);
-                for arg in args {
-                    command.arg(arg);
-                }
-                command
-            }
-            None => CommandBuilder::new(shell()),
+        // Sem comando, quem fecha o argv é o shell do usuário (o prompt de sempre). Com comando,
+        // ele é o processo da PTY: o agente roda direto, sem `sh -c` interpretando nada.
+        if comando.is_empty() {
+            argv.push(shell().into());
+        } else {
+            argv.extend(comando.iter().cloned());
+        }
+
+        // `argv` nunca é vazio (o shell entra acima); o `if let` só evita o `unwrap`.
+        let Some((programa, args)) = argv.split_first() else {
+            return Err("sessão sem programa".to_owned().into());
         };
-
-        match &corpo {
-            Some(corpo) if !prefixo.is_empty() => {
-                command.arg("/bin/sh");
-                command.arg("-lc");
-                command.arg(corpo);
-            }
-            Some(corpo) => {
-                // Sem sessão (`zmx`) não há prefixo: o comando é o próprio processo da PTY.
-                command = CommandBuilder::new("/bin/sh");
-                command.arg("-lc");
-                command.arg(corpo);
-            }
-            None if !prefixo.is_empty() => {
-                command.arg(shell());
-            }
-            None => {}
+        let mut command = CommandBuilder::new(programa);
+        for arg in args {
+            command.arg(arg);
         }
 
         Self::spawn_programa(cols, rows, cwd, command, envs)
@@ -245,8 +232,7 @@ mod tests {
             std::ffi::OsString::from("/usr/bin/env"),
             std::ffi::OsString::from("ARAPUA_TESTE=1"),
         ];
-        let mut session =
-            Session::spawn_with(80, 24, None, &prefixo, &[], None).expect("abrir PTY");
+        let mut session = Session::spawn_with(80, 24, None, &prefixo, &[], &[]).expect("abrir PTY");
 
         session.write(b"echo embrulho=$ARAPUA_TESTE\n");
 
@@ -255,33 +241,67 @@ mod tests {
     }
 
     #[test]
-    fn comando_de_retomada_roda_antes_do_shell() {
-        // O comando de retomada (`03` §5.2) roda e deixa o shell no lugar dele: quem usa a aba
-        // depois do agente não fica sem terminal.
-        let mut session =
-            Session::spawn_with(80, 24, None, &[], &[], Some("echo retomei")).expect("abrir PTY");
+    fn comando_de_retomada_e_o_processo_da_pty_sem_shell() {
+        // A retomada (`03` §5.2) é argv: ela roda direto, sem `sh -c` no meio. Sem shell, a PTY
+        // encerra quando o agente sai — é o que a aba mostra depois (`encerrada`).
+        let comando = [
+            std::ffi::OsString::from("/usr/bin/env"),
+            std::ffi::OsString::from("ARAPUA_TESTE=retomei"),
+        ];
+        let mut session = Session::spawn_with(80, 24, None, &[], &[], &comando).expect("abrir PTY");
 
-        let saida = read_until(&session, "retomei");
-        assert!(saida.contains("retomei"), "o comando não rodou: {saida:?}");
-
-        session.write(b"echo depois\n");
-
-        let output = read_until(&session, "depois");
+        let saida = read_until(&session, "ARAPUA_TESTE=retomei");
         assert!(
-            output.contains("depois"),
-            "o shell não ficou no lugar: {output:?}"
+            saida.contains("ARAPUA_TESTE=retomei"),
+            "o comando não rodou: {saida:?}"
+        );
+
+        // Nada de shell depois: quem terminou foi o processo da PTY.
+        let encerrada = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            session.encerrada().is_some()
+        });
+        assert!(encerrada, "a PTY devia encerrar com o comando");
+    }
+
+    #[test]
+    fn comando_de_retomada_entra_depois_do_prefixo() {
+        // `zmx attach <nome> <agente> …`: o prefixo continua sendo argv e o comando entra no fim,
+        // sem interpolação. Aqui o `env` faz o papel do `zmx`.
+        let prefixo = [std::ffi::OsString::from("/usr/bin/env")];
+        let comando = [std::ffi::OsString::from("ARAPUA_TESTE=depois-do-prefixo")];
+        let session =
+            Session::spawn_with(80, 24, None, &prefixo, &[], &comando).expect("abrir PTY");
+
+        let saida = read_until(&session, "ARAPUA_TESTE=depois-do-prefixo");
+        assert!(
+            saida.contains("ARAPUA_TESTE=depois-do-prefixo"),
+            "o comando não entrou no fim do argv: {saida:?}"
         );
     }
 
     #[test]
     fn variaveis_de_ambiente_chegam_na_sessao() {
-        let mut session = Session::spawn_with(80, 24, None, &[], &[("ARAPUA_TAB_ID", "7")], None)
-            .expect("abrir PTY");
+        // `GH_TOKEN` entra junto: é a env que faz `gh` e o credential helper do git seguirem a
+        // conta do projeto (`07`), e ela tem de chegar no processo da aba.
+        let mut session = Session::spawn_with(
+            80,
+            24,
+            None,
+            &[],
+            &[("ARAPUA_TAB_ID", "7"), ("GH_TOKEN", "gho_teste")],
+            &[],
+        )
+        .expect("abrir PTY");
 
         session.write(b"echo aba=$ARAPUA_TAB_ID\n");
 
         let output = read_until(&session, "aba=7");
         assert!(output.contains("aba=7"), "saída: {output:?}");
+
+        session.write(b"echo token=$GH_TOKEN\n");
+        let output = read_until(&session, "token=gho_teste");
+        assert!(output.contains("token=gho_teste"), "saída: {output:?}");
     }
 
     #[test]

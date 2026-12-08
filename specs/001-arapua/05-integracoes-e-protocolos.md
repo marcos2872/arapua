@@ -150,9 +150,10 @@ Detalhes que mudam o resultado:
 - O attach **nasce no diretório da aba** (`OSC 7`, quando ele ainda existe; senão a raiz da
   worktree). Quem emite o `OSC 7` é a integração de prompt do shell — `make shell` instala o bloco
   no `~/.zshrc`/`~/.bashrc`; sem ela o shell nunca reporta o diretório e a aba cai na worktree.
-  Quando há comando de retomada, o attach nasce com `sh -lc "<comando>; exec $SHELL -l"` no lugar
-  do shell puro (`03` §5.2). O `zmx` só usa o argv **na criação** da sessão, então o mesmo
-  `attach` que reata a sessão viva (restart do app) não roda nada duas vezes.
+  Quando há comando de retomada, o argv do attach termina nele (`zmx attach <sessão> pi --session
+  <id>`, `03` §5.2) — **sem shell no meio**: o agente é o processo da sessão (e o da PTY, quando
+  não há `zmx`). O `zmx` só usa o argv **na criação** da sessão, então o mesmo `attach` que reata
+  a sessão viva (restart do app) não roda nada duas vezes.
 - O attach **nasce no tamanho do painel**, nunca num 80×24 fixo: o primeiro cliente vira
   *leader* e o `zmx` reflui a própria tela e a PTY para o tamanho dele **antes** de
   serializar o snapshot (medido no `zmx` 1.0.2, `loop.zig`: `resizeTerm` antes do
@@ -309,14 +310,17 @@ O hook roda **sem terminal controlador** e com stdout capturado pelo agente. Por
 3. no caminho de notificação, lê o JSON do hook do stdin **uma vez** e extrai
    título/corpo com um `awk` portável (`LC_ALL=C`, para que os limites sejam em bytes) e
    base64 padrão — sem `jq`/`python`, para funcionar num host SSH cru. O mesmo JSON traz o
-   `session_id` do Claude, que vira o `retomar=` da presença (abaixo); o `cat` vai sob
-   `timeout 1`, senão a invocação manual do hook (stdin de terminal) travaria;
+   `session_id` do Claude, que vira o `retomar=` da presença (abaixo); o `cat` só roda quando o
+   stdin é um pipe (`[ ! -t 0 ]`), senão a invocação manual do hook (stdin de terminal) travaria
+   — e ler sob `timeout 1` segurava todo `session_start` do Claude por um segundo;
 4. no `session_start`, o hook manda `retomar=<base64 do comando>` — `pi --session <id>`,
    `claude --resume <id>`. É o que sobrevive a um reboot: o processo morre com a máquina, a
    conversa não. O comando é aceito só se o binário for o **próprio** agente, o agente estiver
    na lista de retomáveis (`pi`, `claude`, `codex`, `opencode`), tiver até 256 bytes e nenhum
-   metacaractere de shell — ele roda via `sh -lc` no boot, e o `OSC 3008` vem de dentro do
-   terminal (`core-state::agente::retomada_valida`).
+   metacaractere de shell — ele vira **argv** no boot (nenhum shell interpreta nada), e o `OSC
+   3008` vem de dentro do terminal (`core-state::agente::retomada_valida`). Como o comando é
+   lido do `state.json` na volta, ele é validado **de novo** ali (`retomada_argv`): arquivo
+   editado à mão não escolhe o que roda.
 
 Um clone que apenas imprime o escape em stdout vê o badge nunca acender: o agente
 engole a saída.
