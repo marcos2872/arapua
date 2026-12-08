@@ -37,6 +37,10 @@ EXEC_PATH   := $(CURDIR)/target/release/$(PKG)
 
 # Integração de prompt: o diretório da aba (e o do Ghostty/kitty) só chega por `OSC 7`, que quem
 # emite é o shell. Sem isto a aba reabre na raiz da worktree depois de reiniciar a máquina.
+# O `%` sai antes do espaço (`%25` primeiro) porque o scanner desfaz todo `%XX`: na outra ordem um
+# diretório com `%` na pasta chegaria torto. `\%` no padrão porque no zsh o `%` solto na substituição
+# não casa o literal. No bash o `PROMPT_COMMAND` pode ser array (5.1+): append quando for,
+# concatenação quando não for.
 shell: ## instala a integração de prompt (OSC 7) no rc do seu shell
 	@rc=""; case "$$(basename "$${SHELL:-sh}")" in \
 		zsh) rc="$(HOME)/.zshrc" ;; \
@@ -53,11 +57,13 @@ shell: ## instala a integração de prompt (OSC 7) no rc do seu shell
 		echo "$$inicio"; \
 		echo '# O diretório da aba (OSC 7): é o que faz ela reabrir onde você estava.'; \
 		echo '_arapua_cwd() {'; \
-		echo '    printf "\033]7;file://%s%s\033\\" "$${HOST:-$$HOSTNAME}" "$${PWD// /%20}"'; \
+		echo '    local dir=$${PWD//\%/%25}'; \
+		echo '    dir=$${dir// /%20}'; \
+		echo '    printf "\033]7;file://%s%s\033\\" "$${HOST:-$$HOSTNAME}" "$$dir"'; \
 		echo '}'; \
 		case "$$(basename "$${SHELL:-sh}")" in \
 			zsh) echo 'autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd _arapua_cwd' ;; \
-			bash) echo 'PROMPT_COMMAND="_arapua_cwd$${PROMPT_COMMAND:+;$$PROMPT_COMMAND}"' ;; \
+			bash) echo 'if [[ "$${PROMPT_COMMAND@a}" == *a* ]]; then PROMPT_COMMAND+=(_arapua_cwd); else PROMPT_COMMAND="_arapua_cwd$${PROMPT_COMMAND:+;$${PROMPT_COMMAND}}"; fi' ;; \
 			*) echo '_arapua_cwd' ;; \
 		esac; \
 		echo '# <<< arapua: diretório do shell (OSC 7) <<<'; \
