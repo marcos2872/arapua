@@ -86,7 +86,7 @@ Regras (FR-025/FR-026, `03` §5.2):
 |---|---|---|
 | `working` | `trabalhando` | — |
 | `blocked` | `aguardando` | sim, corpo pelo tipo (`permission`/`question`/`auth` quando vier) |
-| `done` | `ocioso` | sim, só em mudança para `done` |
+| `done` | `concluido` | sim, só em mudança para `done` |
 | `error` | `erro` | sim |
 | `idle` / `clear` | `ocioso` / remove o registro | — |
 
