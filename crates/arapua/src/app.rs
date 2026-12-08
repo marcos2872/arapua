@@ -797,8 +797,13 @@ impl Root {
             }
             Ok("paleta") => {
                 root.abrir_paleta(None, cx);
-                if let Some(Overlay::Paleta { consulta, .. }) = &mut root.overlay {
-                    consulta.push_str("di");
+                let consulta =
+                    std::env::var("ARAPUA_UI_DEMO_CONSULTA").unwrap_or_else(|_| "di".to_owned());
+                if let Some(Overlay::Paleta {
+                    consulta: texto, ..
+                }) = &mut root.overlay
+                {
+                    texto.push_str(&consulta);
                 }
             }
             Ok("inspetor") => {
@@ -824,6 +829,14 @@ impl Root {
         }
         // As worktrees podem já ter carregado acima (o git responde no boot).
         root.abrir_card_de_demo();
+
+        // Preview: abre a worktree no gerenciador configurado (`file_manager`), sem teclado.
+        if std::env::var_os("ARAPUA_UI_DEMO_GERENCIADOR").is_some() {
+            if root.settings.file_manager.is_none() {
+                root.settings.file_manager = Some("spf".to_owned());
+            }
+            root.abrir_no_gerenciador(cx);
+        }
 
         // Preview: três agentes (um de cada estado de atenção) e duas não lidas, para screenshot.
         if std::env::var_os("ARAPUA_UI_DEMO_AGENTES").is_some() {
@@ -3313,7 +3326,12 @@ impl Root {
         itens.push(item(
             "abrir-no-gerenciador",
             "abrir pasta no gerenciador",
-            None,
+            Some(
+                self.settings
+                    .file_manager
+                    .clone()
+                    .unwrap_or_else(|| "padrão do sistema".to_owned()),
+            ),
             None,
             Categoria::Worktree,
             selecionada.is_some(),
@@ -4508,13 +4526,25 @@ impl Root {
         };
 
         // Fechar no meio da captura não pode deixar o app sem atalho nenhum.
-        let capturing = matches!(
-            overlay,
+        let (capturing, editando_caminho) = match overlay {
             Overlay::Settings {
-                capturing: Some(_),
+                capturing,
+                editing_path,
                 ..
-            }
-        );
+            } => (capturing.is_some(), *editing_path),
+            _ => (false, false),
+        };
+
+        // Sair com um campo em edição grava o que foi digitado: fechar sem Enter não pode jogar
+        // fora o caminho ou o comando do gerenciador.
+        if self.editing_manager {
+            self.editing_manager = false;
+            self.commit_manager();
+        }
+        if editando_caminho {
+            self.commit_default_path(cx);
+        }
+
         self.overlay = None;
         if capturing {
             keymap::apply(cx, &self.settings.shortcuts);
@@ -4729,6 +4759,11 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::Section(section) => {
+                // Trocar de seção também grava o que estava sendo digitado.
+                if self.editing_manager {
+                    self.editing_manager = false;
+                    self.commit_manager();
+                }
                 self.overlay = Some(Overlay::Settings {
                     section,
                     editing_path: false,
