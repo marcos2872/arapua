@@ -13,7 +13,8 @@ mod screen;
 pub use input::{KeyChord, key_event};
 pub use pty::Session;
 pub use screen::{
-    Attributes, Cell, CellWidth, Cursor, CursorShape, Grid, Requests, Rgb, Screen, Underline,
+    Attributes, Cell, CellWidth, Cursor, CursorShape, Grid, ImageLayer, ImagePlacement, Requests,
+    Rgb, Screen, Underline,
 };
 
 /// Bytes que um `pump` consome por chamada, para uma saída enorme (`cat` de arquivo grande) não

@@ -67,6 +67,7 @@ use crate::{
         status_bar::status_bar,
         tab::tab,
         tab_strip::tab_strip,
+        terminal_images::TerminalImages,
         terminal_view::{CellMetrics, cell_metrics, terminal_view},
         title_bar::{TitleBarProps, WorktreeContext, title_bar},
     },
@@ -134,6 +135,8 @@ pub struct Root {
     terminals: HashMap<u64, terminal::Terminal>,
     /// Área medida de cada painel, em pixels (para medir célula sob o mouse).
     pane_bounds: Rc<RefCell<HashMap<u64, gpui::Bounds<gpui::Pixels>>>>,
+    /// Texturas das imagens do app (kitty gráfico), por aba (o `canvas` precisa de um `'static`).
+    images: Rc<RefCell<TerminalImages>>,
     /// Seleção de texto na aba.
     selection: Option<Selection>,
     /// Largura atual da sidebar (arrastável).
@@ -521,6 +524,7 @@ impl Root {
             overlay: None,
             terminals: HashMap::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
+            images: TerminalImages::shared(),
             selection: None,
             sidebar_width: settings.sidebar_width,
             sidebar_drag: None,
@@ -6067,6 +6071,8 @@ impl Root {
                 let font_size = self.font_size;
                 let focused = self.state.focused == Some(pane.id);
                 let blink_on = self.blink_on;
+                let images = self.images.clone();
+                let tab_id = tab.get();
                 let selection =
                     self.selection
                         .filter(|selection| selection.tab == tab)
@@ -6089,6 +6095,8 @@ impl Root {
                             focused,
                             blink_on,
                             selection,
+                            images,
+                            tab_id,
                         )
                         .into_any_element(),
                         terminal.mouse_tracking(),

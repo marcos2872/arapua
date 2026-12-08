@@ -81,7 +81,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (59 testes, `crates/terminal/src/`)
+## terminal (61 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -97,6 +97,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Linha quebrada por largura é marcada (cópia sem `\n` falso) | `screen::tests::linha_quebrada_por_largura_e_marcada` |
 | Scroll no histórico e volta ao fim | `screen::tests::scroll_sobe_no_historico_e_volta_ao_fim` |
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
+| Imagem do kitty gráfico (`APC _G`, RGB cru) vira placement com RGBA na célula certa | `screen::tests::imagem_do_kitty_grafico_chega_na_grade` |
+| Pixels da imagem ficam em cache por geração (sem `vt_write`, não recopia) | `screen::tests::pixels_da_imagem_ficam_em_cache` |
 | Título por OSC 0/2 | `screen::tests::titulo_reportado_por_osc_e_lido` |
 | Enter, Tab e setas pelo encoder do ghostty | `screen::tests::enter_tab_e_setas_viram_sequencia` |
 | Shift+Tab manda backtab | `screen::tests::shift_tab_manda_backtab` |
@@ -127,7 +129,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 74 testes)
+## arapua (binário, 75 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -171,6 +173,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
+| Env da sessão se identifica (`TERM_PROGRAM`): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
 
 ## persistence (52 testes, `crates/persistence/src/`)
 

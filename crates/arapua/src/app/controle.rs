@@ -629,6 +629,15 @@ pub(super) fn ambiente_da_sessao(
     let mut envs = vec![
         ("ARAPUA_TAB_ID".to_owned(), aba.to_string()),
         ("ARAPUA_SURFACE_ID".to_owned(), aba.to_string()),
+        // Todo o mundo que desenha imagem no terminal (superfile, yazi, chafa, o TUI do pi) só
+        // usa o protocolo kitty gráfico quando reconhece o terminal pelo `TERM_PROGRAM`: eles não
+        // perguntam antes. O emulador aqui é o libghostty-vt, então é essa a identidade — sem
+        // este par, a prévia vira meia-bloco ou não aparece.
+        ("TERM_PROGRAM".to_owned(), "ghostty".to_owned()),
+        (
+            "TERM_PROGRAM_VERSION".to_owned(),
+            env!("CARGO_PKG_VERSION").to_owned(),
+        ),
     ];
 
     if let Some((raiz, worktree)) = local {
@@ -702,7 +711,25 @@ mod tests {
     fn sem_worktree_ou_socket_so_o_contexto_da_aba() {
         let envs = ambiente_da_sessao(3, None, None, None);
 
-        assert_eq!(envs.len(), 2, "só as variáveis da aba: {envs:?}");
-        assert!(envs.iter().all(|(chave, _)| chave.starts_with("ARAPUA_")));
+        assert_eq!(envs.len(), 4, "as da aba e o `TERM_PROGRAM`: {envs:?}");
+        assert!(
+            envs.iter()
+                .all(|(chave, _)| chave.starts_with("ARAPUA_") || chave.starts_with("TERM_PROGRAM"))
+        );
+    }
+
+    #[test]
+    fn sessao_se_identifica_para_quem_desenha_imagem() {
+        // superfile/yazi/chafa decidem o protocolo kitty gráfico pelo `TERM_PROGRAM`.
+        let envs = ambiente_da_sessao(3, None, None, None);
+        let valor = |chave: &str| {
+            envs.iter()
+                .find(|(nome, _)| nome == chave)
+                .map(|(_, valor)| valor.clone())
+                .unwrap_or_else(|| panic!("faltou {chave}"))
+        };
+
+        assert_eq!(valor("TERM_PROGRAM"), "ghostty");
+        assert_eq!(valor("TERM_PROGRAM_VERSION"), env!("CARGO_PKG_VERSION"));
     }
 }

@@ -8,7 +8,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
-ghostty-vt = "0.9"
+# `png` liga o decodificador do kitty gráfico (`RustPngDecoder`), o que faz `kitten icat` e
+# as TUIs mandarem PNG em vez de RGB cru.
+ghostty-vt = { version = "0.9", features = ["png"] }
 portable-pty = "0.9"
 # Os mesmos escapes que o leitor passivo lê sem renderizador (`sessions::osc`).
 sessions = { path = "../sessions" }

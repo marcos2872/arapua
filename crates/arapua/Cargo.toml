@@ -22,6 +22,10 @@ sessions = { path = "../sessions" }
 terminal = { path = "../terminal" }
 gpui.workspace = true
 
+# `Frame`/`ImageBuffer` do `RenderImage` do GPUI. Já vem na árvore pelo próprio GPUI: o
+# `paint_image` recebe textura, e não bytes, justamente para não decodificar por quadro.
+image = "0.25"
+
 # Mesmo `ashpd` que o GPUI já compila (`0.11`, runtime `async-std`): serve só para o seletor de
 # pasta abrir na pasta do projeto (`current_folder`), que o `prompt_for_paths` do GPUI não expõe.
 ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
