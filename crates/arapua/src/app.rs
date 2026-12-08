@@ -274,8 +274,9 @@ pub struct Root {
     contas_por_repo: persistence::github::Contas,
     /// Leitura das contas rodando fora da thread de UI.
     contas_thread: Option<std::sync::mpsc::Receiver<Result<LeituraDeContas, String>>>,
-    /// Conta escolhida no card esperando o token chegar da thread do `gh`.
-    escolha_pendente: Option<String>,
+    /// Conta escolhida no card esperando o token chegar da thread do `gh`, com o repositório
+    /// para que ela foi escolhida (trocar de worktree no meio não muda o destino).
+    escolha_pendente: Option<(PathBuf, String)>,
 }
 
 /// O que a thread das contas devolve: as contas e, por login, token + identidade.
@@ -3950,7 +3951,9 @@ impl Root {
             Some(login) => Some(GithubChip {
                 login: login.to_owned().into(),
                 escolhida: true,
-                sem_token: !self.sessoes_gh.contains_key(login),
+                // A leitura pendente também não tem token: avisar aí mandaria rodar
+                // `gh auth login` para quem já está logado.
+                sem_token: self.contas_thread.is_none() && !self.sessoes_gh.contains_key(login),
             }),
             None => self
                 .contas_gh
@@ -4018,12 +4021,18 @@ impl Root {
                 self.aplicar_escolha_pendente(cx);
                 cx.notify();
             }
+            // A escolha pendente morre com a leitura: guardada, ela seria aplicada por uma leitura
+            // posterior (quem sabe em outro repositório, e fechando o card recém-aberto).
             Ok(Err(erro)) => {
                 self.contas_thread = None;
+                self.escolha_pendente = None;
                 crate::log_warn!("contas do gh indisponíveis: {erro}");
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.contas_thread = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.contas_thread = None;
+                self.escolha_pendente = None;
+            }
         }
     }
 
@@ -4048,9 +4057,11 @@ impl Root {
         match action {
             ContaAction::Escolher(login) => {
                 // Sem token na mão, escolher gravaria uma conta que a próxima aba não consegue
-                // usar (e ela nasceria com a ativa, em silêncio). A escolha espera a leitura.
+                // usar (e ela nasceria com a ativa, em silêncio). A escolha espera a leitura —
+                // anotada com o repositório do card, porque a worktree pode trocar até ela voltar.
                 if !self.sessoes_gh.contains_key(&login) {
-                    self.escolha_pendente = Some(login);
+                    self.escolha_pendente =
+                        self.raiz_do_repo_selecionado().map(|raiz| (raiz, login));
                     self.carregar_contas_gh(true);
                     cx.notify();
                     return;
@@ -4070,13 +4081,18 @@ impl Root {
         cx.notify();
     }
 
-    /// Grava a conta do repositório em `github.json` (o token nunca vai para o disco).
+    /// Grava a conta do repositório em foco em `github.json` (o token nunca vai para o disco).
     fn fixar_conta(&mut self, login: Option<&str>) {
         let Some(raiz) = self.raiz_do_repo_selecionado() else {
             return;
         };
 
-        self.contas_por_repo.definir(&raiz, login);
+        self.fixar_conta_em(&raiz, login);
+    }
+
+    /// Grava a conta do repositório dado em `github.json`.
+    fn fixar_conta_em(&mut self, raiz: &Path, login: Option<&str>) {
+        self.contas_por_repo.definir(raiz, login);
         if let Err(erro) = self.contas_por_repo.salvar() {
             crate::log_warn!("github.json não pôde ser gravado: {erro}");
         }
@@ -4089,12 +4105,12 @@ impl Root {
 
     /// Fecha a escolha que esperava o token: aplica se ele chegou, avisa se o `gh` recusou.
     fn aplicar_escolha_pendente(&mut self, cx: &mut Context<Self>) {
-        let Some(login) = self.escolha_pendente.take() else {
+        let Some((raiz, login)) = self.escolha_pendente.take() else {
             return;
         };
 
         if self.sessoes_gh.contains_key(&login) {
-            self.fixar_conta(Some(&login));
+            self.fixar_conta_em(&raiz, Some(&login));
             self.overlay = None;
         } else {
             self.state.last_error = Some(format!(
