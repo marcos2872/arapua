@@ -33,16 +33,16 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 440):
+Testes individualizados (`make test` roda os 462):
 
 ```sh
-cargo test -p control               # socket, protocolo, deeplinks, CLI, política (50)
-cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (117)
+cargo test -p control               # socket, protocolo, deeplinks, CLI, política, trava (52)
+cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (134)
 cargo test -p git-repo              # worktrees com git real (14)
-cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (58)
+cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (59)
 cargo test -p sessions              # zmx, frames do socket, OSC (38)
 cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (64)
-cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (99)
+cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (100)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -141,6 +141,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   transparente de tela cheia atrás (clique fora fecha). Tecla com overlay aberto vai para
   `Root::overlay_key`, nunca para a PTY.
 - **Terminais**: um `terminal::Terminal` por `TabId`, criado sob demanda em `Root::terminal_for`.
+  A leitura da PTY usa fila **limitada** (64 × 8 KiB): cheia, a thread para de ler e o programa
+  espera — backpressure de terminal, não memória crescendo com `yes`.
   O laço de leitura da PTY roda a cada `POLL_INTERVAL_MS` (8 ms — é a latência da digitação) e a
   pisca do cursor a cada `BLINK_INTERVAL_MS` (530 ms, ritmo do Ghostty).
 - **Terminal é adaptador, não emulador**: quem interpreta escape sequence é o `ghostty-vt`; aqui só
@@ -245,8 +247,19 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   --session <id>`), que só usa argv na **criação** da sessão. **Nenhum shell é intermediário**: o
   agente é o processo da PTY, e quando ele sai a aba fica com o último quadro (não sobra um shell,
   como antes do `fix/pendencias-17-18-19`).
+- **Uma janela por usuário**: o boot pega `$XDG_RUNTIME_DIR/arapua/instancia.lock` (`control::socket::travar_instancia`);
+  com outra instância viva, entrega o pedido (`AbrirJanela`/deeplink) e sai. Duas dividiriam o
+  `state.json` (last-writer-wins) e as sessões `app-<aba>` (o reap de uma colheria as da outra).
+- **Boot**: a restauração de layout acaba no fim da lista de repositórios (`Root::concluir_restauracao`),
+  não quando as worktrees do arquivo aparecem — pendente que sobra é descartado, senão uma worktree
+  apagada por fora deixava `zmx` com sessões órfãs e nenhum leitor passivo nas abas ocultas para
+  sempre. `zmx ls`/`kill` rodam numa thread e o resultado entra no laço de 8 ms (a janela não
+  congela); `git worktree list` que falha vira aviso, nunca `WorktreesLoaded` vazio (que apagaria os
+  layouts e mataria as sessões do repositório).
 - **Aba guarda `cwd` e `retomada`** no `state.json`: o `cwd` vem do `OSC 7` (já lido pelo scanner;
-  `Root::sinal` traduz) e a `retomada` do `OSC 3008`. Os dois entram na assinatura do layout, então
+  `Root::sinal` traduz) e a `retomada` do `OSC 3008`. O documento leva `bootId` (id do boot do
+  kernel): presença de agente de outro boot é descartada, porque o kernel recicla pids e o sweep
+  (`/proc/<pid>`) responderia por processos alheios. Os dois entram na assinatura do layout, então
   mudar de diretório já agenda a gravação; o spawn usa `diretorio_da_aba`/`retomada_da_aba` (com a
   chave `resumeSessions` para desligar, em Configurações → **agentes**). Como a `retomada` agora vem
   do disco, `retomada_da_aba` valida de novo (`agente::retomada_argv`): arquivo editado à mão não

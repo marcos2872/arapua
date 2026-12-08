@@ -64,6 +64,95 @@ pub fn preparar(dir: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
+/// Nome do arquivo que diz quem é a instância dona da janela.
+const TRAVA: &str = "instancia.lock";
+
+/// Quem abre a janela: uma instância por usuário.
+///
+/// Duas janelas não são dois apps: elas dividem o `state.json` (last-writer-wins, abas da outra
+/// somem) e as sessões `app-<tab>` (o `reap` de uma mata as sessões da outra), então a segunda
+/// entrega o pedido à primeira e sai.
+#[derive(Debug)]
+pub enum Instancia {
+    /// Este processo é a instância dona da janela.
+    Dona(Trava),
+    /// Outra instância viva, com o pid do dono.
+    Outra(u32),
+    /// Não deu para travar (sem diretório ou sem permissão): seguir sem trava é melhor que não
+    /// abrir a janela.
+    SemTrava,
+}
+
+/// Arquivo da trava. Soltar o valor libera a próxima instância.
+#[derive(Debug)]
+pub struct Trava {
+    caminho: PathBuf,
+}
+
+impl Drop for Trava {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.caminho);
+    }
+}
+
+/// Marca este processo como a instância dona da janela (`instancia.lock` no diretório do socket).
+#[must_use]
+pub fn travar_instancia() -> Instancia {
+    match diretorio() {
+        Some(dir) => travar_em(&dir).unwrap_or(Instancia::SemTrava),
+        None => Instancia::SemTrava,
+    }
+}
+
+/// Igual a [`travar_instancia`], com o diretório já resolvido (o que os testes usam).
+///
+/// # Erros
+/// Falha de sistema ao criar o diretório ou o arquivo.
+pub fn travar_em(dir: &Path) -> std::io::Result<Instancia> {
+    preparar(dir)?;
+    let caminho = dir.join(TRAVA);
+
+    // Duas tentativas: a segunda é a corrida com o arquivo deixado por um pid já morto.
+    for _ in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&caminho)
+        {
+            Ok(mut arquivo) => {
+                let _ = write!(arquivo, "{}", std::process::id());
+                return Ok(Instancia::Dona(Trava { caminho }));
+            }
+            Err(erro) if erro.kind() == std::io::ErrorKind::AlreadyExists => {
+                let dono = dono_da_trava(&caminho);
+                // Arquivo vazio é corrida com quem acabou de criá-lo e ainda não escreveu o pid.
+                let dono = if dono.is_some() {
+                    dono
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    dono_da_trava(&caminho)
+                };
+
+                match dono {
+                    Some(pid) if processo_vivo(pid) => return Ok(Instancia::Outra(pid)),
+                    // Trava órfã: o dono morreu sem soltar (SIGKILL, queda).
+                    _ => {
+                        let _ = std::fs::remove_file(&caminho);
+                    }
+                }
+            }
+            Err(erro) => return Err(erro),
+        }
+    }
+
+    Ok(Instancia::SemTrava)
+}
+
+/// Pid escrito na trava, quando dá para ler.
+fn dono_da_trava(caminho: &Path) -> Option<u32> {
+    std::fs::read_to_string(caminho).ok()?.trim().parse().ok()
+}
+
 /// Apaga sockets de processos que não existem mais. Devolve o que saiu.
 pub fn limpar_mortos(dir: &Path) -> Vec<PathBuf> {
     let mut removidos = Vec::new();
@@ -165,14 +254,54 @@ pub fn ler_linha(leitor: impl BufRead, teto: usize) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LIMITE_CAMINHO, caminho_em, diretorio_de, ler_linha, limpar_mortos, pid_do_nome,
-        processo_vivo, vivos,
+        Instancia, LIMITE_CAMINHO, caminho_em, diretorio_de, ler_linha, limpar_mortos, pid_do_nome,
+        processo_vivo, travar_em, vivos,
     };
     use std::io::Write;
     use std::path::{Path, PathBuf};
 
     /// Pid acima de qualquer `pid_max` de fábrica: com certeza morto.
     const MORTO: u32 = 4_294_967_294;
+
+    #[test]
+    fn trava_de_instancia_bloqueia_a_segunda_e_libera_na_saida() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let primeira = travar_em(dir.path()).expect("travar");
+        assert!(matches!(primeira, Instancia::Dona(_)));
+
+        let segunda = travar_em(dir.path()).expect("tentar de novo");
+        match segunda {
+            Instancia::Outra(pid) => assert_eq!(pid, std::process::id()),
+            outra => panic!("a segunda devia ver o dono, veio {outra:?}"),
+        }
+
+        drop(primeira);
+
+        assert!(
+            matches!(travar_em(dir.path()).expect("travar"), Instancia::Dona(_)),
+            "sair libera a trava"
+        );
+    }
+
+    #[test]
+    fn trava_de_processo_morto_e_roubada() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join("instancia.lock");
+        std::fs::write(&caminho, MORTO.to_string()).expect("trava órfã");
+
+        let instancia = travar_em(dir.path()).expect("travar");
+
+        assert!(
+            matches!(instancia, Instancia::Dona(_)),
+            "trava de pid morto não pode impedir o app de abrir"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&caminho).expect("ler"),
+            std::process::id().to_string(),
+            "o dono novo assume o arquivo"
+        );
+    }
 
     #[test]
     fn runtime_dir_ganha_do_tmp() {

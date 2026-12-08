@@ -16,7 +16,7 @@ pub const LIMITE_CORPO: usize = 1000;
 pub const ID_PROGRAMA: &str = "";
 
 /// Estado de atenção de um agente.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Presenca {
     /// Sem trabalho pendente.
@@ -49,7 +49,7 @@ impl Presenca {
 }
 
 /// De onde veio o registro.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origem {
     /// `OSC 3008`, do hook ou do próprio agente.
@@ -59,7 +59,7 @@ pub enum Origem {
 }
 
 /// Presença de um agente numa superfície.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Agente {
     /// Id do agente (`claude-code`, `codex`, …); vazio no registro de `OSC 7501`.
     pub id: String,

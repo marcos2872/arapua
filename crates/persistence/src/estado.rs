@@ -28,6 +28,12 @@ pub struct Estado {
     /// Versão do formato; maior que [`crate::VERSAO_ESTADO`] é somente leitura.
     #[serde(default, rename = "schemaVersion")]
     pub schema_version: u32,
+    /// Id do boot do kernel em que o arquivo foi gravado.
+    ///
+    /// Presença de agente só vale dentro do boot que a viu: depois de reiniciar a máquina os pids
+    /// foram reciclados e `/proc/<pid>` responde por outro processo qualquer (badge fantasma).
+    #[serde(default, rename = "bootId")]
+    pub boot_id: Option<String>,
     /// Worktree que estava selecionada, pelo caminho.
     #[serde(default, rename = "selectedWorktree")]
     pub selected_worktree: Option<PathBuf>,
@@ -43,6 +49,7 @@ impl Default for Estado {
     fn default() -> Self {
         Self {
             schema_version: crate::VERSAO_ESTADO,
+            boot_id: None,
             selected_worktree: None,
             root: None,
             worktrees: BTreeMap::new(),
@@ -161,6 +168,7 @@ mod tests {
 
         Estado {
             schema_version: crate::VERSAO_ESTADO,
+            boot_id: Some("3f2a-11".to_owned()),
             selected_worktree: Some(PathBuf::from("/home/ana/api")),
             root: Some(Gravado {
                 layout: Layout::leaf(PaneId::from_raw(10), aba(11, "raiz")),
@@ -227,6 +235,18 @@ mod tests {
         assert_eq!(estado, Estado::default());
         assert!(gravavel);
         assert_eq!(aviso, None);
+    }
+
+    #[test]
+    fn arquivo_sem_boot_id_continua_legivel() {
+        let dir = temporario();
+        let caminho = dir.path().join("state.json");
+        std::fs::write(&caminho, r#"{"schemaVersion":2}"#).expect("escrever");
+
+        let (estado, gravavel, _) = Estado::carregar_de(&caminho);
+
+        assert!(gravavel);
+        assert_eq!(estado.boot_id, None, "campo novo é aditivo");
     }
 
     #[test]

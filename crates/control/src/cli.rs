@@ -353,6 +353,27 @@ fn worktree(opcoes: &Opcoes) -> Result<Option<PathBuf>, Erro> {
     Ok(std::env::var_os("ARAPUA_WORKTREE_PATH").map(PathBuf::from))
 }
 
+/// Leva o foco para a instância que já está rodando. `false` quando ela não respondeu.
+///
+/// É o que faz abrir o app de novo só trazer a janela existente: o orçamento é curto de propósito
+/// (a segunda janela não pode ficar esperando 180 s por uma instância travada).
+#[must_use]
+pub fn trazer_instancia_viva() -> bool {
+    let Some(caminho) = dono(&Opcoes::default()) else {
+        return false;
+    };
+
+    trocar(
+        &caminho,
+        &Pedido::Acao {
+            acao: Acao::AbrirJanela { worktree: None },
+            origem: Origem::Cli,
+        },
+        Some(Duration::from_secs(5)),
+    )
+    .is_ok()
+}
+
 /// Manda o pedido para a instância viva e mostra a resposta.
 fn enviar(pedido: Pedido, opcoes: &Opcoes, url: Option<String>) -> Saida {
     let Some(caminho) = dono(opcoes) else {

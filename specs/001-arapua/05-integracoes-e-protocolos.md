@@ -127,6 +127,10 @@ Três formatos de launch, decididos antes de criar a superfície:
 | worktree local, `zmx` indisponível ou caminho de socket estourado | comando do usuário **sem** wrapping (sessão não persiste) |
 | worktree remoto | script de **reconexão**: uma sessão `zmx` *local* embrulha um loop de `ssh`; quando o host tem `zmx` e a persistência remota está ligada, o script exporta o id da superfície e entra na sessão `zmx` do host (login shell), com fallback para execução normal se o `attach` falhar |
 
+A leitura da PTY roda numa thread com fila **limitada** (64 blocos de 8 KiB): cheia, ela para de
+ler, o buffer da PTY enche e o programa espera — é o *backpressure* que um terminal de verdade tem.
+Sem teto, um `yes` produz mais rápido do que o `pump` consome e a memória do app cresce sem limite.
+
 Detalhes que mudam o resultado:
 
 - **scripts bloqueantes** (setup/archive/delete) rodam com `bypassZmx`: o app precisa do
@@ -192,7 +196,13 @@ Contrato:
 7. reconexão com backoff exponencial e orçamento de falhas: um daemon vivo nunca estoura;
    um socket que sumiu faz o watcher desistir em vez de girar para sempre;
 8. fechar uma aba exige **parar o watcher antes do kill**, senão o kill fecha o socket
-   debaixo do leitor.
+   debaixo do leitor;
+9. o conjunto de sessões vivas (`zmx ls --short`) é lido **no fim do boot** e numa thread: é
+   processo externo com teto de 5 s, e a janela não pode ficar em branco esperando o daemon. O
+   resultado volta para o laço de 8 ms, que abre os watchers; a colheita das sessões `app-*` que
+   não pertencem a nenhuma aba do layout acontece na mesma passada. **Uma aba oculta só passa a ser
+   acompanhada se o boot chegou ao fim** — por isso o descarte dos layouts órfãos (`04` §5.11) não
+   pode depender de todas as worktrees do arquivo terem aparecido.
 
 Requisitos do lado do daemon para o clone: o socket da sessão é um stream Unix, aceita
 mais de um cliente e entrega o `Output` para todos — é o que permite ler sem renderizar.

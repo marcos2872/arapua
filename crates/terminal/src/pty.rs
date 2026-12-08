@@ -2,13 +2,16 @@
 
 use std::{
     io::{Read, Write},
-    sync::mpsc::{Receiver, channel},
+    sync::mpsc::{Receiver, SyncSender, sync_channel},
     thread,
 };
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::anyhow_like::Result;
+
+/// Blocos de 8 KiB que a fila da PTY aceita antes de a leitura pausar (~512 KiB).
+const FILA: usize = 64;
 
 /// Shell numa PTY, com a leitura acontecendo numa thread própria.
 pub struct Session {
@@ -127,7 +130,11 @@ impl Session {
         let writer = pair.master.take_writer()?;
 
         // A leitura bloqueia; a thread termina quando a PTY fecha (EOF ou erro).
-        let (tx, rx) = channel();
+        //
+        // Fila limitada é o *backpressure*: cheia, o `send` bloqueia, a thread para de ler, o
+        // buffer da PTY enche e o programa espera — como num terminal de verdade. Sem teto, um
+        // `yes` despeja mais rápido do que o `pump` consome e a memória do app cresce sem limite.
+        let (tx, rx): (SyncSender<Vec<u8>>, Receiver<Vec<u8>>) = sync_channel(FILA);
         thread::spawn(move || {
             let mut buffer = [0_u8; 8192];
             loop {
@@ -312,5 +319,26 @@ mod tests {
 
         let output = read_until(&session, "depois-do-resize");
         assert!(output.contains("depois-do-resize"));
+    }
+
+    #[test]
+    fn saida_maior_que_a_fila_atravessa_sem_perder_nada() {
+        let mut session = Session::spawn(80, 24, None).expect("abrir PTY");
+        // 1 MiB, o dobro da fila (64 × 8 KiB): a thread de leitura trava no `send` e a produção
+        // espera o consumo. O que não pode acontecer é a saída sumir por causa do limite.
+        session.write(b"head -c 1048576 /dev/zero | tr '\\0' x\n");
+
+        let mut total = 0_usize;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while total < 1024 * 1024 {
+            assert!(
+                Instant::now() < deadline,
+                "a saída parou em {total} bytes com a fila limitada"
+            );
+            match session.try_recv() {
+                Some(bytes) => total += bytes.len(),
+                None => thread::sleep(Duration::from_millis(2)),
+            }
+        }
     }
 }

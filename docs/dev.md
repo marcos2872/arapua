@@ -241,6 +241,18 @@ xdg-mime default arapua.desktop x-scheme-handler/arapua
 Sem instância viva, `arapua open` e uma URL abrem a janela (a URL vai pelo ambiente
 `ARAPUA_DEEPLINK`, porque em `argv` ela seria modo CLI e voltaria em laço).
 
+**Uma janela por usuário**: o boot pega a trava `$XDG_RUNTIME_DIR/arapua/instancia.lock` e, se já
+houver uma instância viva, entrega o pedido (`AbrirJanela`, ou o deeplink do ambiente) e sai. Duas
+janelas dividiriam o `state.json` (last-writer-wins) e as sessões `app-<aba>` — o boot de uma colhe
+as sessões órfãs, inclusive as da outra. Trava de pid morto (SIGKILL) é assumida pelo próximo boot.
+
+Consequência para quem desenvolve: rodar o build de `dev` com o app instalado aberto só traz a
+janela da instância viva. Para as duas coexistirem, dê um runtime/estado próprios ao `dev`:
+
+```sh
+XDG_RUNTIME_DIR=/tmp/arapua-dev XDG_STATE_HOME=/tmp/arapua-dev/state make dev
+```
+
 Ação destrutiva vinda de link (apagar worktree) pede confirmação em diálogo; a política fica em
 `config.json`:
 
