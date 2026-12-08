@@ -274,6 +274,8 @@ pub struct Root {
     contas_por_repo: persistence::github::Contas,
     /// Leitura das contas rodando fora da thread de UI.
     contas_thread: Option<std::sync::mpsc::Receiver<Result<LeituraDeContas, String>>>,
+    /// Conta escolhida no card esperando o token chegar da thread do `gh`.
+    escolha_pendente: Option<String>,
 }
 
 /// O que a thread das contas devolve: as contas e, por login, token + identidade.
@@ -617,6 +619,7 @@ impl Root {
             sessoes_gh: HashMap::new(),
             contas_por_repo: persistence::github::Contas::default(),
             contas_thread: None,
+            escolha_pendente: None,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -641,7 +644,9 @@ impl Root {
         if let Some(aviso) = aviso {
             crate::log_warn!("{aviso}");
         }
-        root.carregar_contas_gh();
+        // Só as contas que algum repositório escolheu: abrir keyring e chamar a API do GitHub no
+        // boot, para conta que ninguém usa, é caro e desnecessário (o card relê todas ao abrir).
+        root.carregar_contas_gh(false);
 
         // Estado gravado: o layout raiz entra agora; os das worktrees esperam o git responder
         // (o id da worktree só existe depois de `git worktree list`).
@@ -3918,9 +3923,22 @@ impl Root {
     }
 
     /// Sessão que a conta escolhida dá ao repositório (token e identidade).
+    ///
+    /// `None` quando o repositório não escolheu conta — e também quando escolheu uma que o `gh`
+    /// não devolveu token (keyring travado, token revogado): aí a aba cai na conta ativa, e o
+    /// log diz por quê em vez de trocar a conta em silêncio.
     fn sessao_do_repo(&self, raiz: &Path) -> Option<&crate::github::Sessao> {
         let login = self.contas_por_repo.login(raiz)?;
-        self.sessoes_gh.get(login)
+        let sessao = self.sessoes_gh.get(login);
+
+        if sessao.is_none() {
+            crate::log_warn!(
+                "a conta {login} de {} não tem token do gh: a aba nasce com a conta ativa",
+                raiz.display()
+            );
+        }
+
+        sessao
     }
 
     /// O que o chip mostra: a conta do projeto ou, sem escolha, a ativa do `gh`.
@@ -3932,6 +3950,7 @@ impl Root {
             Some(login) => Some(GithubChip {
                 login: login.to_owned().into(),
                 escolhida: true,
+                sem_token: !self.sessoes_gh.contains_key(login),
             }),
             None => self
                 .contas_gh
@@ -3940,21 +3959,38 @@ impl Root {
                 .map(|conta| GithubChip {
                     login: conta.login.clone().into(),
                     escolhida: false,
+                    sem_token: false,
                 }),
         }
     }
 
-    /// Lê as contas do `gh` (e o token de cada uma) numa thread: keyring e rede levam ~100 ms.
-    fn carregar_contas_gh(&mut self) {
+    /// Lê as contas do `gh` e o token delas numa thread: keyring e rede levam ~100 ms.
+    ///
+    /// `todas = false` traz token só das contas que algum repositório escolheu (o boot não abre
+    /// keyring para conta que ninguém usa); `true` traz de todas, que é o que o card precisa listar.
+    fn carregar_contas_gh(&mut self, todas: bool) {
         if self.contas_thread.is_some() {
             return;
         }
+
+        let desejados = (!todas).then(|| {
+            let mut logins: Vec<String> = self.contas_por_repo.contas.values().cloned().collect();
+            logins.sort();
+            logins.dedup();
+            logins
+        });
 
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let leitura = crate::github::contas().map(|contas| {
                 let sessoes = contas
                     .iter()
+                    .filter(|conta| {
+                        conta.ativa
+                            || desejados
+                                .as_ref()
+                                .is_none_or(|logins| logins.contains(&conta.login))
+                    })
                     .filter_map(|conta| {
                         Some((
                             conta.login.clone(),
@@ -3979,6 +4015,7 @@ impl Root {
                 self.contas_thread = None;
                 self.contas_gh = contas;
                 self.sessoes_gh = sessoes;
+                self.aplicar_escolha_pendente(cx);
                 cx.notify();
             }
             Ok(Err(erro)) => {
@@ -3996,8 +4033,9 @@ impl Root {
             return;
         }
 
-        // `gh auth login` pode ter acontecido desde o boot: relê a lista em segundo plano.
-        self.carregar_contas_gh();
+        // `gh auth login` pode ter acontecido desde o boot, e o card lista todas as contas: relê
+        // tudo (com token) em segundo plano.
+        self.carregar_contas_gh(true);
         self.overlay = Some(Overlay::ContaDoGitHub {
             left: (self.ui_width - theme::MENU_WIDTH - 8.0).max(8.0),
             top: theme::TITLE_BAR_HEIGHT + 4.0,
@@ -4007,36 +4045,63 @@ impl Root {
 
     /// Fixa (ou solta) a conta do projeto. As abas abertas mantêm a env com que nasceram.
     fn on_conta_action(&mut self, action: ContaAction, cx: &mut Context<Self>) {
-        let escolhida = match action {
-            ContaAction::Escolher(login) => Some(login),
-            ContaAction::UsarAtiva => None,
+        match action {
+            ContaAction::Escolher(login) => {
+                // Sem token na mão, escolher gravaria uma conta que a próxima aba não consegue
+                // usar (e ela nasceria com a ativa, em silêncio). A escolha espera a leitura.
+                if !self.sessoes_gh.contains_key(&login) {
+                    self.escolha_pendente = Some(login);
+                    self.carregar_contas_gh(true);
+                    cx.notify();
+                    return;
+                }
+                self.fixar_conta(Some(&login));
+            }
+            ContaAction::UsarAtiva => self.fixar_conta(None),
             ContaAction::Close => {
+                self.escolha_pendente = None;
                 self.overlay = None;
                 cx.notify();
                 return;
             }
-        };
-
-        if let Some(raiz) = self.raiz_do_repo_selecionado() {
-            self.contas_por_repo.definir(&raiz, escolhida.as_deref());
-            if let Err(erro) = self.contas_por_repo.salvar() {
-                crate::log_warn!("github.json não pôde ser gravado: {erro}");
-            }
-            crate::log_info!(
-                "conta do github de {}: {}",
-                raiz.display(),
-                escolhida.as_deref().unwrap_or("ativa do gh")
-            );
-        }
-
-        // Conta que entrou no `gh` depois do boot ainda não tem token: busca antes da próxima aba.
-        if let Some(login) = &escolhida
-            && !self.sessoes_gh.contains_key(login)
-        {
-            self.carregar_contas_gh();
         }
 
         self.overlay = None;
+        cx.notify();
+    }
+
+    /// Grava a conta do repositório em `github.json` (o token nunca vai para o disco).
+    fn fixar_conta(&mut self, login: Option<&str>) {
+        let Some(raiz) = self.raiz_do_repo_selecionado() else {
+            return;
+        };
+
+        self.contas_por_repo.definir(&raiz, login);
+        if let Err(erro) = self.contas_por_repo.salvar() {
+            crate::log_warn!("github.json não pôde ser gravado: {erro}");
+        }
+        crate::log_info!(
+            "conta do github de {}: {}",
+            raiz.display(),
+            login.unwrap_or("ativa do gh")
+        );
+    }
+
+    /// Fecha a escolha que esperava o token: aplica se ele chegou, avisa se o `gh` recusou.
+    fn aplicar_escolha_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some(login) = self.escolha_pendente.take() else {
+            return;
+        };
+
+        if self.sessoes_gh.contains_key(&login) {
+            self.fixar_conta(Some(&login));
+            self.overlay = None;
+        } else {
+            self.state.last_error = Some(format!(
+                "o gh não devolveu token para {login} (rode `gh auth login`)"
+            ));
+        }
+
         cx.notify();
     }
 
@@ -4341,9 +4406,16 @@ impl Root {
                     })
                     .collect();
 
+                // A identidade que a env aplica nos commits (`GIT_AUTHOR_*`), quando já foi lida.
+                let autor = escolhida
+                    .as_deref()
+                    .and_then(|login| self.sessoes_gh.get(login))
+                    .and_then(|sessao| sessao.identidade.as_ref())
+                    .map(|identidade| format!("{} <{}>", identidade.nome, identidade.email).into());
+
                 let weak = cx.weak_entity();
                 Some(
-                    menu_de_contas(&palette, *left, *top, &contas, {
+                    menu_de_contas(&palette, *left, *top, &contas, autor, {
                         move |action, _window, cx| {
                             weak.update(cx, |root, cx| root.on_conta_action(action, cx))
                                 .ok();
