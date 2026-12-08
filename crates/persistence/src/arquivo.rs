@@ -83,8 +83,24 @@ pub fn escrever(caminho: &Path, texto: &str) -> io::Result<()> {
     );
     let temporario = destino.with_file_name(format!(".{nome}.tmp"));
 
-    std::fs::write(&temporario, texto)?;
-    std::fs::rename(&temporario, &destino)
+    // `sync_all` antes do rename: sem ele uma queda de energia logo depois do rename pode deixar o
+    // arquivo renomeado e **vazio** (o conteúdo ainda no page cache).
+    {
+        use std::io::Write;
+        let mut arquivo = std::fs::File::create(&temporario)?;
+        arquivo.write_all(texto.as_bytes())?;
+        arquivo.sync_all()?;
+    }
+    std::fs::rename(&temporario, &destino)?;
+
+    // O nome novo também precisa estar no disco, senão o rename some no próximo boot.
+    if let Some(pai) = destino.parent()
+        && let Ok(diretorio) = std::fs::File::open(pai)
+    {
+        let _ = diretorio.sync_all();
+    }
+
+    Ok(())
 }
 
 /// Grava o valor como JSON indentado.
