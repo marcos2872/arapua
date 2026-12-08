@@ -249,9 +249,9 @@ impl Terminal {
         self.screen.title()
     }
 
-    /// Drena o que o scanner viu: sino, `OSC 9`, `3008`, `7501` e `133`.
+    /// Drena o que o scanner viu: título, diretório, sino, `OSC 9`, `3008`, `7501` e `133`.
     ///
-    /// Título e diretório não passam por aqui — quem cuida deles é o emulador.
+    /// É o mesmo scanner do leitor passivo, então a aba viva e a hibernada se comportam igual.
     pub fn take_eventos(&mut self) -> Vec<sessions::osc::Evento> {
         std::mem::take(&mut self.eventos)
     }

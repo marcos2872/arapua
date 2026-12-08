@@ -4,7 +4,10 @@
 //! para o teste ser determinístico (FR-032).
 //! `specs/001-arapua/03-funcionalidades.md` §6 e `05-integracoes-e-protocolos.md` §8.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use crate::{
     agente::sanitizar,
@@ -69,12 +72,19 @@ pub struct Notificacao {
     pub fonte: Fonte,
 }
 
-/// `OSC 9` esperando o notify rico do mesmo evento.
-#[derive(Debug, Clone)]
-struct Pendente {
-    tab: TabId,
-    texto: String,
-    vence: Instant,
+/// Notificação esperando o notify rico do mesmo evento (`OSC 9` e presença).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pendente {
+    /// Superfície que emitiu.
+    pub tab: TabId,
+    /// Agente que pediu (presença); `None` no `OSC 9`, que não diz quem falou.
+    pub agente: Option<String>,
+    /// Título.
+    pub texto: String,
+    /// Canal de origem.
+    pub fonte: Fonte,
+    /// Quando vence.
+    pub vence: Instant,
 }
 
 /// Histórico de notificações do app.
@@ -183,16 +193,27 @@ impl Notificacoes {
         self.proximo_id
     }
 
-    /// `OSC 9`: fica segurado esperando o notify rico do mesmo evento.
-    pub fn segurar_osc9(&mut self, tab: TabId, texto: String, agora: Instant) {
+    /// Segura a notificação esperando o notify rico do mesmo evento.
+    ///
+    /// Duas mensagens seguidas da mesma superfície convivem: cada uma tem o seu vencimento, e
+    /// substituir a anterior perdia a primeira fala (`OSC 9` de um programa que avisa duas vezes).
+    pub fn segurar(
+        &mut self,
+        tab: TabId,
+        agente: Option<&str>,
+        texto: &str,
+        fonte: Fonte,
+        agora: Instant,
+    ) {
         if self.rica_ha_pouco(tab, agora) {
             return;
         }
 
-        self.pendentes.retain(|pendente| pendente.tab != tab);
         self.pendentes.push(Pendente {
             tab,
-            texto,
+            agente: agente.map(str::to_owned),
+            texto: texto.to_owned(),
+            fonte,
             vence: agora + ESPERA_OSC9,
         });
     }
@@ -205,13 +226,13 @@ impl Notificacoes {
         self.ultima_rica.push((tab, agora));
     }
 
-    /// `OSC 9` que venceram a espera e podem virar notificação.
-    pub fn vencidas(&mut self, agora: Instant) -> Vec<(TabId, String)> {
+    /// As seguradas que venceram a espera e podem virar notificação.
+    pub fn vencidas(&mut self, agora: Instant) -> Vec<Pendente> {
         let mut prontas = Vec::new();
 
         self.pendentes.retain(|pendente| {
             if pendente.vence <= agora {
-                prontas.push((pendente.tab, pendente.texto.clone()));
+                prontas.push(pendente.clone());
                 false
             } else {
                 true
@@ -221,7 +242,7 @@ impl Notificacoes {
         prontas
     }
 
-    /// Quando o próximo `OSC 9` preso vence.
+    /// Quando a próxima segurada vence.
     #[must_use]
     pub fn proximo_vencimento(&self) -> Option<Instant> {
         self.pendentes.iter().map(|pendente| pendente.vence).min()
@@ -286,9 +307,16 @@ impl Notificacoes {
     }
 
     /// Tira as notificações de uma superfície (aba fechada).
+    ///
+    /// Os caches por superfície também saem: o id da aba não volta a ser usado, então guardá-los
+    /// só faria a lista crescer com cada aba que já passou pelo app.
     pub fn remover_aba(&mut self, tab: TabId) {
         self.itens.retain(|item| item.tab != tab);
         self.pendentes.retain(|pendente| pendente.tab != tab);
+        self.ultima_rica
+            .retain(|(superficie, _)| *superficie != tab);
+        self.ultimo_7501
+            .retain(|(superficie, _)| *superficie != tab);
     }
 
     /// Tira as notificações de uma worktree (worktree apagada ou repositório removido).
@@ -304,30 +332,31 @@ impl Notificacoes {
     }
 
     /// Mantém as `limite` mais novas de cada worktree.
+    ///
+    /// Uma passada só: conta o excedente por worktree e remove as mais antigas na ordem do vetor
+    /// (que é a ordem de chegada). Fazer `position` + `remove` por item era quadrático no
+    /// histograma cheio — e isso acontece a cada notificação.
     fn podar(&mut self) {
         let Some(limite) = self.limite else {
             return;
         };
 
-        let worktrees: Vec<Option<WorktreeId>> =
-            self.itens.iter().map(|item| item.worktree).collect();
-
-        for worktree in worktrees {
-            let excedente = self
-                .itens
-                .iter()
-                .filter(|item| item.worktree == worktree)
-                .count()
-                .saturating_sub(limite);
-
-            for _ in 0..excedente {
-                let Some(indice) = self.itens.iter().position(|item| item.worktree == worktree)
-                else {
-                    break;
-                };
-                self.itens.remove(indice);
-            }
+        let mut excedente: HashMap<Option<WorktreeId>, usize> = HashMap::new();
+        for item in &self.itens {
+            *excedente.entry(item.worktree).or_default() += 1;
         }
+        for quantidade in excedente.values_mut() {
+            *quantidade = quantidade.saturating_sub(limite);
+        }
+
+        self.itens
+            .retain(|item| match excedente.get_mut(&item.worktree) {
+                Some(restante) if *restante > 0 => {
+                    *restante -= 1;
+                    false
+                }
+                _ => true,
+            });
     }
 }
 
@@ -360,18 +389,60 @@ mod tests {
         WorktreeId::new(numero)
     }
 
+    /// O que saiu do carrinho: superfície, agente e texto (o `vence` não interessa ao teste).
+    fn liberadas(
+        notificacoes: &mut Notificacoes,
+        agora: Instant,
+    ) -> Vec<(u64, Option<String>, String)> {
+        notificacoes
+            .vencidas(agora)
+            .into_iter()
+            .map(|pendente| (pendente.tab.get(), pendente.agente, pendente.texto))
+            .collect()
+    }
+
     #[test]
     fn osc9_espera_meio_segundo_antes_de_disparar() {
         let mut notificacoes = Notificacoes::default();
         let agora = Instant::now();
 
-        notificacoes.segurar_osc9(tab(1), "acabou".into(), agora);
-        assert!(notificacoes.vencidas(agora).is_empty());
+        notificacoes.segurar(tab(1), None, "acabou", Fonte::Osc9, agora);
+        assert!(liberadas(&mut notificacoes, agora).is_empty());
         assert_eq!(
-            notificacoes.vencidas(agora + ESPERA_OSC9),
-            vec![(tab(1), "acabou".to_owned())]
+            liberadas(&mut notificacoes, agora + ESPERA_OSC9),
+            vec![(1, None, "acabou".to_owned())]
         );
         assert_eq!(notificacoes.proximo_vencimento(), None);
+    }
+
+    #[test]
+    fn duas_mensagens_seguidas_da_mesma_superficie_nao_se_perdem() {
+        let mut notificacoes = Notificacoes::default();
+        let agora = Instant::now();
+
+        notificacoes.segurar(tab(1), None, "primeira", Fonte::Osc9, agora);
+        notificacoes.segurar(tab(1), None, "segunda", Fonte::Osc9, agora);
+
+        assert_eq!(
+            liberadas(&mut notificacoes, agora + ESPERA_OSC9),
+            vec![
+                (1, None, "primeira".to_owned()),
+                (1, None, "segunda".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn presenca_segurada_leva_o_agente_e_o_canal() {
+        let mut notificacoes = Notificacoes::default();
+        let agora = Instant::now();
+
+        notificacoes.segurar(tab(1), Some("pi"), "pi", Fonte::Presenca, agora);
+
+        let vencidas = notificacoes.vencidas(agora + ESPERA_OSC9);
+        assert_eq!(vencidas.len(), 1);
+        assert_eq!(vencidas[0].agente.as_deref(), Some("pi"));
+        assert_eq!(vencidas[0].fonte, Fonte::Presenca);
     }
 
     #[test]
@@ -379,10 +450,10 @@ mod tests {
         let mut notificacoes = Notificacoes::default();
         let agora = Instant::now();
 
-        notificacoes.segurar_osc9(tab(1), "acabou".into(), agora);
+        notificacoes.segurar(tab(1), None, "acabou", Fonte::Osc9, agora);
         notificacoes.rica(tab(1), agora + Duration::from_millis(100));
 
-        assert!(notificacoes.vencidas(agora + ESPERA_OSC9).is_empty());
+        assert!(liberadas(&mut notificacoes, agora + ESPERA_OSC9).is_empty());
     }
 
     #[test]
@@ -391,21 +462,25 @@ mod tests {
         let agora = Instant::now();
 
         notificacoes.rica(tab(1), agora);
-        notificacoes.segurar_osc9(
+        notificacoes.segurar(
             tab(1),
-            "duplicado".into(),
+            None,
+            "duplicado",
+            Fonte::Osc9,
             agora + Duration::from_millis(100),
         );
-        assert!(
-            notificacoes
-                .vencidas(agora + SILENCIO_APOS_RICA + ESPERA_OSC9)
-                .is_empty()
-        );
+        assert!(liberadas(&mut notificacoes, agora + SILENCIO_APOS_RICA + ESPERA_OSC9).is_empty());
 
-        notificacoes.segurar_osc9(tab(1), "novo".into(), agora + Duration::from_secs(2));
+        notificacoes.segurar(
+            tab(1),
+            None,
+            "novo",
+            Fonte::Osc9,
+            agora + Duration::from_secs(2),
+        );
         assert_eq!(
-            notificacoes.vencidas(agora + Duration::from_secs(3)),
-            vec![(tab(1), "novo".to_owned())]
+            liberadas(&mut notificacoes, agora + Duration::from_secs(3)),
+            vec![(1, None, "novo".to_owned())]
         );
     }
 
@@ -529,7 +604,7 @@ mod tests {
 
         notificacoes.inserir(tab(1), Some(worktree(1)), None, "a", "", Fonte::Sino, agora);
         notificacoes.inserir(tab(2), Some(worktree(1)), None, "b", "", Fonte::Sino, agora);
-        notificacoes.segurar_osc9(tab(1), "pendente".into(), agora);
+        notificacoes.segurar(tab(1), None, "pendente", Fonte::Osc9, agora);
 
         notificacoes.remover_aba(tab(1));
         assert_eq!(notificacoes.itens().len(), 1);

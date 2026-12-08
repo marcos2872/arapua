@@ -335,7 +335,10 @@ pub fn interpretar_7501(corpo: &str) -> Option<Status> {
 }
 
 /// Aplica um sinal de presença à lista de agentes da superfície.
-pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) {
+///
+/// Devolve o estado novo quando ele pede você (`aguardando`/`erro`) — o que merece notificação,
+/// como em [`aplicar_status`].
+pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) -> Option<Presenca> {
     let Sinal::Presenca {
         agente,
         evento,
@@ -344,15 +347,16 @@ pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) {
         ..
     } = sinal
     else {
-        return;
+        return None;
     };
 
     if *fim || *evento == EventoPresenca::SessionEnd {
         agentes.retain(|registro| registro.origem != Origem::Osc3008 || registro.id != *agente);
-        return;
+        return None;
     }
 
     let estado = evento.presenca();
+    let mut mudou = false;
 
     match agentes
         .iter_mut()
@@ -362,8 +366,13 @@ pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) {
             // `error` é pegajoso: só um turno novo (ou `session_start`) o limpa (FR-026).
             let limpa = estado == Presenca::Trabalhando || *evento == EventoPresenca::SessionStart;
             if registro.estado != Presenca::Erro || limpa {
+                // Repetir o mesmo estado não pede atenção de novo: o agente que reenvia
+                // `awaiting_input` a cada pergunta não pode reacender o badge já reconhecido.
+                if registro.estado != estado {
+                    registro.reconhecido = false;
+                    mudou = true;
+                }
                 registro.estado = estado;
-                registro.reconhecido = false;
             }
             if let Some(pid) = pid
                 && !registro.pids.contains(pid)
@@ -375,8 +384,11 @@ pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) {
             let mut novo = Agente::novo(agente.clone(), estado, Origem::Osc3008);
             novo.pids.extend(pid);
             agentes.push(novo);
+            mudou = true;
         }
     }
+
+    (mudou && matches!(estado, Presenca::Aguardando | Presenca::Erro)).then_some(estado)
 }
 
 /// Aplica um status de programa (`OSC 7501`) ao registro da superfície.
@@ -399,7 +411,10 @@ pub fn aplicar_status(agentes: &mut Vec<Agente>, status: Status) -> Option<Prese
                 Some(indice) => {
                     let anterior = agentes[indice].estado;
                     agentes[indice].estado = estado;
-                    agentes[indice].reconhecido = false;
+                    // Repetir o mesmo estado não reacende o badge que já foi reconhecido.
+                    if anterior != estado {
+                        agentes[indice].reconhecido = false;
+                    }
                     anterior != estado
                 }
                 None => {
@@ -426,9 +441,17 @@ pub fn reconhecer<'a>(agentes: impl IntoIterator<Item = &'a mut Agente>) {
 }
 
 /// Remove os registros cujos pids morreram; registro sem pid nunca é varrido (FR-029).
-pub fn varrer(agentes: &mut Vec<Agente>, vivo: impl Fn(u32) -> bool) {
-    agentes
-        .retain(|registro| registro.pids.is_empty() || registro.pids.iter().any(|pid| vivo(*pid)));
+///
+/// `perguntados` é o conjunto que foi levado ao sistema: pid que não estava na pergunta não pode
+/// ser julgado morto, senão o agente que reportou entre a pergunta e a resposta some do badge.
+pub fn varrer(agentes: &mut Vec<Agente>, perguntados: &[u32], vivo: impl Fn(u32) -> bool) {
+    agentes.retain(|registro| {
+        registro.pids.is_empty()
+            || registro
+                .pids
+                .iter()
+                .any(|pid| !perguntados.contains(pid) || vivo(*pid))
+    });
 }
 
 /// Descarta registros inválidos vindos do disco (`04` §5.8) e os que não dá para verificar.
@@ -902,10 +925,73 @@ mod tests {
             Agente::novo("ssh", Presenca::Aguardando, Origem::Osc3008),
         ];
 
-        varrer(&mut agentes, |pid| pid == 10);
+        varrer(&mut agentes, &[10, 11], |pid| pid == 10);
 
         let ids: Vec<&str> = agentes.iter().map(|agente| agente.id.as_str()).collect();
         assert_eq!(ids, vec!["vivo", "ssh"]);
+    }
+
+    #[test]
+    fn pid_que_chegou_depois_da_pergunta_nao_e_dado_como_morto() {
+        let mut agentes = vec![{
+            let mut agente = Agente::novo("novo", Presenca::Aguardando, Origem::Osc3008);
+            agente.pids = vec![99];
+            agente
+        }];
+
+        // A varredura foi pedida com os pids conhecidos antes (`[10]`); `99` apareceu no meio.
+        varrer(&mut agentes, &[10], |_| false);
+
+        assert_eq!(
+            agentes.len(),
+            1,
+            "agente que acabou de reportar não é varrido"
+        );
+    }
+
+    #[test]
+    fn repetir_o_mesmo_estado_nao_reacende_o_badge_reconhecido() {
+        let mut agentes = Vec::new();
+        aplicar(&mut agentes, &presenca("awaiting_input", None));
+        reconhecer(agentes.iter_mut());
+
+        // O Pi reenvia `ui_prompt_start` enquanto a pergunta está na tela.
+        aplicar(&mut agentes, &presenca("awaiting_input", None));
+
+        assert!(
+            agentes[0].reconhecido,
+            "estado repetido não pede atenção de novo"
+        );
+        assert_eq!(agentes[0].exibicao(), Presenca::Ocioso);
+
+        aplicar(&mut agentes, &presenca("idle", None));
+        aplicar(&mut agentes, &presenca("awaiting_input", None));
+        assert!(!agentes[0].reconhecido, "estado novo pede atenção");
+    }
+
+    #[test]
+    fn presenca_que_pede_voce_volta_para_notificar() {
+        let mut agentes = Vec::new();
+
+        assert_eq!(aplicar(&mut agentes, &presenca("busy", None)), None);
+        assert_eq!(
+            aplicar(&mut agentes, &presenca("awaiting_input", None)),
+            Some(Presenca::Aguardando)
+        );
+        assert_eq!(
+            aplicar(&mut agentes, &presenca("awaiting_input", None)),
+            None,
+            "repetir o mesmo estado não notifica"
+        );
+        assert_eq!(
+            aplicar(&mut agentes, &presenca("error", None)),
+            Some(Presenca::Erro)
+        );
+        assert_eq!(
+            aplicar(&mut agentes, &presenca("done", None)),
+            None,
+            "`done` é notificado pelo notify rico"
+        );
     }
 
     #[test]
