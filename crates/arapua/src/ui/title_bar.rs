@@ -90,6 +90,8 @@ pub struct GithubChip {
     pub login: SharedString,
     /// Foi escolhida para este repositório; `false` é a conta ativa do `gh` (herdada).
     pub escolhida: bool,
+    /// Escolhida, mas o `gh` não devolveu o token: as abas nascem com a conta ativa.
+    pub sem_token: bool,
 }
 
 /// Desenha a barra de título.
@@ -188,13 +190,15 @@ fn github_chip(
 ) -> impl IntoElement {
     let palette = *palette;
     // Herdada já é legível: sem escolha do projeto, a conta ativa do `gh` aparece normal. Só a
-    // escolhida ganha o texto pleno.
-    let cor = if github.escolhida {
-        palette.text
-    } else {
-        palette.text_muted
+    // escolhida ganha o texto pleno — e a escolhida sem token fica em tom de aviso, porque as
+    // abas não vão usá-la.
+    let cor = match (github.escolhida, github.sem_token) {
+        (true, false) => palette.text,
+        _ => palette.text_muted,
     };
-    let dica = if github.escolhida {
+    let dica = if github.sem_token {
+        "escolhida, mas o gh não devolveu o token · rode `gh auth login`"
+    } else if github.escolhida {
         "conta deste projeto · clique para trocar"
     } else {
         "conta ativa do gh · clique para escolher a do projeto"

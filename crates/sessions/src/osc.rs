@@ -197,6 +197,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn osc7_desfaz_o_porcento_escapado_uma_vez_so() {
+        // O prompt manda `%` como `%25` e espaço como `%20` (nessa ordem): `100% ok` chega certo.
+        let lidos = eventos(b"\x1b]7;file://fedora/home/ana/100%25%20ok\x1b\\");
+
+        assert_eq!(
+            lidos,
+            vec![Evento::Diretorio("/home/ana/100% ok".to_owned())]
+        );
+    }
+
     fn eventos(bytes: &[u8]) -> Vec<Evento> {
         Scanner::new().alimentar(bytes)
     }

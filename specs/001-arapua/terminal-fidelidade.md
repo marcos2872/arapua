@@ -78,6 +78,16 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
      atlas pelo id da textura, então recriá-la a cada quadro reenviaria a imagem (e a prévia do
      gerenciador muda de imagem o tempo todo). O recorte entra na chave porque o placeholder
      unicode chega fatiado — uma textura por linha de células;
+   - a expulsão do atlas é **LRU por uso e por bytes**: 256 texturas ou 128 MB de RGBA, o que
+     vier primeiro, sempre a mais antiga — e a textura pedida agora **nunca** sai (senão uma
+     imagem grande sozinha na tela seria recriada e reenviada a cada quadro). As outras do mesmo
+     quadro ainda são evictáveis: um quadro com imagens somando mais que o orçamento volta a
+     fazer churn (`shortcut:` em `expulsar`). Contar só texturas não bastava: um print 2059×1406
+     ocupa 11,6 MB de pixels no atlas;
+   - aba fechada devolve as texturas dela (`TerminalImages::podar`) — chamado quando uma aba
+     fecha (`forget_closed_terminals`), não a cada quadro, que seria alocar o conjunto de abas a
+     60 fps. Sem isso, cada arquivo navegado com prévia deixaria a textura na GPU até a expulsão
+     por orçamento;
    - a célula do placeholder **não** vira glifo (`cell_of` limpa o `U+10EEEE` e os diacríticos).
      Sem isso a prévia da TUI vira uma parede de `@`;
    - o armazenamento de imagem sobe para 320 MB por tela, o mesmo default do Ghostty: com os
@@ -86,8 +96,14 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
      mesmo swap ao carregar arquivo);
    - a sessão exporta `TERM_PROGRAM=ghostty`: superfile, yazi, chafa e o TUI do pi só escolhem o
      kitty gráfico quando reconhecem o terminal pelo nome — eles **não perguntam antes** (o yazi
-     até tenta o probe `APC _G a=q`, mas os outros não). `TERM` continua `xterm-256color`: trocar
-     para `xterm-ghostty` exigiria instalar o terminfo, senão o app cai em `dumb`;
+     até tenta o probe `APC _G a=q`, mas os outros não). `TERM_PROGRAM_VERSION` é a versão do
+     `libghostty-vt` em uso (`terminal::versao_do_emulador`), não a do arapua: quem gateia
+     recurso por versão vê uma versão coerente com o que o emulador implementa. `TERM` continua
+     `xterm-256color`: trocar para `xterm-ghostty` exigiria instalar o terminfo, senão o app cai
+     em `dumb`;
+   - o `kind` do placement (`fixed`/`virtual`/relativa) não é consultado: a geometria vem do
+     estado de render já resolvida, a mesma que o renderer do Ghostty usa. Filtrar por `kind`
+     perderia as relativas, que o `kitten icat` usa;
    - `shortcut:` imagem parcialmente fora da tela é cortada pelo `overflow_hidden` do painel
      (o recorte do programa é respeitado; o da viewport é o clip). Trocar quando a escala
      fracionária do Wayland exigir textura em pixel de dispositivo.
@@ -116,7 +132,20 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 - [x] 13. Moldura e bloco desenhados pelo app, sublinhado com estilo (SGR 4:x) e pisca de texto
   (SGR 5): `ui/box_draw.rs` + `terminal::Underline`
 - [x] 14. Imagens do app: kitty gráfico (PNG e RGB/RGBA cru) desenhado nas três camadas de `z`,
-  com cache de pixels por geração e de textura por aba; `TERM_PROGRAM` na sessão
+  com cache de pixels por geração e de textura por aba (LRU por bytes, liberado ao fechar a aba);
+  `TERM_PROGRAM`/`TERM_PROGRAM_VERSION` na sessão
+
+## Como validar à mão (é o que os testes não pegam)
+
+```sh
+make dev
+chafa -f kitty ~/uma-foto.png          # uma imagem, camada padrão
+kitten icat ~/uma-foto.png             # PNG (decodificador da crate)
+superfile                              # placeholder unicode: uma textura por linha
+yazi                                   # relativa: prévia no painel
+# com duas prévias grandes lado a lado, `ARAPUA_PROFILE=1 make dev` não pode registrar
+# "quadro lento" (o atlas não pode entrar em churn)
+```
 
 ## Revisão de 2026-12-14: o que estava errado e por quê
 

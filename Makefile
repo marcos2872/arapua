@@ -37,6 +37,10 @@ EXEC_PATH   := $(CURDIR)/target/release/$(PKG)
 
 # Integração de prompt: o diretório da aba (e o do Ghostty/kitty) só chega por `OSC 7`, que quem
 # emite é o shell. Sem isto a aba reabre na raiz da worktree depois de reiniciar a máquina.
+# O `%` sai antes do espaço (`%25` primeiro) porque o scanner desfaz todo `%XX`: na outra ordem um
+# diretório com `%` na pasta chegaria torto. `\%` no padrão porque no zsh o `%` solto na substituição
+# não casa o literal. No bash o `PROMPT_COMMAND` pode ser array (5.1+): append quando for,
+# concatenação quando não for.
 shell: ## instala a integração de prompt (OSC 7) no rc do seu shell
 	@rc=""; case "$$(basename "$${SHELL:-sh}")" in \
 		zsh) rc="$(HOME)/.zshrc" ;; \
@@ -44,20 +48,32 @@ shell: ## instala a integração de prompt (OSC 7) no rc do seu shell
 		*) rc="$(HOME)/.profile" ;; \
 	esac; \
 	inicio='# >>> arapua: diretório do shell (OSC 7) >>>'; \
+	fim='# <<< arapua: diretório do shell (OSC 7) <<<'; \
 	if grep -qF "$$inicio" "$$rc" 2>/dev/null; then \
-		echo "shell: integração já está em $$rc"; \
-		exit 0; \
+		if grep -qF '\%/%25' "$$rc"; then \
+			echo "shell: integração já está em $$rc"; \
+			exit 0; \
+		fi; \
+		# Bloco de versão anterior (sem o escape do `%`): sai e o novo entra no lugar, senão quem \
+		# já rodou `make shell` fica com o bug para sempre. Sem o marcador de fim, não mexe. \
+		if ! grep -qF "$$fim" "$$rc"; then \
+			echo "shell: bloco antigo sem marcador de fim em $$rc — remova o trecho à mão"; \
+			exit 1; \
+		fi; \
+		awk -v a="$$inicio" -v b="$$fim" '$$0==a{skip=1;next} skip&&$$0==b{skip=0;next} !skip' "$$rc" > "$$rc.arapua" && mv "$$rc.arapua" "$$rc"; \
 	fi; \
 	{ \
 		echo ""; \
 		echo "$$inicio"; \
 		echo '# O diretório da aba (OSC 7): é o que faz ela reabrir onde você estava.'; \
 		echo '_arapua_cwd() {'; \
-		echo '    printf "\033]7;file://%s%s\033\\" "$${HOST:-$$HOSTNAME}" "$${PWD// /%20}"'; \
+		echo '    local dir=$${PWD//\%/%25}'; \
+		echo '    dir=$${dir// /%20}'; \
+		echo '    printf "\033]7;file://%s%s\033\\" "$${HOST:-$$HOSTNAME}" "$$dir"'; \
 		echo '}'; \
 		case "$$(basename "$${SHELL:-sh}")" in \
 			zsh) echo 'autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd _arapua_cwd' ;; \
-			bash) echo 'PROMPT_COMMAND="_arapua_cwd$${PROMPT_COMMAND:+;$$PROMPT_COMMAND}"' ;; \
+			bash) echo 'if [[ "$${PROMPT_COMMAND@a}" == *a* ]]; then PROMPT_COMMAND+=(_arapua_cwd); else PROMPT_COMMAND="_arapua_cwd$${PROMPT_COMMAND:+;$${PROMPT_COMMAND}}"; fi' ;; \
 			*) echo '_arapua_cwd' ;; \
 		esac; \
 		echo '# <<< arapua: diretório do shell (OSC 7) <<<'; \

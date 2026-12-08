@@ -274,6 +274,12 @@ pub struct Root {
     contas_por_repo: persistence::github::Contas,
     /// Leitura das contas rodando fora da thread de UI.
     contas_thread: Option<std::sync::mpsc::Receiver<Result<LeituraDeContas, String>>>,
+    /// Conta escolhida no card esperando o token chegar da thread do `gh`, com o repositório
+    /// para que ela foi escolhida (trocar de worktree no meio não muda o destino).
+    escolha_pendente: Option<(PathBuf, String)>,
+    /// Alguma aba fechou desde o último `render`: é quando o atlas precisa largar texturas
+    /// (fazer isso todo quadro alocaria o conjunto de abas 60×/s).
+    atlas_sujo: bool,
 }
 
 /// O que a thread das contas devolve: as contas e, por login, token + identidade.
@@ -617,6 +623,8 @@ impl Root {
             sessoes_gh: HashMap::new(),
             contas_por_repo: persistence::github::Contas::default(),
             contas_thread: None,
+            escolha_pendente: None,
+            atlas_sujo: false,
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
@@ -641,7 +649,9 @@ impl Root {
         if let Some(aviso) = aviso {
             crate::log_warn!("{aviso}");
         }
-        root.carregar_contas_gh();
+        // Só as contas que algum repositório escolheu: abrir keyring e chamar a API do GitHub no
+        // boot, para conta que ninguém usa, é caro e desnecessário (o card relê todas ao abrir).
+        root.carregar_contas_gh(false);
 
         // Estado gravado: o layout raiz entra agora; os das worktrees esperam o git responder
         // (o id da worktree só existe depois de `git worktree list`).
@@ -1449,12 +1459,26 @@ impl Root {
         da_aba.or_else(|| self.worktree_directory(tab))
     }
 
-    /// Comando que retoma o agente desta aba, quando ele foi reportado e a retomada está ligada.
-    fn retomada_da_aba(&self, tab: TabId) -> Option<String> {
+    /// Argv que retoma o agente desta aba, quando ele foi reportado e a retomada está ligada.
+    ///
+    /// O comando vem do `state.json`, então é validado de novo aqui (`core_state::agente`: binário
+    /// do próprio agente, allowlist, sem metacaractere): um arquivo editado à mão não escolhe o que
+    /// roda no boot. Ele vira argv — nenhum shell interpreta nada.
+    fn retomada_da_aba(&self, tab: TabId) -> Option<Vec<std::ffi::OsString>> {
         if !self.settings.resume_sessions {
             return None;
         }
-        self.aba(tab)?.retomada.as_ref().map(|r| r.comando.clone())
+        let retomada = self.aba(tab)?.retomada.as_ref()?;
+        let argv = agente::retomada_argv(&retomada.agente, &retomada.comando);
+
+        if argv.is_none() {
+            crate::log_warn!(
+                "retomada descartada para a aba {}: comando inválido",
+                tab.get()
+            );
+        }
+
+        argv.map(|argv| argv.into_iter().map(std::ffi::OsString::from).collect())
     }
 
     /// Terminal da aba, criando na primeira vez — no diretório da worktree selecionada.
@@ -1488,15 +1512,15 @@ impl Root {
                 tamanho_do_painel(&self.state, &bounds, self.cell, tab).unwrap_or((80, 24))
             };
             // O `zmx` só usa o argv na criação da sessão: se ela está viva, o comando é ignorado
-            // e nada roda duas vezes.
-            let retomada = self.retomada_da_aba(tab);
+            // e nada roda duas vezes. Sem shell: o agente é o processo da PTY.
+            let retomada = self.retomada_da_aba(tab).unwrap_or_default();
             match terminal::Terminal::spawn_with(
                 cols,
                 rows,
                 cwd.as_deref(),
                 &prefixo,
                 &envs,
-                retomada.as_deref(),
+                &retomada,
             ) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
@@ -1734,6 +1758,10 @@ impl Root {
             .filter(|id| !live.contains(id))
             .copied()
             .collect();
+
+        if !fechadas.is_empty() {
+            self.atlas_sujo = true;
+        }
 
         self.terminals.retain(|id, _| live.contains(id));
         // Watcher de aba fechada para de ler antes de qualquer kill (`05` §2.3, item 8).
@@ -3904,9 +3932,22 @@ impl Root {
     }
 
     /// Sessão que a conta escolhida dá ao repositório (token e identidade).
+    ///
+    /// `None` quando o repositório não escolheu conta — e também quando escolheu uma que o `gh`
+    /// não devolveu token (keyring travado, token revogado): aí a aba cai na conta ativa, e o
+    /// log diz por quê em vez de trocar a conta em silêncio.
     fn sessao_do_repo(&self, raiz: &Path) -> Option<&crate::github::Sessao> {
         let login = self.contas_por_repo.login(raiz)?;
-        self.sessoes_gh.get(login)
+        let sessao = self.sessoes_gh.get(login);
+
+        if sessao.is_none() {
+            crate::log_warn!(
+                "a conta {login} de {} não tem token do gh: a aba nasce com a conta ativa",
+                raiz.display()
+            );
+        }
+
+        sessao
     }
 
     /// O que o chip mostra: a conta do projeto ou, sem escolha, a ativa do `gh`.
@@ -3918,6 +3959,9 @@ impl Root {
             Some(login) => Some(GithubChip {
                 login: login.to_owned().into(),
                 escolhida: true,
+                // A leitura pendente também não tem token: avisar aí mandaria rodar
+                // `gh auth login` para quem já está logado.
+                sem_token: self.contas_thread.is_none() && !self.sessoes_gh.contains_key(login),
             }),
             None => self
                 .contas_gh
@@ -3926,21 +3970,38 @@ impl Root {
                 .map(|conta| GithubChip {
                     login: conta.login.clone().into(),
                     escolhida: false,
+                    sem_token: false,
                 }),
         }
     }
 
-    /// Lê as contas do `gh` (e o token de cada uma) numa thread: keyring e rede levam ~100 ms.
-    fn carregar_contas_gh(&mut self) {
+    /// Lê as contas do `gh` e o token delas numa thread: keyring e rede levam ~100 ms.
+    ///
+    /// `todas = false` traz token só das contas que algum repositório escolheu (o boot não abre
+    /// keyring para conta que ninguém usa); `true` traz de todas, que é o que o card precisa listar.
+    fn carregar_contas_gh(&mut self, todas: bool) {
         if self.contas_thread.is_some() {
             return;
         }
+
+        let desejados = (!todas).then(|| {
+            let mut logins: Vec<String> = self.contas_por_repo.contas.values().cloned().collect();
+            logins.sort();
+            logins.dedup();
+            logins
+        });
 
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let leitura = crate::github::contas().map(|contas| {
                 let sessoes = contas
                     .iter()
+                    .filter(|conta| {
+                        conta.ativa
+                            || desejados
+                                .as_ref()
+                                .is_none_or(|logins| logins.contains(&conta.login))
+                    })
                     .filter_map(|conta| {
                         Some((
                             conta.login.clone(),
@@ -3965,14 +4026,21 @@ impl Root {
                 self.contas_thread = None;
                 self.contas_gh = contas;
                 self.sessoes_gh = sessoes;
+                self.aplicar_escolha_pendente(cx);
                 cx.notify();
             }
+            // A escolha pendente morre com a leitura: guardada, ela seria aplicada por uma leitura
+            // posterior (quem sabe em outro repositório, e fechando o card recém-aberto).
             Ok(Err(erro)) => {
                 self.contas_thread = None;
+                self.escolha_pendente = None;
                 crate::log_warn!("contas do gh indisponíveis: {erro}");
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.contas_thread = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.contas_thread = None;
+                self.escolha_pendente = None;
+            }
         }
     }
 
@@ -3982,8 +4050,9 @@ impl Root {
             return;
         }
 
-        // `gh auth login` pode ter acontecido desde o boot: relê a lista em segundo plano.
-        self.carregar_contas_gh();
+        // `gh auth login` pode ter acontecido desde o boot, e o card lista todas as contas: relê
+        // tudo (com token) em segundo plano.
+        self.carregar_contas_gh(true);
         self.overlay = Some(Overlay::ContaDoGitHub {
             left: (self.ui_width - theme::MENU_WIDTH - 8.0).max(8.0),
             top: theme::TITLE_BAR_HEIGHT + 4.0,
@@ -3993,36 +4062,70 @@ impl Root {
 
     /// Fixa (ou solta) a conta do projeto. As abas abertas mantêm a env com que nasceram.
     fn on_conta_action(&mut self, action: ContaAction, cx: &mut Context<Self>) {
-        let escolhida = match action {
-            ContaAction::Escolher(login) => Some(login),
-            ContaAction::UsarAtiva => None,
+        match action {
+            ContaAction::Escolher(login) => {
+                // Sem token na mão, escolher gravaria uma conta que a próxima aba não consegue
+                // usar (e ela nasceria com a ativa, em silêncio). A escolha espera a leitura —
+                // anotada com o repositório do card, porque a worktree pode trocar até ela voltar.
+                if !self.sessoes_gh.contains_key(&login) {
+                    self.escolha_pendente =
+                        self.raiz_do_repo_selecionado().map(|raiz| (raiz, login));
+                    self.carregar_contas_gh(true);
+                    cx.notify();
+                    return;
+                }
+                self.fixar_conta(Some(&login));
+            }
+            ContaAction::UsarAtiva => self.fixar_conta(None),
             ContaAction::Close => {
+                self.escolha_pendente = None;
                 self.overlay = None;
                 cx.notify();
                 return;
             }
-        };
-
-        if let Some(raiz) = self.raiz_do_repo_selecionado() {
-            self.contas_por_repo.definir(&raiz, escolhida.as_deref());
-            if let Err(erro) = self.contas_por_repo.salvar() {
-                crate::log_warn!("github.json não pôde ser gravado: {erro}");
-            }
-            crate::log_info!(
-                "conta do github de {}: {}",
-                raiz.display(),
-                escolhida.as_deref().unwrap_or("ativa do gh")
-            );
-        }
-
-        // Conta que entrou no `gh` depois do boot ainda não tem token: busca antes da próxima aba.
-        if let Some(login) = &escolhida
-            && !self.sessoes_gh.contains_key(login)
-        {
-            self.carregar_contas_gh();
         }
 
         self.overlay = None;
+        cx.notify();
+    }
+
+    /// Grava a conta do repositório em foco em `github.json` (o token nunca vai para o disco).
+    fn fixar_conta(&mut self, login: Option<&str>) {
+        let Some(raiz) = self.raiz_do_repo_selecionado() else {
+            return;
+        };
+
+        self.fixar_conta_em(&raiz, login);
+    }
+
+    /// Grava a conta do repositório dado em `github.json`.
+    fn fixar_conta_em(&mut self, raiz: &Path, login: Option<&str>) {
+        self.contas_por_repo.definir(raiz, login);
+        if let Err(erro) = self.contas_por_repo.salvar() {
+            crate::log_warn!("github.json não pôde ser gravado: {erro}");
+        }
+        crate::log_info!(
+            "conta do github de {}: {}",
+            raiz.display(),
+            login.unwrap_or("ativa do gh")
+        );
+    }
+
+    /// Fecha a escolha que esperava o token: aplica se ele chegou, avisa se o `gh` recusou.
+    fn aplicar_escolha_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some((raiz, login)) = self.escolha_pendente.take() else {
+            return;
+        };
+
+        if self.sessoes_gh.contains_key(&login) {
+            self.fixar_conta_em(&raiz, Some(&login));
+            self.overlay = None;
+        } else {
+            self.state.last_error = Some(format!(
+                "o gh não devolveu token para {login} (rode `gh auth login`)"
+            ));
+        }
+
         cx.notify();
     }
 
@@ -4085,6 +4188,22 @@ impl Render for Root {
         self.janela_ativa = ativa;
         self.ui_width = f32::from(window.bounds().size.width);
         self.atender_pedido_de_scripts();
+
+        // Textura de aba fechada sai do atlas: sem isso o `drop_image` só aconteceria na
+        // expulsão por orçamento, e a prévia do gerenciador ficaria na GPU para sempre. Só quando
+        // uma aba fechou de fato (`forget_closed_terminals` avisa): montar o conjunto de abas a
+        // cada quadro seria alocação a 60 fps.
+        if self.atlas_sujo {
+            self.atlas_sujo = false;
+            let vivas: std::collections::HashSet<u64> = std::iter::once(&self.state.layout)
+                .chain(self.state.layouts.values())
+                .flat_map(core_state::Layout::tabs_ids)
+                .map(core_state::TabId::get)
+                .collect();
+            self.images
+                .borrow_mut()
+                .podar(|aba| vivas.contains(&aba), window);
+        }
 
         if self.pedido_abrir_repositorio {
             self.pedido_abrir_repositorio = false;
@@ -4316,9 +4435,16 @@ impl Root {
                     })
                     .collect();
 
+                // A identidade que a env aplica nos commits (`GIT_AUTHOR_*`), quando já foi lida.
+                let autor = escolhida
+                    .as_deref()
+                    .and_then(|login| self.sessoes_gh.get(login))
+                    .and_then(|sessao| sessao.identidade.as_ref())
+                    .map(|identidade| format!("{} <{}>", identidade.nome, identidade.email).into());
+
                 let weak = cx.weak_entity();
                 Some(
-                    menu_de_contas(&palette, *left, *top, &contas, {
+                    menu_de_contas(&palette, *left, *top, &contas, autor, {
                         move |action, _window, cx| {
                             weak.update(cx, |root, cx| root.on_conta_action(action, cx))
                                 .ok();

@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, IntoElement, ParentElement, Stateful, Styled, Window, div,
-    px, rgb,
+    AnyElement, App, ClickEvent, Div, IntoElement, ParentElement, SharedString, Stateful, Styled,
+    Window, div, px, rgb,
 };
 
 use crate::{
@@ -356,6 +356,7 @@ pub fn menu_de_contas(
     left: f32,
     top: f32,
     contas: &[ContaNoMenu],
+    autor: Option<SharedString>,
     on_action: impl Fn(ContaAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -433,6 +434,20 @@ pub fn menu_de_contas(
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
                 .child("vale para abas novas")
+                .into_any_element(),
+        );
+    }
+
+    // O autor do commit é a identidade que vai por env (GIT_AUTHOR_*): dizer qual é evita a
+    // surpresa de assinar um commit com outro nome.
+    if let Some(autor) = autor {
+        itens.push(
+            div()
+                .px(px(theme::SPACE_S))
+                .pb(px(theme::SPACE_XS))
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child(format!("commits saem como {autor}"))
                 .into_any_element(),
         );
     }

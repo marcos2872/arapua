@@ -33,18 +33,27 @@ sobrescrever o `user.email` do repositório, porque `GIT_AUTHOR_*` vale só para
 ```
 
 A chave é a **raiz do repositório**: todas as worktrees dele herdam a conta. Só o login vai para o
-disco; o token é lido do `gh` a cada boot, numa thread, e fica só na memória do processo. Arquivo
+disco; o token é lido do `gh` numa thread e fica só na memória do processo. **Quais** tokens o boot
+lê: só os dos logins que algum repositório escolheu (mais a conta ativa) — abrir keyring e chamar a
+API do GitHub para conta que ninguém usa é caro; o card da conta, ao abrir, relê todas. Arquivo
 ausente, torto ou com caminho desconhecido não derruba nada: o repositório cai na conta ativa do
 `gh` (é o mesmo comportamento de quem nunca escolheu).
+
+Escolher uma conta **sem token na mão** não grava nada: o card espera a leitura em segundo plano e
+só então aplica. Se o `gh` recusar (`gh auth login` pendente, token revogado), a escolha não é
+aplicada e o erro vai para a barra de status — a alternativa era gravar uma conta que a próxima aba
+não conseguiria usar e nascer com a ativa em silêncio.
 
 ## Na tela
 
 - **Chip na barra de título**, à direita, antes do botão de rodar: ícone do GitHub + login. Texto
   pleno quando o projeto tem conta escolhida; tom suave (`text_muted`) quando é a conta ativa do
-  `gh` (herdada) — as duas leem bem, a diferença é só o peso.
-  Só aparece para repositório git com worktree em foco.
+  `gh` (herdada) ou quando a escolhida **não tem token** (aí o tooltip diz que as abas vão usar a
+  ativa). Só aparece para repositório git com worktree em foco.
 - **Clique** abre o card ancorado abaixo, uma linha por conta logada (`✓` na escolhida, `ativa do
-  gh` na ativa) e, quando há escolha fixa, `seguir a conta ativa do gh`.
+  gh` na ativa) e, quando há escolha fixa, `seguir a conta ativa do gh`. Com conta escolhida, o
+  card termina em `commits saem como <nome> <email>`: é o autor que a env aplica, e ver isso evita
+  a surpresa de assinar um commit com outro nome.
 - A escolha **não** mexe no `gh` do sistema: fora do arapua a conta ativa continua a mesma.
 
 ## Limites conhecidos
@@ -55,8 +64,9 @@ ausente, torto ou com caminho desconhecido não derruba nada: o repositório cai
 - **Remote SSH** não consulta token: a conta não tem efeito (seria chave por projeto, outra
   feature). Todas as contas do `gh` desta máquina são HTTPS.
 - `GH_TOKEN` atende `github.com`; GitHub Enterprise Server fica com a conta ativa.
-- Token vencido: relido a cada boot e ao abrir o card da conta; se o `gh` recusar, o push falha
-  com 401 e vale reabrir a aba depois de `gh auth login`.
+- Token vencido: relido a cada boot (só das contas em uso) e ao abrir o card da conta; se o `gh`
+  recusar, o push falha com 401 e vale reabrir a aba depois de `gh auth login`. A aba que nascer
+  sem token usa a conta ativa e o chip avisa; o log diz qual conta ficou de fora.
 - O nome do commit vem do perfil do GitHub, não do cadastro interno da empresa — o email do perfil
   (`nome+SSSP@sp.senai.br`, no caso da conta corporativa) é o que atribui o commit.
 - O token fica visível em `/proc/<pid>/environ` para o próprio usuário e para os filhos da aba —
@@ -73,4 +83,7 @@ make dev                                  # chip mostra a conta ativa do gh
 gh api user --jq .login
 git config user.email                     # não muda: a env é que manda no commit
 git commit --allow-empty -m teste && git log -1 --format='%an <%ae>'
+# o caminho sem token (é o que os testes não alcançam):
+gh auth logout --user <login>             # com a conta escolhida no github.json
+git log -1 >/dev/null                     # o push falha com 401, o chip avisa e o log diz por quê
 ```
