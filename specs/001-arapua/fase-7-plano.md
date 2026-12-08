@@ -380,6 +380,7 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 | Ajustes → `scripts` com repo + globais | **só globais** | pedido do usuário: os locais se gerenciam no botão |
 | Abrir pasta sem botão dedicado | item `abrir pasta no gerenciador` na palette (subtítulo diz qual gerenciador), comando configurável em Configurações → geral (`file_manager`), padrão `xdg-open`; comando = aba do app | pedido do usuário: nada de botão de pasta |
 | Campo do gerenciador só gravava no Enter | sair da tela ou trocar de seção também grava (`close_overlay`/`Section`), como o caminho padrão | o usuário digitava `spf`, saía sem Enter e o item continuava abrindo o gerenciador do sistema |
+| `abrir repositório` na paleta | saiu: abrir repositório é o `+` do cabeçalho `worktrees`, e o seletor do portal abre na pasta do projeto em foco (`ashpd` com `current_folder`) | dois itens "abrir" vizinhos confundiam, e o seletor abria na home |
 | Modal de adicionar com escopo (este repositório/global) | **sem escopo**: comando criado pelo botão é sempre local; global só pela lista dos Ajustes | pedido do usuário: não dava para criar global a partir do local |
 | Ajustes → scripts só de leitura | lista **editável** dos globais (editar/remover/adicionar), com o gerenciador reaproveitado | pedido do usuário |
 | Clique direito no pill | corrigido: o `ClickEvent` do GPUI dispara para qualquer botão, então rodar/abrir lista se separam filtrando `mouse.down.button == Left` | o direito rodava o comando em vez de abrir o menu |

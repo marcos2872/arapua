@@ -23,9 +23,9 @@ use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, WeakEntity, Window,
-    WindowAppearance, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb, size,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
 };
 
 mod controle;
@@ -253,7 +253,7 @@ pub struct Root {
     resumo: Option<GitResumo>,
     /// Quando reler o resumo do git.
     resumo_due: Option<Instant>,
-    /// O item "abrir repositório" da palette pediu o seletor de pasta (que precisa da janela).
+    /// O seletor de pasta foi pedido fora do render (demo) e precisa da janela.
     pedido_abrir_repositorio: bool,
     /// O botão `Run` pediu a lista de comandos (o cartão ancora no canto direito da janela).
     pedido_menu_de_scripts: bool,
@@ -325,8 +325,6 @@ enum Acao {
     NovoWorktree,
     /// Abre a confirmação de apagar a worktree.
     ApagarWorktree(WorktreeId),
-    /// Abre o seletor de repositório.
-    AbrirRepositorio,
     /// Abre a worktree no gerenciador de arquivos configurado.
     AbrirNoGerenciador,
     /// Item sem contexto: nunca executa.
@@ -820,6 +818,8 @@ impl Root {
                 }
             }
             Ok("novo-comando") => root.abrir_novo_script(cx),
+            // Preview do seletor de pasta (abre na pasta do projeto em foco).
+            Ok("escolher") => root.pedido_abrir_repositorio = true,
             Ok("gerenciar") => root.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx),
             Ok("gerenciar-globais") => root.abrir_gerenciador_global(cx),
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
@@ -3342,17 +3342,6 @@ impl Root {
                 Acao::Nada
             },
         ));
-        itens.push(item(
-            "abrir-repositorio",
-            "abrir repositório…",
-            None,
-            None,
-            Categoria::Worktree,
-            true,
-            "",
-            Acao::AbrirRepositorio,
-        ));
-
         // Abas e painéis.
         itens.push(item(
             "nova-aba",
@@ -3647,10 +3636,6 @@ impl Root {
                 }
             }
             Acao::ApagarWorktree(worktree) => self.ask_delete(worktree, cx),
-            Acao::AbrirRepositorio => {
-                // O seletor precisa da janela: abre no próximo clique do botão de menu.
-                self.pedido_abrir_repositorio = true;
-            }
             Acao::AbrirNoGerenciador => self.abrir_no_gerenciador(cx),
             Acao::Nada => {}
         }
@@ -5421,23 +5406,64 @@ impl Root {
 
     /// Abre o seletor de diretórios e adiciona o que for escolhido.
     fn pick_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: true,
-            prompt: Some("abrir repositório".into()),
-        });
+        // O seletor abre na pasta do projeto em foco: o `prompt_for_paths` do GPUI não expõe
+        // `current_folder`, então o pedido vai direto ao portal (mesmo `ashpd` que ele usa).
+        let inicio = self
+            .state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.path.clone())
+            .or_else(|| self.settings.default_path.clone())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
 
         cx.spawn_in(window, async move |this: WeakEntity<Root>, cx| {
-            if let Ok(Ok(Some(paths))) = receiver.await {
+            let pedido = ashpd::desktop::file_chooser::OpenFileRequest::default()
+                .title("abrir repositório")
+                .accept_label("abrir")
+                .multiple(true)
+                .directory(true);
+
+            let pedido = match &inicio {
+                Some(inicio) => match pedido.current_folder(inicio.as_path()) {
+                    Ok(pedido) => pedido,
+                    Err(erro) => {
+                        crate::log_warn!("pasta inicial inválida ({erro}); abrindo no padrão");
+                        ashpd::desktop::file_chooser::OpenFileRequest::default()
+                            .title("abrir repositório")
+                            .accept_label("abrir")
+                            .multiple(true)
+                            .directory(true)
+                    }
+                },
+                None => pedido,
+            };
+
+            let paths = match pedido.send().await {
+                Ok(pedido) => match pedido.response() {
+                    Ok(resposta) => resposta
+                        .uris()
+                        .iter()
+                        .filter_map(|uri| uri.to_file_path().ok())
+                        .collect::<Vec<_>>(),
+                    Err(_) => Vec::new(),
+                },
+                Err(erro) => {
+                    crate::log_warn!("seletor de pasta não abriu: {erro}");
+                    Vec::new()
+                }
+            };
+
+            if paths.is_empty() {
+                return;
+            }
+
+            this.update_in(cx, |root, _, cx| {
                 for path in paths {
                     let kind = classify(&path);
-                    this.update_in(cx, |root, _, cx| {
-                        root.dispatch(Event::OpenRepository { path, kind }, cx);
-                    })
-                    .ok();
+                    root.dispatch(Event::OpenRepository { path, kind }, cx);
                 }
-            }
+            })
+            .ok();
         })
         .detach();
     }

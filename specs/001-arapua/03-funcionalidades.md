@@ -525,7 +525,9 @@ Aparência e interações estão em `02` § 4.2. As regras de comportamento são
 
 > **Neste clone (fase 7)**: entregue como acima menos os comandos do Ghostty (não há Ghostty
 > embutido). O catálogo cobre worktrees, abas, painéis, inspetores, notificações, scripts e as
-> seções de Configurações; `Ctrl+Alt+K` abre filtrado por worktree.
+> seções de Configurações; `Ctrl+Alt+K` abre filtrado por worktree. **Abrir repositório não está na
+> paleta**: ao lado de `abrir pasta no gerenciador` os dois ficavam ambíguos — abrir repositório é o
+> `+` do cabeçalho `worktrees` da sidebar, que também abre na pasta do projeto em foco.
 
 ---
 

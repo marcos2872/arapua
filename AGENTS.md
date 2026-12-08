@@ -168,6 +168,10 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   **desabilitado com o motivo** no subtítulo); a busca, a ordem e a recência são puras em
   `core-state::paleta` (fuzzy sem acento, atalho também casa, recência em `palette.json` com
   debounce de 2 s). Tecla com a palette aberta vai para `Root::paleta_key`, nunca para a PTY.
+- **Abrir repositório** não é item da paleta (ficava ambíguo com "abrir pasta no gerenciador"): é o
+  `+` do cabeçalho `worktrees`, que abre o seletor do portal **na pasta do projeto em foco**
+  (`ashpd` com `current_folder`; o `prompt_for_paths` do GPUI não expõe isso). Colar/caminho do
+  seletor não é nosso.
 - **Inspetor** (`ui/inspector.rs`): coluna à direita com divisor arrastável (240–720 px, padrão 320;
   `inspector_width` no `config.json`, mesmo debounce de 5 s + flush no `Drop` da sidebar), um painel
   por vez (`notificações` | `git`), chave `inspector` guardando qual estava aberto. O resumo do git (`git-repo::resumo`, uma chamada de
