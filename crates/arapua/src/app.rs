@@ -67,6 +67,7 @@ use crate::{
         status_bar::status_bar,
         tab::tab,
         tab_strip::tab_strip,
+        terminal_images::TerminalImages,
         terminal_view::{CellMetrics, cell_metrics, terminal_view},
         title_bar::{TitleBarProps, WorktreeContext, title_bar},
     },
@@ -134,6 +135,8 @@ pub struct Root {
     terminals: HashMap<u64, terminal::Terminal>,
     /// Área medida de cada painel, em pixels (para medir célula sob o mouse).
     pane_bounds: Rc<RefCell<HashMap<u64, gpui::Bounds<gpui::Pixels>>>>,
+    /// Texturas das imagens do app (kitty gráfico), por aba (o `canvas` precisa de um `'static`).
+    images: Rc<RefCell<TerminalImages>>,
     /// Seleção de texto na aba.
     selection: Option<Selection>,
     /// Largura atual da sidebar (arrastável).
@@ -521,6 +524,7 @@ impl Root {
             overlay: None,
             terminals: HashMap::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
+            images: TerminalImages::shared(),
             selection: None,
             sidebar_width: settings.sidebar_width,
             sidebar_drag: None,
@@ -1406,8 +1410,14 @@ impl Root {
                 .iter()
                 .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
                 .collect();
-            // O tamanho real chega no primeiro `apply_pending_sizes`; aqui só precisa existir.
-            match terminal::Terminal::spawn_with(80, 24, cwd.as_deref(), &prefixo, &envs) {
+            // O tamanho real já é conhecido quando o painel foi medido: nascer em 80×24 faria a
+            // sessão refluir para 80 colunas no reattach, e quem não repinta ao `SIGWINCH`
+            // (TUI que só imprime histórico, como o pi) ficaria com a tela cortada.
+            let (cols, rows) = {
+                let bounds = self.pane_bounds.borrow();
+                tamanho_do_painel(&self.state, &bounds, self.cell, tab).unwrap_or((80, 24))
+            };
+            match terminal::Terminal::spawn_with(cols, rows, cwd.as_deref(), &prefixo, &envs) {
                 Ok(mut terminal) => {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
@@ -5753,6 +5763,29 @@ fn grid_size(width: f32, height: f32, cell: CellMetrics) -> (u16, u16) {
     (cols, rows)
 }
 
+/// Tamanho em células do painel que tem a aba, quando o painel já foi medido pelo layout.
+///
+/// Serve para a retomada de sessão nascer no tamanho certo: o `zmx` reflui a tela e a PTY para o
+/// tamanho do cliente que anexa, então um cliente 80×24 corta a tela em 80 colunas.
+fn tamanho_do_painel(
+    state: &State,
+    bounds: &HashMap<u64, gpui::Bounds<gpui::Pixels>>,
+    cell: CellMetrics,
+    tab: TabId,
+) -> Option<(u16, u16)> {
+    let pane = std::iter::once(&state.layout)
+        .chain(state.layouts.values())
+        .flat_map(Layout::panes)
+        .find(|pane| pane.tabs.iter().any(|aba| aba.id == tab))?;
+    let bounds = bounds.get(&pane.id.get())?;
+
+    Some(grid_size(
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+        cell,
+    ))
+}
+
 impl Root {
     /// Leva o tamanho medido no layout para a PTY e para a tela de cada painel.
     ///
@@ -6067,6 +6100,8 @@ impl Root {
                 let font_size = self.font_size;
                 let focused = self.state.focused == Some(pane.id);
                 let blink_on = self.blink_on;
+                let images = self.images.clone();
+                let tab_id = tab.get();
                 let selection =
                     self.selection
                         .filter(|selection| selection.tab == tab)
@@ -6089,6 +6124,8 @@ impl Root {
                             focused,
                             blink_on,
                             selection,
+                            images,
+                            tab_id,
                         )
                         .into_any_element(),
                         terminal.mouse_tracking(),
@@ -6407,11 +6444,43 @@ pub fn assets() -> Assets {
 mod tests {
     use super::{
         SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, proxima_gravacao, repassar_mouse,
+        tamanho_do_painel,
     };
     use crate::ui::terminal_view::CellMetrics;
+    use core_state::{State, TabId};
+    use std::collections::HashMap;
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }
+    }
+
+    #[test]
+    fn retomada_nasce_no_tamanho_do_painel() {
+        let state = State::new();
+        let pane = state.layout.panes()[0];
+        let tab = pane.tabs[0].id;
+        let mut bounds = HashMap::new();
+        bounds.insert(
+            pane.id.get(),
+            gpui::Bounds::new(
+                gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                gpui::size(gpui::px(800.0), gpui::px(480.0)),
+            ),
+        );
+
+        // Painel de 800×480 com célula 8×18 e o padding do terminal (16 px de cada lado).
+        let tamanho = tamanho_do_painel(&state, &bounds, celula(8.0, 18.0), tab);
+        assert_eq!(tamanho, Some((98, 25)));
+
+        // Painel ainda não medido (ou aba que não está no layout): cai no padrão de quem chama.
+        assert_eq!(
+            tamanho_do_painel(&state, &HashMap::new(), celula(8.0, 18.0), tab),
+            None
+        );
+        assert_eq!(
+            tamanho_do_painel(&state, &bounds, celula(8.0, 18.0), TabId::from_raw(999)),
+            None
+        );
     }
 
     #[test]

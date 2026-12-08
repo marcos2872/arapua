@@ -87,6 +87,7 @@ dependencies = [
  "ghostty-vt",
  "git-repo",
  "gpui",
+ "image",
  "persistence",
  "sessions",
  "tempfile",
@@ -2139,6 +2140,7 @@ dependencies = [
  "dirs 6.0.0",
  "ghostty-vt-sys",
  "int-enum",
+ "png 0.18.1",
 ]
 
 [[package]]

@@ -4,17 +4,28 @@
 //! anterior e só essas são reconstruídas. Cada linha mora num `Rc`, então entregar o `Grid` para
 //! a UI custa uma cópia de ponteiros, não de células.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ghostty_vt::{
-    RenderState, Terminal, TerminalOptions, key, mouse, paste,
-    render::{CellIterator, RowIterator, Snapshot},
+    RenderState, Terminal, TerminalOptions, key,
+    kitty::graphics::{ImageFormat, RustPngDecoder, set_png_decoder},
+    mouse, paste,
+    render::{
+        CellIterator, ImageIterator, ImageLayer as RenderLayer, ImagePlacement as RenderPlacement,
+        RowIterator, Snapshot,
+    },
     screen::CellWide,
     style::RgbColor,
     terminal::{Mode, ModeKind},
 };
 
 use crate::anyhow_like::Result;
+
+/// Quanto de imagem o emulador guarda por tela. É o mesmo limite do Ghostty (320 MB por tela):
+/// com os 10 MB padrão da crate, um print 2059×1406 em RGBA (11,6 MB) é recusado.
+const IMAGE_STORAGE_LIMIT: u64 = 320 * 1000 * 1000;
 
 /// Cor RGB de uma célula.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +163,50 @@ pub struct Cursor {
     pub blinking: bool,
 }
 
+/// Camada de desenho de uma imagem (o `z` do protocolo kitty gráfico).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ImageLayer {
+    /// Atrás do fundo das células.
+    BelowBg,
+    /// Entre o fundo e o texto.
+    BelowText,
+    /// Por cima do texto (o padrão do protocolo, `z = 0`).
+    AboveText,
+}
+
+/// Uma imagem do protocolo kitty gráfico posicionada na grade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePlacement {
+    /// Id da imagem no terminal (compor com a geração para a chave do cache da UI).
+    pub id: u32,
+    /// Geração dos pixels: muda quando a imagem é reenviada ou anima.
+    pub generation: u64,
+    /// Coluna do canto superior esquerdo na viewport (pode passar da borda).
+    pub col: i32,
+    /// Linha do canto superior esquerdo na viewport (negativa quando rolou para cima).
+    pub row: i32,
+    /// Distância do pixel inicial à borda esquerda da célula (a imagem pode estar centrada).
+    pub offset_x: u32,
+    /// Distância do pixel inicial à borda de cima da célula.
+    pub offset_y: u32,
+    /// Largura de destino em pixels.
+    pub width: u32,
+    /// Altura de destino em pixels.
+    pub height: u32,
+    /// Recorte da imagem a desenhar, em pixels: `(x, y, largura, altura)`.
+    pub source: (u32, u32, u32, u32),
+    /// Largura da imagem em pixels (dimensão do buffer de `rgba`).
+    pub image_width: u32,
+    /// Altura da imagem em pixels.
+    pub image_height: u32,
+    /// Camada de desenho.
+    pub layer: ImageLayer,
+    /// Ordem dentro da camada: menor desenha primeiro.
+    pub z: i32,
+    /// Pixels RGBA (4 bytes por pixel), já decodificados.
+    pub rgba: Arc<[u8]>,
+}
+
 /// Snapshot da tela.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grid {
@@ -165,6 +220,8 @@ pub struct Grid {
     pub wraps: Vec<bool>,
     /// Cursor, se visível.
     pub cursor: Option<Cursor>,
+    /// Imagens do app (kitty gráfico) visíveis na viewport.
+    pub images: Vec<ImagePlacement>,
 }
 
 /// Emulador de terminal com a tela atual.
@@ -175,6 +232,8 @@ pub struct Screen {
     render_state: RenderState,
     rows_it: RowIterator,
     cells_it: CellIterator,
+    /// Imagens a desenhar no quadro (o emulador já resolveu placeholder e recorte).
+    images_it: ImageIterator,
     key_encoder: key::Encoder,
     mouse_encoder: mouse::Encoder,
     cols: u16,
@@ -185,6 +244,9 @@ pub struct Screen {
     lines: Vec<Rc<Vec<Cell>>>,
     /// Quebra de linha (soft wrap) por linha do cache.
     wraps: Vec<bool>,
+    /// Pixels das imagens do app, por `(id, geração)`. O emulador invalida a imagem a cada
+    /// `vt_write`, então sem esta cópia os pixels seriam relidos dezenas de vezes por segundo.
+    imagens: HashMap<(u32, u64), Arc<[u8]>>,
 }
 
 impl std::fmt::Debug for Screen {
@@ -225,12 +287,22 @@ impl Screen {
             ..Default::default()
         })?;
 
+        // PNG do kitty gráfico (o que `kitten icat` e as TUIs mandam): o decodificador é por
+        // thread e o `Screen` vive na thread da UI, então basta instalá-lo aqui.
+        set_png_decoder(Some(Box::new(RustPngDecoder::new()))).ok();
+
+        let mut terminal = apply_palette(terminal, crate::palette::Theme::default().colors());
+        terminal
+            .set_kitty_image_storage_limit(IMAGE_STORAGE_LIMIT)
+            .ok();
+
         Ok(Self {
             pending_output: Vec::new(),
-            terminal: apply_palette(terminal, crate::palette::Theme::default().colors()),
+            terminal,
             render_state: RenderState::new()?,
             rows_it: RowIterator::new()?,
             cells_it: CellIterator::new()?,
+            images_it: ImageIterator::new()?,
             key_encoder: key::Encoder::new()?,
             mouse_encoder: mouse::Encoder::new()?,
             cols,
@@ -239,6 +311,7 @@ impl Screen {
             cell_height_px: 0,
             lines: (0..rows).map(|_| Rc::new(Vec::new())).collect(),
             wraps: vec![false; usize::from(rows)],
+            imagens: HashMap::new(),
         })
     }
 
@@ -425,12 +498,16 @@ impl Screen {
 
         // Depois de redimensionar nenhuma linha do cache vale: recomeça o estado de render para
         // que todas cheguem sujas no próximo snapshot.
-        if let (Ok(render_state), Ok(rows_it), Ok(cells_it)) =
-            (RenderState::new(), RowIterator::new(), CellIterator::new())
-        {
+        if let (Ok(render_state), Ok(rows_it), Ok(cells_it), Ok(images_it)) = (
+            RenderState::new(),
+            RowIterator::new(),
+            CellIterator::new(),
+            ImageIterator::new(),
+        ) {
             self.render_state = render_state;
             self.rows_it = rows_it;
             self.cells_it = cells_it;
+            self.images_it = images_it;
         }
         self.lines = (0..rows).map(|_| Rc::new(Vec::new())).collect();
         self.wraps = vec![false; usize::from(rows)];
@@ -521,6 +598,7 @@ impl Screen {
         let mut cursor = None;
         let mut cols = self.cols;
         let mut rows = self.rows;
+        let mut images = Vec::new();
 
         if let Ok(snapshot) = self.render_state.update(&self.terminal) {
             cols = snapshot.cols().unwrap_or(self.cols);
@@ -551,6 +629,12 @@ impl Screen {
                     dirty.push((usize::from(y), line, wrapped));
                 }
             }
+            images = collect_images(
+                &snapshot,
+                &mut self.images_it,
+                &self.terminal,
+                &mut self.imagens,
+            );
             snapshot.clean().ok();
 
             for (y, line, wrapped) in dirty {
@@ -569,7 +653,127 @@ impl Screen {
             lines: self.lines.clone(),
             wraps: self.wraps.clone(),
             cursor,
+            images,
         }
+    }
+}
+
+/// Imagens a desenhar neste quadro, na ordem de desenho (camada e depois `z`).
+///
+/// A lista vem do estado de render do emulador, não do armazenamento: é dela que saem os
+/// placeholders unicode (a imagem que a TUI desenha com células `U+10EEEE`, caso do superfile)
+/// já resolvidos em retângulos por linha, o deslocamento dentro da célula e o recorte.
+fn collect_images<'s>(
+    snapshot: &'s Snapshot<'s>,
+    iterator: &mut ImageIterator,
+    terminal: &Terminal,
+    cache: &mut HashMap<(u32, u64), Arc<[u8]>>,
+) -> Vec<ImagePlacement> {
+    let Ok(mut placements) = iterator.update(snapshot) else {
+        return Vec::new();
+    };
+    let graphics = terminal.kitty_graphics().ok();
+
+    let mut images = Vec::new();
+    let mut seen: Vec<(u32, u64)> = Vec::new();
+
+    while let Some(placement) = placements.next() {
+        let Ok(RenderPlacement {
+            image_id,
+            image_generation,
+            layer,
+            z,
+            viewport_col,
+            viewport_row,
+            cell_offset_x,
+            cell_offset_y,
+            pixel_width,
+            pixel_height,
+            source_x,
+            source_y,
+            source_width,
+            source_height,
+            ..
+        }) = placement
+        else {
+            continue;
+        };
+
+        let Some(image) = graphics
+            .as_ref()
+            .and_then(|graphics| graphics.image(image_id))
+        else {
+            continue;
+        };
+        let (Ok(image_width), Ok(image_height)) = (image.width(), image.height()) else {
+            continue;
+        };
+
+        let key = (image_id, image_generation);
+        let rgba = match cache.get(&key) {
+            Some(rgba) => Arc::clone(rgba),
+            None => {
+                let (Ok(data), Ok(format)) = (image.data(), image.format()) else {
+                    continue;
+                };
+                let Some(pixels) = rgba_of(data, format, image_width, image_height) else {
+                    continue;
+                };
+                let rgba: Arc<[u8]> = Arc::from(pixels.into_boxed_slice());
+                cache.insert(key, Arc::clone(&rgba));
+                rgba
+            }
+        };
+        seen.push(key);
+
+        images.push(ImagePlacement {
+            id: image_id,
+            generation: image_generation,
+            col: viewport_col,
+            row: viewport_row,
+            offset_x: cell_offset_x,
+            offset_y: cell_offset_y,
+            width: pixel_width,
+            height: pixel_height,
+            source: (source_x, source_y, source_width, source_height),
+            image_width,
+            image_height,
+            layer: match layer {
+                RenderLayer::BelowBackground => ImageLayer::BelowBg,
+                RenderLayer::BelowText => ImageLayer::BelowText,
+                RenderLayer::AboveText => ImageLayer::AboveText,
+            },
+            z,
+            rgba,
+        });
+    }
+
+    // Fora da tela também sai do cache: o app apaga e reenvia imagem o tempo todo.
+    cache.retain(|key, _| seen.contains(key));
+
+    images.sort_by_key(|image| (image.layer, image.z));
+    images
+}
+
+/// Normaliza os pixels de uma imagem do kitty gráfico em RGBA de 8 bits.
+///
+/// `None` para o que não sabemos desenhar: cinza (raro) e PNG sem decodificador instalado
+/// (nesse caso o buffer ainda é o arquivo comprimido).
+fn rgba_of(dados: &[u8], formato: ImageFormat, largura: u32, altura: u32) -> Option<Vec<u8>> {
+    let pixels = usize::try_from(largura).ok()? * usize::try_from(altura).ok()?;
+
+    match formato {
+        // Com o decodificador instalado o PNG chega aqui já decodificado, mas o formato
+        // continua sendo `Png`.
+        ImageFormat::Rgba | ImageFormat::Png if dados.len() == pixels * 4 => Some(dados.to_vec()),
+        ImageFormat::Rgb if dados.len() == pixels * 3 => {
+            let mut rgba = Vec::with_capacity(pixels * 4);
+            for pixel in dados.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 0xff]);
+            }
+            Some(rgba)
+        }
+        _ => None,
     }
 }
 
@@ -621,6 +825,13 @@ impl From<RgbColor> for Rgb {
 fn cell_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Cell {
     let mut text = String::new();
     cell.graphemes_utf8(&mut text).ok();
+
+    // Placeholder do kitty gráfico (`U+10EEEE` + diacríticos que dizem a linha e a coluna da
+    // imagem): quem desenha a imagem é o app, então o código do placeholder não pode virar
+    // glifo — sem isto a prévia da TUI vira uma parede de `@`.
+    if text.starts_with('\u{10EEEE}') {
+        text.clear();
+    }
 
     let width = match cell.raw_cell().ok().and_then(|raw| raw.wide().ok()) {
         Some(CellWide::Wide) => CellWidth::Wide,
@@ -700,6 +911,58 @@ mod tests {
         let lines = text_of(&screen.grid());
         assert_eq!(lines[0], "ola");
         assert_eq!(lines[1], "mundo");
+    }
+
+    #[test]
+    fn imagem_do_kitty_grafico_chega_na_grade() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.resize(20, 4, 10, 20);
+        // `a=T` transmite e mostra 1 pixel RGB preto na célula do cursor (0,0).
+        screen.feed(b"\x1b_Ga=T,f=24,s=1,v=1,i=7;AAAA\x1b\\");
+
+        let grid = screen.grid();
+        let [imagem] = grid.images.as_slice() else {
+            panic!("esperava uma imagem: {:?}", grid.images);
+        };
+
+        assert_eq!(imagem.id, 7);
+        assert_eq!((imagem.col, imagem.row), (0, 0));
+        assert_eq!(imagem.layer, ImageLayer::AboveText);
+        assert_eq!((imagem.image_width, imagem.image_height), (1, 1));
+        // RGB vira RGBA com alfa opaco.
+        assert_eq!(&*imagem.rgba, &[0, 0, 0, 0xff]);
+    }
+
+    #[test]
+    fn placeholder_unicode_do_kitty_vira_imagem() {
+        let mut screen = Screen::new(20, 8).expect("tela");
+        screen.resize(20, 8, 10, 20);
+
+        // `U=1`: a imagem é presa a células placeholder em vez de um ponto da grade. É o que o
+        // superfile faz. 1 pixel RGBA preto e opaco (`AAAA/w==`).
+        screen.feed(b"\x1b_Ga=T,f=32,s=1,v=1,i=1,U=1,c=2,r=1;AAAA/w==\x1b\\");
+        // As células: `U+10EEEE` + diacríticos de linha/coluna; a cor de frente (paleta 1)
+        // carrega o id da imagem.
+        screen.feed("\x1b[38;5;1m\u{10EEEE}\u{0305}\u{0305}\x1b[39m".as_bytes());
+
+        let grid = screen.grid();
+        assert!(!grid.images.is_empty(), "nenhuma imagem: {grid:?}");
+        assert_eq!(grid.images[0].id, 1);
+        // O placeholder não pode virar glifo: era isso que saía como parede de `@`.
+        assert_eq!(grid.lines[0][0].text, "");
+    }
+
+    #[test]
+    fn pixels_da_imagem_ficam_em_cache() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.resize(20, 4, 10, 20);
+        screen.feed(b"\x1b_Ga=T,f=24,s=1,v=1,i=7;AAAA\x1b\\");
+
+        let primeiro = screen.grid().images[0].rgba.clone();
+        // Nenhum `vt_write` entre os dois snapshots: os pixels não são recopiados.
+        let segundo = screen.grid().images[0].rgba.clone();
+
+        assert!(Arc::ptr_eq(&primeiro, &segundo));
     }
 
     #[test]

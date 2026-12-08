@@ -7,16 +7,21 @@
 //! exatamente uma célula com `shape_line(..., Some(largura))`. É o mesmo desenho do Zed
 //! (`crates/terminal_view/src/terminal_element.rs`), e é o que mantém molduras de TUI alinhadas.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui::{
-    Bounds, FontStyle, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, ShapedLine,
-    SharedString, StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas, div, fill,
-    outline, point, px, rgb, size,
+    Bounds, FontStyle, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, RenderImage,
+    ShapedLine, SharedString, StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas,
+    div, fill, outline, point, px, rgb, size,
 };
 
-use terminal::{Cell, CellWidth, Cursor, Grid};
+use terminal::{Cell, CellWidth, Cursor, Grid, ImageLayer, ImagePlacement};
 
 use crate::theme::{self, Palette};
 use crate::ui::box_draw::{self, Ret};
+use crate::ui::terminal_images::TerminalImages;
 
 /// Fonte do terminal com fallback para emoji/símbolos (sem isso o logo do pi vira quadrado).
 pub fn fonte_terminal() -> gpui::Font {
@@ -94,6 +99,11 @@ pub mod medida {
 /// Desenha a grade inteira.
 ///
 /// `focused` controla o cursor (terminal nativo some sem foco) e `blink_on` a pisca do app.
+/// `images` é o cache de texturas das imagens do app (kitty gráfico), por aba.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "é o desenho do painel: grade, métrica, foco e imagens do mesmo quadro"
+)]
 pub fn terminal_view(
     palette: &Palette,
     grid: Grid,
@@ -102,6 +112,8 @@ pub fn terminal_view(
     focused: bool,
     blink_on: bool,
     selection: Option<(u16, u16, u16, u16)>,
+    images: Rc<RefCell<TerminalImages>>,
+    tab: u64,
 ) -> impl IntoElement {
     let palette = *palette;
 
@@ -123,7 +135,7 @@ pub fn terminal_view(
                     let inicio = std::time::Instant::now();
                     let pintado = prepaint(
                         &palette, bounds, &grid, font_size, cell, focused, blink_on, selection,
-                        window,
+                        &images, tab, window,
                     );
                     medida::somar(&medida::PREPAINT_NS, inicio);
                     pintado
@@ -148,6 +160,8 @@ struct TerminalPaint {
     lines: Vec<(Point<Pixels>, ShapedLine)>,
     /// Barra, sublinhado e contorno do cursor (por cima do texto).
     overlays: Vec<gpui::PaintQuad>,
+    /// Imagens do app (kitty gráfico), com a camada em que entram.
+    images: Vec<(Bounds<Pixels>, Arc<RenderImage>, ImageLayer)>,
 }
 
 /// Estilo de um trecho de células.
@@ -199,6 +213,8 @@ fn prepaint(
     focused: bool,
     blink_on: bool,
     selection: Option<(u16, u16, u16, u16)>,
+    images: &Rc<RefCell<TerminalImages>>,
+    tab: u64,
     window: &mut Window,
 ) -> TerminalPaint {
     let cell_width = px(cell.width);
@@ -213,7 +229,28 @@ fn prepaint(
         glifos: Vec::new(),
         lines: Vec::new(),
         overlays: Vec::new(),
+        images: Vec::new(),
     };
+
+    // Imagens do app (kitty gráfico): a textura sai do cache por geração; a posição, da célula.
+    // `row` negativa (imagem que rolou para cima) é cortada pelo `overflow_hidden` do painel.
+    if !grid.images.is_empty() {
+        let mut cache = images.borrow_mut();
+        for placement in &grid.images {
+            let Some(textura) = cache.texture(tab, placement, window) else {
+                continue;
+            };
+            let origin = image_origin(bounds, placement, cell_width, cell_height);
+            paint.images.push((
+                Bounds::new(
+                    origin,
+                    size(px(placement.width as f32), px(placement.height as f32)),
+                ),
+                textura,
+                placement.layer,
+            ));
+        }
+    }
 
     for (y, line) in grid.lines.iter().enumerate() {
         let y = y as u16;
@@ -409,21 +446,71 @@ fn caractere_unico(cell: &Cell) -> Option<char> {
     reason = "é o passo de pintura, com o estado do quadro"
 )]
 fn paint(paint: TerminalPaint, line_height: Pixels, window: &mut Window, cx: &mut gpui::App) {
-    for (bounds, color) in paint.quads {
+    let TerminalPaint {
+        quads,
+        glifos,
+        lines,
+        overlays,
+        images,
+    } = paint;
+
+    paint_images(&images, ImageLayer::BelowBg, window);
+
+    for (bounds, color) in quads {
         window.paint_quad(fill(bounds, color));
     }
 
-    for (bounds, color) in paint.glifos {
+    paint_images(&images, ImageLayer::BelowText, window);
+
+    for (bounds, color) in glifos {
         window.paint_quad(fill(bounds, color));
     }
 
-    for (origin, line) in paint.lines {
+    for (origin, line) in lines {
         line.paint(origin, line_height, window, cx).ok();
     }
 
-    for quad in paint.overlays {
+    paint_images(&images, ImageLayer::AboveText, window);
+
+    for quad in overlays {
         window.paint_quad(quad);
     }
+}
+
+/// Pinta as imagens de uma camada (o protocolo kitty tem três, pelo `z` do app).
+fn paint_images(
+    images: &[(Bounds<Pixels>, Arc<RenderImage>, ImageLayer)],
+    layer: ImageLayer,
+    window: &mut Window,
+) {
+    for (bounds, image, camada) in images {
+        if *camada == layer {
+            // Textura que não sobe não derruba o quadro: a grade continua desenhada.
+            window
+                .paint_image(
+                    *bounds,
+                    gpui::Corners::default(),
+                    Arc::clone(image),
+                    0,
+                    false,
+                )
+                .ok();
+        }
+    }
+}
+
+/// Canto superior esquerdo da imagem: a célula em que o app a colocou mais o deslocamento
+/// dentro dela (placeholder unicode centraliza a imagem nos seus células).
+fn image_origin(
+    bounds: Bounds<Pixels>,
+    placement: &ImagePlacement,
+    cell_width: Pixels,
+    cell_height: Pixels,
+) -> Point<Pixels> {
+    point(
+        bounds.origin.x + cell_width * placement.col as f32 + px(placement.offset_x as f32),
+        bounds.origin.y + cell_height * placement.row as f32 + px(placement.offset_y as f32),
+    )
 }
 
 /// Estilo resolvido de uma célula: cores e atributos prontos para pintar.
