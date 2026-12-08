@@ -6,15 +6,24 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
+    rgb,
 };
 
 use core_state::script::TipoScript;
 
 use crate::{
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::{IconName, icon},
+        kit::{
+            button::{Button, Tamanho, Variante},
+            chip::filtro,
+            field::{Campo as CampoDoKit, field},
+            modal::{self, Ancoragem},
+            section,
+        },
+    },
 };
 
 /// Ação do formulário, para quem monta a tela.
@@ -82,26 +91,11 @@ pub fn script_dialog(
 ) -> impl IntoElement {
     let palette = *palette;
 
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(gpui::rgba(0x0000_00B0))
-        .child(
-            div()
-                .occlude()
-                .w(px(theme::OVERLAY_CARD_WIDTH))
-                .p(px(theme::SPACE_M))
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.surface))
-                .child(formulario(&palette, props, on_action)),
-        )
+    modal::veu("script-backdrop").child(
+        modal::card(&palette, theme::CARD_WIDTH, Ancoragem::Centro)
+            .p(px(theme::SPACE_M))
+            .child(formulario(&palette, props, on_action)),
+    )
 }
 
 /// O formulário em si; o gerenciador usa o mesmo dentro do cartão dele.
@@ -117,14 +111,19 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
         TipoScript::Deploy,
         TipoScript::Custom,
     ] {
-        tipos.push(chip(
-            &palette,
-            format!("script-tipo-{}", tipo.nome()),
-            tipo.rotulo(),
-            props.tipo == tipo,
-            ScriptDialogAction::Tipo(tipo),
-            &on_action,
-        ));
+        let on_action = on_action.clone();
+        tipos.push(
+            filtro(
+                &palette,
+                ElementId::Name(format!("script-tipo-{}", tipo.nome()).into()),
+                tipo.rotulo(),
+                props.tipo == tipo,
+                move |_: &ClickEvent, window, cx| {
+                    on_action(ScriptDialogAction::Tipo(tipo), window, cx);
+                },
+            )
+            .into_any_element(),
+        );
     }
 
     div()
@@ -141,12 +140,7 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
                     theme::ICON_SIZE_SM,
                     rgb(palette.success),
                 ))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(palette.text))
-                        .child("comando"),
-                ),
+                .child(section::titulo(&palette, "comando")),
         )
         .child(campo_de_texto(
             &palette,
@@ -179,61 +173,41 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
                 .text_color(rgb(palette.danger))
                 .child(erro.to_owned())
         }))
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.text_muted))
-                        .child("Tab troca de campo · ↵ salva · Esc fecha"),
+        .child(modal::rodape(
+            &palette,
+            Some("Tab troca de campo · ↵ salva · Esc fecha"),
+            vec![
+                Button::new(&palette, "script-cancelar", "cancelar", Variante::Secondary)
+                    .size(Tamanho::Sm)
+                    .on_click({
+                        let on_action = on_action.clone();
+                        move |_: &ClickEvent, window, cx| {
+                            on_action(ScriptDialogAction::Cancelar, window, cx);
+                        }
+                    })
+                    .render()
+                    .into_any_element(),
+                Button::new(
+                    &palette,
+                    "script-salvar",
+                    props.confirmar.to_owned(),
+                    Variante::Primary,
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_S))
-                        .child({
-                            let on_action = on_action.clone();
-                            div()
-                                .id("script-cancelar")
-                                .px(px(theme::SPACE_M))
-                                .py(px(4.0))
-                                .rounded(px(theme::RADIUS_SM))
-                                .text_xs()
-                                .text_color(rgb(palette.text))
-                                .bg(rgb(palette.surface_hover))
-                                .cursor_pointer()
-                                .on_click(move |_: &ClickEvent, window, cx| {
-                                    on_action(ScriptDialogAction::Cancelar, window, cx);
-                                })
-                                .child("cancelar")
-                        })
-                        .child({
-                            let confirmar = props.confirmar.to_owned();
-                            let on_action = on_action.clone();
-                            div()
-                                .id("script-salvar")
-                                .px(px(theme::SPACE_M))
-                                .py(px(4.0))
-                                .rounded(px(theme::RADIUS_SM))
-                                .text_xs()
-                                .text_color(rgb(palette.background))
-                                .bg(rgb(palette.accent))
-                                .cursor_pointer()
-                                .on_click(move |_: &ClickEvent, window, cx| {
-                                    on_action(ScriptDialogAction::Salvar, window, cx);
-                                })
-                                .child(confirmar)
-                        }),
-                ),
-        )
+                .size(Tamanho::Sm)
+                .on_click({
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window, cx| {
+                        on_action(ScriptDialogAction::Salvar, window, cx);
+                    }
+                })
+                .render()
+                .into_any_element(),
+            ],
+        ))
         .into_any_element()
 }
 
-/// Campo de texto clicável, com o foco desenhado na borda.
+/// Campo de texto do formulário, com rótulo e foco.
 #[allow(clippy::too_many_arguments)]
 fn campo_de_texto(
     palette: &Palette,
@@ -242,7 +216,7 @@ fn campo_de_texto(
     texto: &str,
     dica: &str,
     alvo: Campo,
-    focado: bool,
+    _focado: bool,
     cursor: bool,
     caret: Option<usize>,
     on_action: &Acao,
@@ -250,129 +224,42 @@ fn campo_de_texto(
     let palette = *palette;
     let on_action = on_action.clone();
 
+    let mut campo = CampoDoKit::new(texto, dica).fundo(palette.background);
+    if let Some(caret) = caret {
+        campo = campo.caret(caret, cursor);
+    }
+
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(rotulo.to_owned()),
-        )
-        .child(
-            div()
-                .id(ElementId::Name(format!("{chave}-caixa").into()))
-                .flex()
-                .items_center()
-                .h(px(28.0))
-                .px(px(theme::SPACE_S))
-                .overflow_hidden()
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(rgb(if focado {
-                    palette.accent
-                } else {
-                    palette.border
-                }))
-                .bg(rgb(palette.background))
-                .cursor_text()
-                .on_click(move |_: &ClickEvent, window, cx| {
-                    on_action(ScriptDialogAction::Campo(alvo), window, cx);
-                })
-                // Texto longo rola para o lado em vez de vazar da caixa: comando colado costuma
-                // ser bem maior que a largura do modal.
-                .child({
-                    let aceso = focado && cursor;
-                    let (antes, depois) = caret.map_or((texto, ""), |caret| {
-                        crate::app::texto::dividir(texto, caret)
-                    });
-
-                    div()
-                        .flex()
-                        .items_center()
-                        .whitespace_nowrap()
-                        .child(if texto.is_empty() {
-                            div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(dica.to_owned())
-                                .into_any_element()
-                        } else {
-                            div()
-                                .text_sm()
-                                .text_color(rgb(palette.text))
-                                .child(antes.to_owned())
-                                .into_any_element()
-                        })
-                        .child(div().flex_none().w(px(1.0)).h(px(14.0)).bg(rgb(if aceso {
-                            palette.accent
-                        } else {
-                            palette.surface
-                        })))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(palette.text))
-                                .child(depois.to_owned()),
-                        )
-                }),
-        )
+        .gap(px(theme::SPACE_XS))
+        .child(section::rotulo(&palette, rotulo.to_owned()))
+        .child(field(
+            &palette,
+            ElementId::Name(format!("{chave}-caixa").into()),
+            campo,
+            move |_: &ClickEvent, window, cx| {
+                on_action(ScriptDialogAction::Campo(alvo), window, cx);
+            },
+        ))
         .into_any_element()
 }
 
 /// Título pequeno em cima de uma fileira de chips.
 fn grupo(palette: &Palette, rotulo: &str, chips: Vec<AnyElement>) -> AnyElement {
+    let palette = *palette;
     div()
         .flex()
         .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(rotulo.to_owned()),
-        )
+        .gap(px(theme::SPACE_XS))
+        .child(section::rotulo(&palette, rotulo.to_owned()))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(theme::SPACE_XS))
                 .children(chips),
         )
-        .into_any_element()
-}
-
-/// Chip de escolha (tipo ou escopo).
-fn chip(
-    palette: &Palette,
-    chave: String,
-    rotulo: &str,
-    ativo: bool,
-    acao: ScriptDialogAction,
-    on_action: &Acao,
-) -> AnyElement {
-    let palette = *palette;
-    let on_action = on_action.clone();
-
-    div()
-        .id(ElementId::Name(chave.into()))
-        .px(px(theme::SPACE_S))
-        .py(px(2.0))
-        .rounded(px(theme::RADIUS_SM))
-        .text_xs()
-        .text_color(rgb(if ativo { palette.accent } else { palette.text }))
-        .border_1()
-        .border_color(rgb(if ativo {
-            palette.accent
-        } else {
-            palette.border
-        }))
-        .cursor_pointer()
-        .on_click(move |_: &ClickEvent, window, cx| {
-            on_action(acao, window, cx);
-        })
-        .child(rotulo.to_owned())
         .into_any_element()
 }

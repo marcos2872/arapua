@@ -1,4 +1,4 @@
-//! Botão de ícone (sem rótulo), usado na barra de título e nas toolbars.
+//! Botão de ícone (sem rótulo): barra de título, toolbar, cabeçalho de cartão.
 
 use gpui::{
     App, ClickEvent, Div, ElementId, InteractiveElement, MouseButton, ParentElement, Stateful,
@@ -42,12 +42,24 @@ pub fn icon_button_tinted(
     color: gpui::Rgba,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    icon_button_sized(palette, id, name, color, theme::CONTROL_HEIGHT, on_click)
+}
+
+/// Igual ao `icon_button`, com a caixa quadrada do tamanho pedido (`CONTROL_SM` nos cantos).
+pub fn icon_button_sized(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    name: IconName,
+    color: gpui::Rgba,
+    lado: f32,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
         .items_center()
         .justify_center()
-        .size(px(theme::CONTROL_SIZE))
+        .size(px(lado))
         .rounded(px(theme::RADIUS_SM))
         .text_color(color)
         .hover(|style| {

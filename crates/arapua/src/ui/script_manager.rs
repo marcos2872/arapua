@@ -7,14 +7,19 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
+    rgb,
 };
 
 use crate::{
     theme::{self, Palette},
     ui::{
-        icon::{IconName, icon},
+        icon::IconName,
+        kit::{
+            button::{Button, Tamanho, Variante},
+            list::{self, Linha},
+            modal::{self, Ancoragem},
+        },
         script_dialog::{ScriptDialogAction, ScriptDialogProps, formulario},
     },
 };
@@ -76,66 +81,24 @@ pub fn script_manager(
         None => lista(&palette, vazio, itens, &on_action),
     };
 
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        // A camada só fecha quando é a lista: no formulário, o Esc é do formulário.
-        .bg(gpui::rgba(0x0000_00B0))
-        .child(
-            div()
-                .occlude()
-                .flex()
-                .flex_col()
-                .gap(px(theme::SPACE_M))
-                .w(px(theme::OVERLAY_CARD_WIDTH))
-                .p(px(theme::SPACE_M))
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.surface))
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(theme::SPACE_S))
-                                .child(icon(
-                                    IconName::Play,
-                                    theme::ICON_SIZE_SM,
-                                    rgb(palette.success),
-                                ))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(palette.text))
-                                        .child(titulo.to_owned()),
-                                ),
-                        )
-                        .child({
-                            let on_action = on_action.clone();
-                            div()
-                                .id("gerenciar-fechar")
-                                .text_sm()
-                                .text_color(rgb(palette.text_muted))
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(rgb(palette.text)))
-                                .on_click(move |_: &ClickEvent, window, cx| {
-                                    on_action(GerenciarAction::Fechar, window, cx);
-                                })
-                                .child("×")
-                        }),
-                )
-                .child(corpo),
-        )
+    // A camada só fecha quando é a lista: no formulário, o Esc é do formulário.
+    modal::veu("gerenciar-backdrop").child(
+        modal::card(&palette, theme::CARD_WIDTH, Ancoragem::Centro)
+            .gap(px(theme::SPACE_M))
+            .p(px(theme::SPACE_M))
+            .child(modal::cabecalho(
+                &palette,
+                titulo.to_owned(),
+                Some((IconName::Play, palette.success)),
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window, cx| {
+                        on_action(GerenciarAction::Fechar, window, cx);
+                    }
+                },
+            ))
+            .child(corpo),
+    )
 }
 
 /// Lista dos comandos locais com as ações de cada linha.
@@ -149,13 +112,7 @@ fn lista(
     let mut linhas: Vec<AnyElement> = Vec::new();
 
     if itens.is_empty() {
-        linhas.push(
-            div()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(vazio.to_owned())
-                .into_any_element(),
-        );
+        linhas.push(list::vazio(&palette, vazio.to_owned()).into_any_element());
     }
 
     for item in itens {
@@ -164,38 +121,27 @@ fn lista(
         let id_editar = item.id.clone();
         let id_remover = item.id.clone();
 
+        let titulo = Linha::new(item.id.clone(), item.nome.clone())
+            .detalhe(format!("{} · {}", item.tipo, item.id))
+            .detalhe_abaixo();
+
+        let linha = list::row(&palette, titulo, {
+            let editar = editar.clone();
+            let id = id_editar.clone();
+            move |_: &ClickEvent, window, cx| {
+                editar(GerenciarAction::Editar(id.clone()), window, cx);
+            }
+        });
+
         linhas.push(
             div()
-                .id(ElementId::Name(format!("gerenciar-{}", item.id).into()))
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap(px(theme::SPACE_S))
-                .py(px(theme::SPACE_S))
                 .border_b_1()
                 .border_color(rgb(palette.border))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(item.cor))
-                                .truncate()
-                                .whitespace_nowrap()
-                                .child(item.nome.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(format!("{} · {}", item.tipo, item.id)),
-                        ),
-                )
+                .child(linha.flex_1().min_w(px(0.0)))
                 .child(
                     div()
                         .flex_none()
@@ -203,34 +149,30 @@ fn lista(
                         .items_center()
                         .gap(px(theme::SPACE_S))
                         .child(
-                            div()
-                                .id(ElementId::Name(
-                                    format!("gerenciar-editar-{}", item.id).into(),
-                                ))
-                                .text_xs()
-                                .text_color(rgb(palette.accent))
-                                .cursor_pointer()
-                                .on_click(move |_: &ClickEvent, window, cx| {
-                                    editar(GerenciarAction::Editar(id_editar.clone()), window, cx);
-                                })
-                                .child("editar"),
+                            Button::new(
+                                &palette,
+                                ElementId::Name(format!("gerenciar-editar-{}", item.id).into()),
+                                "editar",
+                                Variante::Ghost,
+                            )
+                            .size(Tamanho::Sm)
+                            .on_click(move |_: &ClickEvent, window, cx| {
+                                editar(GerenciarAction::Editar(id_editar.clone()), window, cx);
+                            })
+                            .render(),
                         )
                         .child(
-                            div()
-                                .id(ElementId::Name(
-                                    format!("gerenciar-remover-{}", item.id).into(),
-                                ))
-                                .text_xs()
-                                .text_color(rgb(palette.danger))
-                                .cursor_pointer()
-                                .on_click(move |_: &ClickEvent, window, cx| {
-                                    remover(
-                                        GerenciarAction::Remover(id_remover.clone()),
-                                        window,
-                                        cx,
-                                    );
-                                })
-                                .child("remover"),
+                            Button::new(
+                                &palette,
+                                ElementId::Name(format!("gerenciar-remover-{}", item.id).into()),
+                                "remover",
+                                Variante::Ghost,
+                            )
+                            .size(Tamanho::Sm)
+                            .on_click(move |_: &ClickEvent, window, cx| {
+                                remover(GerenciarAction::Remover(id_remover.clone()), window, cx);
+                            })
+                            .render(),
                         ),
                 )
                 .into_any_element(),
@@ -244,23 +186,18 @@ fn lista(
         .gap(px(theme::SPACE_S))
         .child(div().flex().flex_col().children(linhas))
         .child(
-            div()
-                .id("gerenciar-adicionar")
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_S))
-                .text_xs()
-                .text_color(rgb(palette.accent))
-                .cursor_pointer()
-                .on_click(move |_: &ClickEvent, window, cx| {
-                    adicionar(GerenciarAction::Adicionar, window, cx);
-                })
-                .child(icon(
-                    IconName::Plus,
-                    theme::ICON_SIZE_SM,
-                    rgb(palette.accent),
-                ))
-                .child("adicionar comando"),
+            Button::new(
+                &palette,
+                "gerenciar-adicionar",
+                "adicionar comando",
+                Variante::Ghost,
+            )
+            .size(Tamanho::Sm)
+            .leading(IconName::Plus)
+            .on_click(move |_: &ClickEvent, window, cx| {
+                adicionar(GerenciarAction::Adicionar, window, cx);
+            })
+            .render(),
         )
         .into_any_element()
 }

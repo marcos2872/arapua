@@ -107,8 +107,11 @@ ARAPUA_REPO=/caminho/do/repo make dev     # abre repositórios no boot (separado
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=... make dev   # abre o diálogo de apagar para inspecionar
 ARAPUA_UI_DEMO_DIALOG=nova ARAPUA_REPO=... make dev # idem, no diálogo de criar worktree (lista de bases)
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide um painel e arrasta o divisor sozinho
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|scripts|linha|repo|paleta|inspetor|notificacoes|comandos|novo-comando|gerenciar
-                                          # abre a camada de UI para screenshot
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|scripts|linha|repo|paleta|inspetor|notificacoes|comandos|novo-comando|gerenciar|gerenciar-globais|kit|escolher
+                                          # abre a camada de UI para screenshot (`kit` = galeria de
+                                          # todos os componentes; `escolher` = seletor de pasta)
+ARAPUA_UI_DEMO_CONSULTA=abrir make dev    # consulta inicial da paleta (padrão: "di")
+ARAPUA_UI_DEMO_GERENCIADOR=spf make dev   # abre a worktree no gerenciador configurado, sem teclado
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badges, popover)
 ARAPUA_UI_DEMO_SCRIPTS=1 make dev         # .arapua/scripts.json de exemplo no repositório aberto
 ARAPUA_UI_DEMO_SCRIPT_ABERTA=1 make dev   # roda o script `run` (aba `build` com as ARAPUA_SCRIPT_*)

@@ -6,14 +6,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, IntoElement, ParentElement, Stateful, Styled, Window, div,
+    px, rgb,
 };
 
 use crate::{
     keymap::{self, Shortcut, Shortcuts},
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::IconName,
+        kit::{
+            list::{self, EstadoDaLinha, Linha},
+            modal::{self, Ancoragem},
+        },
+    },
 };
 
 /// O que o menu principal pede ao app.
@@ -440,17 +446,7 @@ fn backdrop(
     key: &'static str,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(key.into()))
-        // `occlude` tira o mouse dos elementos de baixo: sem isso o clique no mesmo botão que
-        // abriu o card chega nele por baixo do backdrop, fecha e reabre no mesmo clique.
-        .occlude()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .on_mouse_down(MouseButton::Left, |_, _, _| {})
-        .on_click(on_close)
+    modal::backdrop(key, on_close)
 }
 
 /// Cartão do menu, posicionado em `left`/`top`.
@@ -460,27 +456,14 @@ fn card(
     top: f32,
     itens: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    div()
-        // `occlude` impede que o clique no cartão chegue ao backdrop (que fecharia o menu):
-        // sem isso o item abre a ação e o backdrop fecha em seguida.
-        .occlude()
-        .absolute()
-        .top(px(top))
-        .left(px(left))
-        .flex()
-        .flex_col()
-        .w(px(theme::MENU_WIDTH))
-        .p(px(4.0))
-        .rounded(px(theme::RADIUS_SM))
-        .bg(rgb(palette.surface))
-        .border_1()
-        .border_color(rgb(palette.border))
+    modal::card(palette, theme::MENU_WIDTH, Ancoragem::Ponto { left, top })
+        .p(px(theme::SPACE_XS))
         .children(itens)
 }
 
 /// Linha separadora entre grupos de itens.
 fn divider(palette: &Palette) -> Div {
-    div().my(px(4.0)).h(px(1.0)).bg(rgb(palette.border))
+    list::divisor(palette)
 }
 
 /// Uma linha do menu: ícone, rótulo e, opcionalmente, um atalho ou marca à direita.
@@ -493,37 +476,20 @@ fn item(
     color: Option<u32>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = *palette;
     // A cor do item vence para pintar a ação destrutiva; sem ela, o texto do menu.
-    let cor = color.map_or_else(|| rgb(palette.text), rgb);
+    let estado = match color {
+        Some(cor) if cor == palette.danger => EstadoDaLinha::Perigo,
+        _ => EstadoDaLinha::Normal,
+    };
 
-    let key = key.into();
-    let label = label.into();
-    let mut row = div()
-        .id(ElementId::Name(key))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .h(px(30.0))
-        .px_2()
-        .rounded(px(theme::RADIUS_SM))
-        .text_sm()
-        .text_color(cor)
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.surface_hover)))
-        .on_click(on_click)
-        .child(icon(icon_name, theme::ICON_SIZE, cor))
-        .child(label);
+    let mut linha = Linha::new(key, label)
+        .icone(icon_name, color.unwrap_or(palette.text))
+        .estado(estado)
+        .altura(theme::CONTROL_HEIGHT);
 
     if let Some(hint) = hint {
-        row = row.child(div().flex_1()).child(
-            div()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(hint),
-        );
+        linha = linha.atalho(hint);
     }
 
-    row
+    list::row(palette, linha, on_click)
 }

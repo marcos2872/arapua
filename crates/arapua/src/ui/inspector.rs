@@ -10,7 +10,13 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
-use crate::theme::{self, Palette};
+use crate::{
+    theme::{self, Palette},
+    ui::kit::{
+        button::{Button, Tamanho, Variante},
+        chip,
+    },
+};
 
 /// Qual painel está aberto.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -119,30 +125,16 @@ pub fn inspector(
         let ativo = aberto == painel;
         let on_action = on_action.clone();
         chips.push(
-            div()
-                .id(ElementId::Name(
-                    format!("inspetor-{}", aberto.rotulo()).into(),
-                ))
-                .px(px(theme::SPACE_S))
-                .py(px(2.0))
-                .rounded(px(theme::RADIUS_SM))
-                .text_xs()
-                .text_color(rgb(if ativo {
-                    palette.text
-                } else {
-                    palette.text_muted
-                }))
-                .bg(rgb(if ativo {
-                    palette.surface_hover
-                } else {
-                    palette.surface
-                }))
-                .cursor_pointer()
-                .on_click(move |_: &ClickEvent, window, cx| {
+            chip::filtro(
+                &palette,
+                ElementId::Name(format!("inspetor-{}", aberto.rotulo()).into()),
+                aberto.rotulo(),
+                ativo,
+                move |_: &ClickEvent, window, cx| {
                     on_action(InspectorAction::Aba(aberto), window, cx);
-                })
-                .child(aberto.rotulo())
-                .into_any_element(),
+                },
+            )
+            .into_any_element(),
         );
     }
 
@@ -178,18 +170,12 @@ pub fn inspector(
                         .children(chips),
                 )
                 .child(
-                    div()
-                        .id("inspetor-fechar")
-                        .px(px(theme::SPACE_S))
-                        .text_sm()
-                        .text_color(rgb(palette.text_muted))
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(rgb(palette.text)))
+                    Button::new(&palette, "inspetor-fechar", "×", Variante::Ghost)
                         .on_click({
                             let on_action = on_action.clone();
                             move |_, window, cx| on_action(InspectorAction::Fechar, window, cx)
                         })
-                        .child("×"),
+                        .render(),
                 ),
         )
         .child(div().h(px(1.0)).bg(rgb(palette.border)))
@@ -218,28 +204,16 @@ fn notificacoes_elemento(
     ] {
         let on_action = on_action.clone();
         filtros.push(
-            div()
-                .id(ElementId::Name(format!("inspetor-filtro-{rotulo}").into()))
-                .px(px(theme::SPACE_S))
-                .py(px(2.0))
-                .rounded(px(theme::RADIUS_SM))
-                .text_xs()
-                .text_color(rgb(if ativo {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                }))
-                .bg(rgb(if ativo {
-                    palette.surface_hover
-                } else {
-                    palette.surface
-                }))
-                .cursor_pointer()
-                .on_click(move |_: &ClickEvent, window, cx| {
+            chip::filtro(
+                palette,
+                ElementId::Name(format!("inspetor-filtro-{rotulo}").into()),
+                rotulo,
+                ativo,
+                move |_: &ClickEvent, window, cx| {
                     on_action(acao, window, cx);
-                })
-                .child(rotulo)
-                .into_any_element(),
+                },
+            )
+            .into_any_element(),
         );
     }
 
@@ -535,12 +509,14 @@ fn acao_texto(
     rotulo: impl Into<gpui::SharedString>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let cor = palette.accent;
-    div()
-        .id(ElementId::Name(id.into()))
-        .text_xs()
-        .text_color(rgb(cor))
-        .cursor_pointer()
-        .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
-        .child(rotulo.into())
+    let palette = *palette;
+    Button::new(
+        &palette,
+        ElementId::Name(id.into()),
+        rotulo,
+        Variante::Ghost,
+    )
+    .size(Tamanho::Sm)
+    .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
+    .render()
 }

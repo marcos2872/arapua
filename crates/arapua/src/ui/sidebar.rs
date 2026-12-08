@@ -9,7 +9,10 @@ use gpui::{
 };
 
 use crate::theme::{self, Palette};
-use crate::ui::icon::{IconName, icon};
+use crate::ui::{
+    icon::{IconName, icon},
+    kit::{list, section},
+};
 
 /// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
 pub fn sidebar(
@@ -44,7 +47,7 @@ pub fn sidebar(
                         .text_color(rgb(palette.text_muted))
                         .child("worktrees"),
                 )
-                .child(crate::ui::icon_button::icon_button(
+                .child(crate::ui::kit::icon_button::icon_button(
                     palette,
                     "sidebar-add-repository",
                     crate::ui::icon::IconName::Plus,
@@ -67,7 +70,7 @@ pub fn sidebar(
 
 /// Divisor entre dois projetos.
 pub fn separator(palette: &Palette) -> impl IntoElement {
-    div().mx_1().my_2().h(px(1.0)).bg(rgb(palette.border))
+    section::separador(palette)
 }
 
 /// Título de seção (nome do repositório) com o contador de worktrees e as ações à direita.
@@ -147,20 +150,14 @@ pub fn section_header(
 /// Rótulo de um grupo dentro do repositório (fixadas, arquivadas).
 pub fn bucket_label(palette: &Palette, text: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .px_2()
-        .pt_1()
-        .text_xs()
-        .text_color(rgb(palette.text_muted))
-        .child(text.into())
+        .px(px(theme::SPACE_S))
+        .pt(px(theme::SPACE_XS))
+        .child(section::rotulo(palette, text))
 }
 
 /// Estado vazio da sidebar.
 pub fn empty_state(palette: &Palette, message: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .px_1()
-        .text_sm()
-        .text_color(rgb(palette.text_muted))
-        .child(message.into())
+    list::vazio(palette, message)
 }
 
 /// Linhas de um projeto, indentadas sob o cabeçalho com uma guia vertical.
