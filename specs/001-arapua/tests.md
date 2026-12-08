@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (117 testes, `crates/core-state/src/`)
+## core-state (134 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -40,6 +40,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Restaurar normaliza razão e foco inexistente cai no primeiro painel | `restaurar_normaliza_razao_e_foco_inexistente` |
 | Restaurar layout de worktree não troca o ativo; o da ativa troca | `restaurar_layout_de_worktree_nao_troca_o_ativo`, `restaurar_a_worktree_ativa_troca_o_layout_que_esta_na_tela` |
 | Mutação de layout pede gravação; no-op não pede | `evento_que_muda_layout_pede_para_gravar`, `evento_que_nao_muda_layout_nao_pede_para_gravar` |
+| Presença de agente também pede gravação (o badge sobrevive ao quit) | `presenca_de_agente_entra_na_gravacao` |
 | Forma do layout no disco é estável; campo que falta usa o padrão | `layout_no_disco_tem_forma_estavel`, `layout_com_campo_faltando_usa_o_padrao` |
 | Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba`, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
 | `OSC 7` guarda o diretório da aba (é onde ela reabre) e é persistido; caminho relativo é ignorado | `diretorio_do_shell_fica_na_aba_e_e_persistido` |
@@ -96,13 +97,14 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (64 testes, `crates/terminal/src/`)
+## terminal (65 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
 | Estilo do sublinhado (SGR 4:x: ondulado, duplo, desligado) chega na célula | `screen::tests::sgr_4_x_traz_o_estilo_do_sublinhado` |
 | Shell sobe na PTY e responde a comando | `pty::tests::shell_roda_e_responde_ao_comando` |
 | Resize da PTY (com pixels da célula) não quebra a sessão | `pty::tests::resize_nao_quebra_a_sessao` |
+| Fila da PTY é limitada (backpressure) e nada da saída se perde acima do limite | `pty::tests::saida_maior_que_a_fila_atravessa_sem_perder_nada` |
 | Texto e quebra de linha na grade | `screen::tests::escreve_texto_e_quebra_linha` |
 | Cores e negrito chegam na célula | `screen::tests::cores_e_negrito_chegam_na_celula` |
 | Atributos completos do SGR e reset | `screen::tests::atributos_do_sgr_chegam_na_celula`, `screen::tests::reset_limpa_os_atributos` |
@@ -147,7 +149,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 99 testes)
+## arapua (binário, 100 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -203,7 +205,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Conta do GitHub por projeto: o parse do `gh auth status` (login e ativa), sem conta e inválido; identidade com email do perfil e cair no `noreply`; sem `id` não inventa email | `github::tests::{contas_de_json_le_login_e_ativa, contas_de_json_sem_conta_fica_vazio, contas_de_json_invalido_e_erro, identidade_usa_o_email_do_perfil_quando_existe, identidade_sem_email_cai_no_noreply_da_conta, identidade_sem_id_nao_inventa_email}` |
 | `GH_TOKEN` e `GIT_AUTHOR_*`/`GIT_COMMITTER_*` da conta escolhida entram no ambiente da sessão; sem identidade só o token | `ambiente_leva_a_conta_do_github_do_projeto`, `sem_identidade_so_o_token_entra` |
 
-## persistence (58 testes, `crates/persistence/src/`)
+## persistence (59 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -213,6 +215,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | `schemaVersion` mais nova é somente leitura e não é rotacionada | `arquivo::tests::{versao_mais_nova_e_somente_leitura, versao_mais_nova_que_nao_decodifica_nao_e_rotacionada}` |
 | Escrita atômica cria diretório, não deixa `.tmp` e preserva symlink | `arquivo::tests::{escrita_cria_o_diretorio_e_troca_o_conteudo, escrita_preserva_symlink_de_dotfiles, escrita_json_ida_e_volta}` |
 | `state.json`: ida e volta, registro ruim descartado, campo desconhecido ignorado, futura só lê | `estado::tests::{ida_e_volta_completa, registro_que_nao_decodifica_e_descartado_sem_derrubar_o_arquivo, campo_desconhecido_e_ignorado, versao_mais_nova_nao_pode_ser_regravada, arquivo_corrompido_avisa_e_preserva_os_bytes, arquivo_ausente_vem_como_padrao_grauavel}` |
+| `state.json`: `bootId` é aditivo (arquivo sem ele continua legível) | `estado::tests::arquivo_sem_boot_id_continua_legivel` |
 | `routes.json`: ida e volta, chave ausente/desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
 
 | `github.json`: ida e volta com login por raiz de repositório, arquivo ausente/corrompido, chave ausente, definir e voltar a herdar | `github::tests::{carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, chave_ausente_fica_vazia, definir_grava_e_none_remove}` |
@@ -241,7 +244,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | OSC: sequência partida, gigante descartada, CSI/escape ignorados, código desconhecido | `osc::tests::{sequencia_partida_entre_chamadas, sequencia_gigante_e_descartada_sem_engolir_a_seguinte, csi_e_escape_solto_sao_ignorados, escape_dentro_da_sequencia_nao_termina_errado, codigo_desconhecido_nao_gera_evento}` |
 | Leitor passivo contra socket de mentira: título, tags ignoradas, socket ausente | `passivo::tests::{le_titulo_de_sessao_dormente, frames_de_outras_tags_nao_viram_evento, socket_que_nao_existe_nao_derruba_o_app}` |
 
-## control (50 testes, `crates/control/src/`)
+## control (52 testes, `crates/control/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -255,6 +258,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Socket: caminho acima de `sun_path` é recusado; nome `pid-<n>` reconhecido | `socket::tests::{caminho_longo_demais_e_recusado, nome_de_pid_e_reconhecido}` |
 | Socket: limpeza apaga pid morto e preserva o vivo; diretório ausente não quebra | `socket::tests::{limpeza_apaga_socket_de_processo_morto_e_preserva_o_vivo, diretorio_inexistente_nao_quebra_a_limpeza}` |
 | Socket: dono é o mais recente; linha vai e volta; linha acima do teto é erro | `socket::tests::{dono_e_o_socket_mais_recente, linha_vai_e_volta_sem_o_terminador, linha_acima_do_teto_e_erro}` |
+| Instância única: a segunda vê o dono e a trava é liberada na saída; trava de pid morto é roubada | `socket::tests::{trava_de_instancia_bloqueia_a_segunda_e_libera_na_saida, trava_de_processo_morto_e_roubada}` |
 | Servidor: pedido vai e volta pela conexão; consulta chega como consulta | `servidor::tests::{pedido_vai_e_volta_pela_conexao, querys_chegam_como_consulta}` |
 | Servidor: pedido inválido responde erro sem chegar na UI; `Drop` apaga o socket; caminho longo recusa subir | `servidor::tests::{pedido_invalido_responde_erro_sem_chegar_na_ui, fechar_o_servidor_apaga_o_socket, caminho_longo_demais_recusa_subir}` |
 | CLI: primeiro argumento decide o modo (subcomando, URL, flag) | `cli::tests::primeiro_argumento_decide_o_modo` |

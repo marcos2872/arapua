@@ -34,6 +34,11 @@ Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
 | `config.ghostty` | config do Ghostty específica do arapua (opcional, criada pelo usuário) | usuário (o app abre) |
 | `.relocated` | marcador de que a migração de `~/.arapua` foi concluída | migrador |
 
+No `$XDG_RUNTIME_DIR/arapua` (tmpfs, morre com o login) ficam o socket de controle
+`pid-<pid>` (`05` §7) e a trava `instancia.lock`: **uma janela por usuário**, porque duas
+instâncias dividem o `state.json` (last-writer-wins) e as sessões `app-<aba>` (o reap de uma
+mataria as da outra). Trava de pid morto é assumida pelo próximo boot.
+
 ### 1.2 Por repositório
 
 `<raiz-do-repo>/.arapua/scripts.json` — scripts **do repositório** (`03` §4.1), no lugar do
@@ -182,7 +187,10 @@ forgeID: string?           ← "none" desliga forge no repo
 
 Cada superfície persistida também pode carregar `agents: [ {agent, pids, activity,
 source} ]` — capturado no quit para que os badges sobrevivam ao relançamento (os agentes
-só emitem `session_start` uma vez por processo).
+só emitem `session_start` uma vez por processo). O documento leva `bootId` (id do boot do kernel em
+que foi gravado): presença de **outro** boot é descartada na restauração, porque o kernel recicla
+os pids e o sweep de liveness (`/proc/<pid>`) passaria a responder por processos alheios — o badge
+ficaria fantasma até aquele pid morrer.
 
 Duas chaves da aba sobrevivem a um **reboot** (`03` §5.2): `cwd` (último `OSC 7`, o
 diretório onde o shell reabre) e `retomada: { agente, comando }` (o comando que o hook do
@@ -286,6 +294,11 @@ quando o socket do app existe.
    registro que não decodifica são descartados e logados; o blob é reescrito sem eles.
 9. **Aba hibernada não apaga o snapshot.** Persistir um layout com conteúdo ainda não
    hidratado mantém o registro anterior em vez de gravar vazio.
+10. **Escrita com `fsync`.** Temporário + `sync_all` do arquivo + rename + `sync_all` do
+   diretório: sem isso uma queda de energia depois do rename deixa o arquivo renomeado e vazio.
+11. **Layout de worktree ausente no boot é descartado.** A restauração só espera as worktrees que
+   o `git worktree list` devolveu; o que sobrou não volta (a worktree não está no disco) e é
+   descartado no fim do boot — antes ficava pendente para sempre e impedia reatar/colher sessões.
 
 ## 6. Migrações existentes (mapa histórico)
 
@@ -310,4 +323,4 @@ copiados; as migrações, não (não há legado a migrar num produto novo).
 | Mutação de layout | **incremental**: só o registro do worktree alterado |
 | Ao trocar de worktree | zoom de fonte da superfície focada |
 | Ao sair | **flush síncrono** de todos os layouts + agentes por superfície + zoom |
-| Ao abrir | layout → restaura painéis/abas → cada superfície reata a sessão → verifica liveness dos agentes |
+| Ao abrir | layout → restaura painéis/abas → fim do boot: layouts órfãos descartados, sessões órfãs encerradas (fora da thread de UI) → cada superfície reata a sessão → verifica liveness dos agentes (só do mesmo `bootId`) |
