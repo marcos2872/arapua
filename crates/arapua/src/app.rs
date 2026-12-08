@@ -225,7 +225,7 @@ pub struct Root {
     /// Última varredura de liveness (o `/proc` não é lido a cada quadro).
     ultima_varredura: Option<Instant>,
     /// Sweep de boot rodando numa thread.
-    varredura: Option<std::sync::mpsc::Receiver<Vec<u32>>>,
+    varredura: Option<std::sync::mpsc::Receiver<(Vec<u32>, Vec<u32>)>>,
     /// Agentes nesta máquina e o estado de cada integração (tela de Ajustes).
     agentes: Vec<AgentRow>,
     /// A janela estava ativa no quadro anterior (voltar o foco revalida a presença).
@@ -1217,6 +1217,7 @@ impl Root {
                         fim,
                         retomar,
                     } => {
+                        let silenciar = self.silenciar(tab);
                         self.dispatch(
                             Event::PresencaDeAgente {
                                 tab,
@@ -1225,6 +1226,8 @@ impl Root {
                                 pid,
                                 fim,
                                 retomar,
+                                silenciar,
+                                agora,
                             },
                             cx,
                         );
@@ -1260,12 +1263,15 @@ impl Root {
         self.settings.mute_notifications_for_active_surface && self.superficie_ativa(tab)
     }
 
-    /// A superfície está focada e visível (sem camada modal por cima).
+    /// A superfície está focada, visível e o app está na frente (sem camada modal por cima).
+    ///
+    /// O foco da janela conta: com o app atrás de outro programa ninguém está olhando a aba, e
+    /// silenciar ali era perder a notificação justo do caso "terminou enquanto eu lia outra coisa".
     fn superficie_ativa(&self, tab: TabId) -> bool {
-        self.overlay.is_none() && self.focused_tab() == Some(tab)
+        self.janela_ativa && self.overlay.is_none() && self.focused_tab() == Some(tab)
     }
 
-    /// Libera os `OSC 9` que terminaram de esperar o notify rico.
+    /// Libera as notificações seguradas que terminaram de esperar o notify rico.
     fn liberar_notificacoes(&mut self, cx: &mut Context<Self>) {
         let agora = Instant::now();
         if self
@@ -1274,7 +1280,10 @@ impl Root {
             .proximo_vencimento()
             .is_some_and(|vence| vence <= agora)
         {
-            self.dispatch(Event::LiberarPendentes { agora }, cx);
+            // A superfície pode ter entrado na tela durante a espera: o que venceu para ela não
+            // vira notificação (FR-033).
+            let silenciada = self.focused_tab().filter(|tab| self.silenciar(*tab));
+            self.dispatch(Event::LiberarPendentes { agora, silenciada }, cx);
         }
     }
 
@@ -1282,10 +1291,10 @@ impl Root {
     fn varrer_agentes(&mut self, cx: &mut Context<Self>) {
         // O que a thread do boot devolveu entra aqui, no laço de 8 ms.
         if let Some(varredura) = &self.varredura
-            && let Ok(vivos) = varredura.try_recv()
+            && let Ok((vivos, perguntados)) = varredura.try_recv()
         {
             self.varredura = None;
-            self.dispatch(Event::AgentesVivos { vivos }, cx);
+            self.dispatch(Event::AgentesVivos { vivos, perguntados }, cx);
             return;
         }
 
@@ -1310,7 +1319,10 @@ impl Root {
         if primeira {
             let (envio, recepcao) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                envio.send(vivos_entre(&pids)).ok();
+                // A resposta volta com a pergunta: agente que reportou um pid novo durante a
+                // leitura não pode ser dado como morto (`agente::varrer`).
+                let vivos = vivos_entre(&pids);
+                envio.send((vivos, pids)).ok();
             });
             self.varredura = Some(recepcao);
             return;
@@ -1319,6 +1331,7 @@ impl Root {
         self.dispatch(
             Event::AgentesVivos {
                 vivos: vivos_entre(&pids),
+                perguntados: pids,
             },
             cx,
         );
@@ -1383,6 +1396,8 @@ impl Root {
                     pid: None,
                     fim: false,
                     retomar: None,
+                    silenciar: false,
+                    agora,
                 },
                 cx,
             );
@@ -1677,10 +1692,25 @@ impl Root {
     /// Título, sino, presença e notificação das abas hibernadas — o mesmo caminho da aba viva.
     fn drain_watchers(&mut self, cx: &mut Context<Self>) -> bool {
         let mut eventos = Vec::new();
+        let mut caidos = Vec::new();
+
         for (tab, watcher) in &self.watchers {
-            while let Ok(evento) = watcher.eventos().try_recv() {
-                eventos.push((*tab, evento));
+            loop {
+                match watcher.eventos().try_recv() {
+                    Ok(evento) => eventos.push((*tab, evento)),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    // A thread do leitor terminou (socket morto): a entrada sai do mapa, senão a
+                    // aba fica presa num watcher que não lê mais nada.
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        caidos.push(*tab);
+                        break;
+                    }
+                }
             }
+        }
+
+        for tab in caidos {
+            self.watchers.remove(&tab);
         }
 
         let leu = !eventos.is_empty();
@@ -1946,6 +1976,13 @@ impl Root {
         self.save_routes_if_changed();
         self.forget_closed_terminals();
         self.refresh_context();
+        // Worktree que saiu (apagada, repositório removido) leva o popover junto: o cartão não
+        // pode ficar apontando para uma linha que não está mais na sidebar.
+        if let Some(worktree) = self.notificacoes_popover
+            && self.state.worktree_location(worktree).is_none()
+        {
+            self.notificacoes_popover = None;
+        }
         self.abrir_card_de_demo();
         cx.notify();
     }
@@ -2355,6 +2392,14 @@ impl Root {
         self.last_activity = Some(std::time::Instant::now());
         if self.overlay.is_some() {
             self.overlay_key(&event.keystroke, cx);
+            return;
+        }
+
+        // O popover de notificações é um cartão aberto pela marca da linha: `Esc` fecha como
+        // qualquer outro card (ele não é `overlay`, então não passa pelo `overlay_key`).
+        if self.notificacoes_popover.is_some() && event.keystroke.key == "escape" {
+            self.notificacoes_popover = None;
+            cx.notify();
             return;
         }
 
@@ -5550,6 +5595,22 @@ impl Root {
                 .push(sidebar::empty_state(&palette, "nenhuma worktree ainda").into_any_element());
         }
 
+        // Seção `ativas`: o que pede você sobe para o topo, além de continuar na seção do
+        // repositório (`02` §2.1). Os ids de elemento levam o prefixo da seção, senão o clique
+        // cairia sempre na primeira cópia da linha (`AGENTS.md`).
+        let mut ativas: Vec<AnyElement> = Vec::new();
+        for repository in &self.state.repositories {
+            for worktree in &repository.worktrees {
+                if self.pede_atencao(worktree.id) {
+                    ativas.push(self.worktree_row(&palette, repository, worktree, "ativas-", cx));
+                }
+            }
+        }
+        if !ativas.is_empty() {
+            sections.push(sidebar::bucket_label(&palette, "ativas").into_any_element());
+            sections.push(sidebar::rows_group(&palette, ativas).into_any_element());
+        }
+
         for (indice, repository) in self.state.repositories.iter().enumerate() {
             let repo_id = repository.id;
 
@@ -5623,7 +5684,7 @@ impl Root {
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    rows.push(self.worktree_row(&palette, repository, worktree, cx));
+                    rows.push(self.worktree_row(&palette, repository, worktree, "", cx));
                 }
             }
 
@@ -5641,18 +5702,34 @@ impl Root {
         .into_any_element()
     }
 
-    /// Linha de worktree com as marcas dos agentes.
+    /// A worktree precisa de você: agente aguardando/erro ainda não visto, ou não lida.
+    fn pede_atencao(&self, id: WorktreeId) -> bool {
+        let agente = self.layout_da_worktree(id).is_some_and(|layout| {
+            layout
+                .panes()
+                .into_iter()
+                .flat_map(|pane| pane.tabs.iter())
+                .flat_map(|tab| tab.agents.iter())
+                .any(core_state::agente::Agente::precisa_de_atencao)
+        });
+
+        agente || self.state.notificacoes.nao_lidas(Some(id)) > 0
+    }
+
+    /// Linha de worktree com as marcas dos agentes. `prefixo` separa os ids da seção `ativas`
+    /// dos da seção do repositório: a mesma worktree aparece nas duas (`AGENTS.md`).
     fn worktree_row(
         &self,
         palette: &Palette,
         repository: &Repository,
         worktree: &Worktree,
+        prefixo: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = worktree.id;
         let archived = worktree.archived;
         let selected = self.state.selected_worktree == Some(id);
-        let chave = id.get().to_string();
+        let chave = format!("{prefixo}{}", id.get());
 
         let mut actions: Vec<AnyElement> = Vec::new();
 
@@ -5690,10 +5767,10 @@ impl Root {
             }
         }
 
-        // Notificação sem agente (sino, `OSC 9`, status de programa) não tem marca para colorir.
-        // shortcut: com agente na linha ela fica só no sino, até o sino virar o alvo dela.
+        // Não lida sem agente (sino, `OSC 9`, status de programa) não tem marca para colorir: o
+        // ponto é o único lugar que a mostra, e ele também é o alvo do popover de todas elas.
         let nao_lidas = self.state.notificacoes.nao_lidas(Some(id));
-        if nao_lidas > 0 && !self.settings.agent_presence_badges {
+        if nao_lidas > 0 {
             actions.push(
                 notificacoes_ui::ponto(
                     palette,
@@ -5714,7 +5791,7 @@ impl Root {
         actions.push(
             icon_button(
                 palette,
-                gpui::ElementId::Name(format!("worktree-menu-{}", id.get()).into()),
+                gpui::ElementId::Name(format!("worktree-menu-{chave}").into()),
                 IconName::Ellipsis,
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_linha_menu(id, window, cx);
@@ -5745,7 +5822,7 @@ impl Root {
 
         sidebar::row(
             palette,
-            format!("worktree-row-{}", id.get()),
+            format!("worktree-row-{chave}"),
             titulo,
             detail.map(SharedString::from),
             selected,

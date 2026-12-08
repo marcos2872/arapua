@@ -114,6 +114,10 @@ pub enum Event {
         fim: bool,
         /// `retomar=` no fio: comando que reabre a conversa depois de um reboot.
         retomar: Option<String>,
+        /// A superfície está focada e visível: não vira notificação nem acende o badge (FR-033).
+        silenciar: bool,
+        /// Relógio de quem chamou.
+        agora: Instant,
     },
     /// Status de programa vindo do `OSC 7501`.
     StatusDePrograma {
@@ -133,6 +137,8 @@ pub enum Event {
     AgentesVivos {
         /// Pids vivos do sistema.
         vivos: Vec<u32>,
+        /// Pids que foram efetivamente perguntados ao sistema.
+        perguntados: Vec<u32>,
     },
     /// Notificação direta (sino).
     Notificar {
@@ -175,10 +181,12 @@ pub enum Event {
         /// Relógio de quem chamou.
         agora: Instant,
     },
-    /// Os `OSC 9` segurados que já venceram.
+    /// As notificações seguradas que já venceram.
     LiberarPendentes {
         /// Relógio de quem chamou.
         agora: Instant,
+        /// Superfície focada e visível: o que venceu para ela é descartado (FR-033).
+        silenciada: Option<TabId>,
     },
     /// Marca notificações como lidas (`None` = todas).
     MarcarNotificacoesLidas {
@@ -236,8 +244,6 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             }
         }
         Event::CloseTab(tab) => {
-            state.notificacoes.remover_aba(tab);
-
             let Some(pane_id) = state
                 .layout
                 .panes()
@@ -251,6 +257,10 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             if let Some(pane) = state.layout.pane_mut(pane_id) {
                 pane.remove(tab);
             }
+            // Só depois de fechar de fato: aba de outra worktree (fechada pelo CLI) não está no
+            // layout ativo, e apagar o histórico dela antes de encontrá-la perdia notificação de
+            // uma superfície que continua viva.
+            state.notificacoes.remover_aba(tab);
 
             // Painel sem abas com irmão na tela: some com a divisão e o foco vai para o vizinho.
             // Painel único pode ficar vazio (estado válido, `01` §4).
@@ -286,11 +296,6 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             {
                 pane.selected = Some(tab);
                 state.focused = Some(pane.id);
-                agente::reconhecer(
-                    pane.tabs
-                        .iter_mut()
-                        .flat_map(|tab_it| tab_it.agents.iter_mut()),
-                );
             }
 
             entrar_na_superficie(state, tab);
@@ -500,8 +505,6 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             state.last_error = Some(message);
         }
         Event::DeleteWorktree(id) => {
-            state.notificacoes.remover_worktree(id);
-
             let Some((root, path, branch, kind)) =
                 state.worktree_location(id).map(|(repo, worktree)| {
                     (
@@ -518,9 +521,9 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             if kind != RepoKind::Git {
                 // Pasta comum: apagar a "worktree" é só sair do app (`03` §1.3).
                 if let Some(repo) = state.worktree_location(id).map(|(repo, _)| repo.id) {
-                    remove_repository(state, repo);
+                    remove_repository(state, repo, &mut commands);
                 }
-                return Vec::new();
+                return commands;
             }
 
             return vec![Command::RemoveWorktree { root, path, branch }];
@@ -572,7 +575,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             return rodar_script(state, efetivo);
         }
         Event::RemoveRepository(id) => {
-            remove_repository(state, id);
+            remove_repository(state, id, &mut commands);
         }
         Event::ReloadWorktrees => {
             state.last_error = None;
@@ -590,26 +593,8 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 .repositories
                 .iter()
                 .any(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id));
-
             if exists {
-                // Scripts são do repositório da worktree nova: a lista antiga não pode sobreviver.
-                if state.selected_worktree != Some(id) {
-                    state.scripts.clear();
-                }
-                state.select_worktree(id);
-                if let Some(repo) = state
-                    .repositories
-                    .iter()
-                    .find(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id))
-                {
-                    commands.push(Command::LoadScripts {
-                        repository: repo.id,
-                        raiz: repo.path.clone(),
-                    });
-                }
-                para_cada_aba(&mut state.layout, &mut |tab| {
-                    agente::reconhecer(tab.agents.iter_mut());
-                });
+                trocar_de_worktree(state, id, &mut commands);
                 // As abas visíveis da worktree nova já estão na tela: as notificações delas também.
                 let visiveis: Vec<TabId> = state
                     .layout
@@ -734,6 +719,8 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             pid,
             fim,
             retomar,
+            silenciar,
+            agora,
         } => {
             let sinal = agente::Sinal::Presenca {
                 agente: id.clone(),
@@ -743,18 +730,39 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 retomar: retomar.clone(),
             };
 
-            if let Some(alvo) = tab_mut(state, tab) {
-                agente::aplicar(&mut alvo.agents, &sinal);
+            let pedindo = tab_mut(state, tab).map(|alvo| {
+                let pedindo = agente::aplicar(&mut alvo.agents, &sinal);
+
+                // Agente novo na mesma aba: a retomada do anterior não vale mais.
+                if alvo.retomada.as_ref().is_some_and(|r| r.agente != id) {
+                    alvo.retomada = None;
+                }
 
                 // Agente saiu: nada a retomar. Agente mandou o comando: é este que o boot roda.
                 if fim || evento == EventoPresenca::SessionEnd {
                     alvo.retomada = None;
                 } else if let Some(comando) = retomar {
                     alvo.retomada = Some(Retomada {
-                        agente: id,
+                        agente: id.clone(),
                         comando,
                     });
                 }
+
+                // Superfície na tela: o pedido já foi visto, então o badge não acende (FR-033).
+                if silenciar {
+                    agente::reconhecer(alvo.agents.iter_mut());
+                }
+
+                pedindo
+            });
+
+            // Presença que pede você também é notificação (FR-031). Ela entra no mesmo carrinho do
+            // `OSC 9`: o notify rico do mesmo evento chega logo atrás e substitui, senão o agente
+            // que manda os dois avisaria duas vezes.
+            if !silenciar && pedindo.flatten().is_some() {
+                state
+                    .notificacoes
+                    .segurar(tab, Some(&id), &id, Fonte::Presenca, agora);
             }
         }
         Event::StatusDePrograma {
@@ -771,6 +779,9 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             };
 
             if silenciar {
+                // A superfície está na tela: o estado continua guardado, mas o badge não pode
+                // ficar pedindo atenção de quem já está olhando (FR-033).
+                agente::reconhecer(alvo.agents.iter_mut());
                 return Vec::new();
             }
 
@@ -787,10 +798,10 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 agente::aplicar_status(&mut alvo.agents, Status::Limpar);
             }
         }
-        Event::AgentesVivos { vivos } => {
+        Event::AgentesVivos { vivos, perguntados } => {
             for layout in std::iter::once(&mut state.layout).chain(state.layouts.values_mut()) {
                 para_cada_aba(layout, &mut |tab| {
-                    agente::varrer(&mut tab.agents, |pid| vivos.contains(&pid));
+                    agente::varrer(&mut tab.agents, &perguntados, |pid| vivos.contains(&pid));
                 });
             }
         }
@@ -818,7 +829,9 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 return Vec::new();
             }
 
-            state.notificacoes.segurar_osc9(tab, texto, agora);
+            state
+                .notificacoes
+                .segurar(tab, None, &texto, Fonte::Osc9, agora);
         }
         Event::NotificacaoRica {
             tab,
@@ -828,8 +841,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             silenciar,
             agora,
         } => {
+            // O carrinho é sobre deduplicação, não sobre barulho: o rico cancela o `OSC 9` do
+            // mesmo evento mesmo com o histórico silenciado (FR-032).
+            state.notificacoes.rica(tab, agora);
+
             if !silenciar {
-                state.notificacoes.rica(tab, agora);
                 let titulo = agente::titulo_da_notificacao(&agente, &titulo);
                 notificar(
                     state,
@@ -842,9 +858,22 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 );
             }
         }
-        Event::LiberarPendentes { agora } => {
-            for (tab, texto) in state.notificacoes.vencidas(agora) {
-                notificar(state, tab, None, &texto, "", Fonte::Osc9, agora);
+        Event::LiberarPendentes { agora, silenciada } => {
+            for pendente in state.notificacoes.vencidas(agora) {
+                // Superfície que está na frente agora, ou aba que não existe mais (worktree
+                // apagada com `OSC 9` preso): não vira notificação.
+                if Some(pendente.tab) == silenciada || !state.tem_aba(pendente.tab) {
+                    continue;
+                }
+                notificar(
+                    state,
+                    pendente.tab,
+                    pendente.agente.as_deref(),
+                    &pendente.texto,
+                    "",
+                    pendente.fonte,
+                    agora,
+                );
             }
         }
         Event::MarcarNotificacoesLidas { worktree } => {
@@ -855,7 +884,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         }
         Event::IrParaNaoLida => {
             if let Some(alvo) = state.notificacoes.ultima_nao_lida().cloned() {
-                ir_para(state, &alvo);
+                ir_para(state, &alvo, &mut commands);
             }
         }
         Event::AbrirNotificacao(id) => {
@@ -866,7 +895,7 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 .find(|item| item.id == id)
                 .cloned()
             {
-                ir_para(state, &alvo);
+                ir_para(state, &alvo, &mut commands);
             }
         }
     }
@@ -900,14 +929,16 @@ fn mensagem_do_status(estado: Presenca) -> (&'static str, &'static str) {
 }
 
 /// Seleciona a worktree e a aba de uma notificação.
-fn ir_para(state: &mut State, alvo: &Notificacao) {
+fn ir_para(state: &mut State, alvo: &Notificacao, commands: &mut Vec<Command>) {
     if !state.tem_aba(alvo.tab) {
         state.last_error = Some("a superfície daquela notificação não existe mais".to_owned());
         return;
     }
 
-    if let Some(worktree) = alvo.worktree {
-        state.select_worktree(worktree);
+    if let Some(worktree) = alvo.worktree
+        && state.worktree_location(worktree).is_some()
+    {
+        trocar_de_worktree(state, worktree, commands);
     }
 
     let foco = state.layout.panes().into_iter().find_map(|pane| {
@@ -976,8 +1007,38 @@ fn rodar_script(state: &mut State, efetivo: Efetivo) -> Vec<Command> {
 /// notificou já foi visto, então a marca dela volta à cor de presença.
 ///
 /// Não basta a worktree estar selecionada: trocar de aba também é entrar na superfície (FR-026).
+/// Superfície entrou na tela: as notificações dela são lidas e os agentes dela, reconhecidos.
+///
+/// É o único ponto que decide "o que esta superfície pediu já foi visto" — `SelectTab`, `FocusPane`,
+/// `CycleTab`/`CycleFocus` e a worktree que volta para a tela passam todos por aqui (FR-026).
 fn entrar_na_superficie(state: &mut State, tab: TabId) {
     state.notificacoes.marcar_lida_de_aba(tab);
+
+    if let Some(alvo) = tab_mut(state, tab) {
+        agente::reconhecer(alvo.agents.iter_mut());
+    }
+}
+
+/// Troca a worktree na tela, recarregando o que depende do repositório dela.
+///
+/// Scripts e notificações são do repositório: todo caminho que troca de worktree (sidebar, paleta,
+/// CLI, salto para notificação) tem de passar por aqui, senão o botão de rodar fala do repo anterior.
+fn trocar_de_worktree(state: &mut State, id: WorktreeId, commands: &mut Vec<Command>) {
+    if state.selected_worktree != Some(id) {
+        state.scripts.clear();
+    }
+    state.select_worktree(id);
+
+    if let Some(repo) = state
+        .repositories
+        .iter()
+        .find(|repo| repo.worktrees.iter().any(|worktree| worktree.id == id))
+    {
+        commands.push(Command::LoadScripts {
+            repository: repo.id,
+            raiz: repo.path.clone(),
+        });
+    }
 }
 
 /// Percorre todas as abas de um layout, inclusive as de painel vazio.
@@ -996,11 +1057,19 @@ fn para_cada_aba(layout: &mut Layout, aplicar: &mut impl FnMut(&mut Tab)) {
 }
 
 /// Tira o repositório do estado e conserta a seleção.
-fn remove_repository(state: &mut State, id: RepoId) {
-    if let Some(repo) = state.repositories.iter().find(|repo| repo.id == id) {
-        for worktree in &repo.worktrees {
-            state.notificacoes.remover_worktree(worktree.id);
-        }
+fn remove_repository(state: &mut State, id: RepoId, commands: &mut Vec<Command>) {
+    let worktrees: Vec<WorktreeId> = state
+        .repositories
+        .iter()
+        .filter(|repo| repo.id == id)
+        .flat_map(|repo| repo.worktrees.iter().map(|worktree| worktree.id))
+        .collect();
+
+    for worktree in worktrees {
+        // O layout guardado vai junto: senão as abas continuam vivas no mapa e no daemon, sem
+        // linha na sidebar que as alcance.
+        state.layouts.remove(&worktree);
+        state.notificacoes.remover_worktree(worktree);
     }
 
     state.repositories.retain(|repo| repo.id != id);
@@ -1010,12 +1079,24 @@ fn remove_repository(state: &mut State, id: RepoId) {
         .is_some_and(|selected| state.worktree_location(selected).is_some());
 
     if !selection_still_valid {
-        state.selected_worktree = state
+        // Trocar só o `selected_worktree` deixava `State::layout` descrevendo o repositório que
+        // saiu: a tela continuava na worktree morta e `worktree_of_tab` passava a atribuir as abas
+        // dela à worktree nova (a notificação caía no popover errado).
+        state.selected_worktree = None;
+        let proxima = state
             .repositories
             .iter()
             .flat_map(|repo| repo.worktrees.iter())
             .map(|worktree| worktree.id)
             .next();
+
+        match proxima {
+            Some(worktree) => trocar_de_worktree(state, worktree, commands),
+            None => {
+                state.layout = state.fresh_layout();
+                state.focused = state.layout.panes().first().map(|pane| pane.id);
+            }
+        }
     }
 }
 
@@ -2455,6 +2536,8 @@ mod tests {
             pid: Some(42),
             fim,
             retomar: retomar.map(str::to_owned),
+            silenciar: false,
+            agora: Instant::now(),
         };
 
         update(&mut state, presenca(Some("pi --session 01a2"), false));
@@ -2554,5 +2637,362 @@ mod tests {
     #[test]
     fn maior_id_percorre_a_arvore_inteira() {
         assert_eq!(arvore_restaurada().maior_id(), 21);
+    }
+
+    /// Abre um repositório com a worktree principal e devolve (repo, worktree).
+    fn repo_com_worktree(state: &mut State, path: &str) -> (RepoId, WorktreeId) {
+        let commands = update(
+            state,
+            Event::OpenRepository {
+                path: PathBuf::from(path),
+                kind: RepoKind::Git,
+            },
+        );
+        let repository = match &commands[0] {
+            Command::LoadWorktrees { repository, .. } => *repository,
+            outro => panic!("esperava LoadWorktrees, veio {outro:?}"),
+        };
+        update(
+            state,
+            Event::WorktreesLoaded {
+                repository,
+                entries: vec![WorktreeEntry {
+                    name: path.trim_start_matches('/').to_owned(),
+                    path: PathBuf::from(path),
+                    branch: Some("main".to_owned()),
+                    is_main: true,
+                }],
+            },
+        );
+
+        (
+            repository,
+            state.repositories.last().expect("repo").worktrees[0].id,
+        )
+    }
+
+    fn presenca(tab: TabId, evento: EventoPresenca, agora: Instant) -> Event {
+        Event::PresencaDeAgente {
+            tab,
+            agente: "pi".to_owned(),
+            evento,
+            pid: None,
+            fim: false,
+            retomar: None,
+            silenciar: false,
+            agora,
+        }
+    }
+
+    fn liberar(state: &mut State, agora: Instant) {
+        update(
+            state,
+            Event::LiberarPendentes {
+                agora,
+                silenciada: None,
+            },
+        );
+    }
+
+    #[test]
+    fn selecionar_uma_aba_reconhece_so_a_dela() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        let primeira = state.layout.pane(pane).unwrap().tabs[0].id;
+        update(&mut state, Event::NewTab(pane));
+        let segunda = state.layout.pane(pane).unwrap().selected.unwrap();
+
+        let agora = Instant::now();
+        for tab in [primeira, segunda] {
+            update(&mut state, presenca(tab, EventoPresenca::Done, agora));
+        }
+
+        // A segunda é a selecionada pelo `NewTab`, que não passa por `SelectTab`.
+        update(&mut state, Event::SelectTab(primeira));
+
+        let agents = |tab: TabId| {
+            state
+                .layout
+                .pane(pane)
+                .unwrap()
+                .tabs
+                .iter()
+                .find(|t| t.id == tab)
+                .unwrap()
+                .agents
+                .clone()
+        };
+        assert!(agents(primeira)[0].reconhecido, "a aba que entrou na tela");
+        assert!(
+            !agents(segunda)[0].reconhecido,
+            "o vizinho de painel não foi visto"
+        );
+    }
+
+    #[test]
+    fn trocar_de_aba_no_teclado_reconhece_a_que_entrou_na_tela() {
+        let mut state = State::new();
+        let pane = first_pane(&state);
+        let primeira = state.layout.pane(pane).unwrap().tabs[0].id;
+        update(&mut state, Event::NewTab(pane));
+        let segunda = state.layout.pane(pane).unwrap().selected.unwrap();
+        update(&mut state, Event::SelectTab(primeira));
+
+        let agora = Instant::now();
+        update(&mut state, presenca(segunda, EventoPresenca::Done, agora));
+        update(&mut state, Event::CycleTab(Direction::Next));
+
+        let aba = state
+            .layout
+            .pane(pane)
+            .unwrap()
+            .tabs
+            .iter()
+            .find(|t| t.id == segunda)
+            .unwrap();
+        assert_eq!(
+            aba.agents[0].exibicao(),
+            Presenca::Ocioso,
+            "o badge não fica pedindo atenção da aba que está na frente"
+        );
+    }
+
+    #[test]
+    fn status_na_superficie_na_frente_nao_acende_o_badge() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+
+        update(
+            &mut state,
+            Event::StatusDePrograma {
+                tab,
+                status: Status::Estado(Presenca::Concluido),
+                silenciar: true,
+            },
+        );
+
+        let aba = &state.layout.panes()[0].tabs[0];
+        assert_eq!(aba.agents[0].estado, Presenca::Concluido, "o estado fica");
+        assert_eq!(
+            aba.agents[0].exibicao(),
+            Presenca::Ocioso,
+            "mas o badge não pede atenção de quem já está olhando"
+        );
+        assert!(state.notificacoes.itens().is_empty());
+    }
+
+    #[test]
+    fn presenca_na_superficie_na_frente_nao_acende_o_badge_nem_notifica() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(
+            &mut state,
+            Event::PresencaDeAgente {
+                tab,
+                agente: "pi".to_owned(),
+                evento: EventoPresenca::AwaitingInput,
+                pid: None,
+                fim: false,
+                retomar: None,
+                silenciar: true,
+                agora,
+            },
+        );
+
+        let aba = &state.layout.panes()[0].tabs[0];
+        assert_eq!(
+            aba.agents[0].exibicao(),
+            Presenca::Ocioso,
+            "quem está olhando a pergunta não recebe badge"
+        );
+
+        liberar(&mut state, agora + crate::notificacoes::ESPERA_OSC9);
+        assert!(state.notificacoes.itens().is_empty());
+    }
+
+    #[test]
+    fn presenca_que_espera_vira_notificacao_depois_do_carrinho() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(
+            &mut state,
+            presenca(tab, EventoPresenca::AwaitingInput, agora),
+        );
+        assert!(
+            state.notificacoes.itens().is_empty(),
+            "espera o notify rico do mesmo evento"
+        );
+
+        liberar(&mut state, agora + crate::notificacoes::ESPERA_OSC9);
+
+        let item = &state.notificacoes.itens()[0];
+        assert_eq!(item.agente.as_deref(), Some("pi"));
+        assert_eq!(item.titulo, "pi");
+        assert_eq!(item.fonte, Fonte::Presenca);
+    }
+
+    #[test]
+    fn notify_rico_substitui_a_notificacao_de_presenca() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(
+            &mut state,
+            presenca(tab, EventoPresenca::AwaitingInput, agora),
+        );
+        update(
+            &mut state,
+            Event::NotificacaoRica {
+                tab,
+                agente: "pi".to_owned(),
+                titulo: "precisa".to_owned(),
+                corpo: "permissão".to_owned(),
+                silenciar: false,
+                agora,
+            },
+        );
+        liberar(&mut state, agora + crate::notificacoes::ESPERA_OSC9);
+
+        assert_eq!(
+            state.notificacoes.itens().len(),
+            1,
+            "o mesmo evento não avisa duas vezes"
+        );
+        assert_eq!(state.notificacoes.itens()[0].fonte, Fonte::Rico);
+    }
+
+    #[test]
+    fn notificacao_segurada_de_aba_que_sumiu_e_descartada() {
+        let mut state = State::new();
+        let (repository, _) = repo_com_worktree(&mut state, "/tmp/a");
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(
+            &mut state,
+            Event::Osc9 {
+                tab,
+                texto: "acabou".to_owned(),
+                silenciar: false,
+                agora,
+            },
+        );
+        update(&mut state, Event::RemoveRepository(repository));
+        liberar(&mut state, agora + crate::notificacoes::ESPERA_OSC9);
+
+        assert!(!state.tem_aba(tab));
+        assert!(state.notificacoes.itens().is_empty());
+    }
+
+    #[test]
+    fn remover_o_repositorio_da_tela_troca_para_a_worktree_que_sobrou() {
+        let mut state = State::new();
+        let (repo_a, wt_a) = repo_com_worktree(&mut state, "/tmp/a");
+        let (_, wt_b) = repo_com_worktree(&mut state, "/tmp/b");
+
+        update(&mut state, Event::SelectWorktree(wt_a));
+        let pane = first_pane(&state);
+        update(&mut state, Event::NewTab(pane));
+        update(&mut state, Event::NewTab(pane));
+        assert_eq!(state.layout.tabs_ids().count(), 3);
+
+        update(&mut state, Event::RemoveRepository(repo_a));
+
+        assert_eq!(state.selected_worktree, Some(wt_b));
+        assert_eq!(
+            state.layout.tabs_ids().count(),
+            1,
+            "a tela não pode continuar no layout do repositório que saiu"
+        );
+        assert!(
+            !state.layouts.contains_key(&wt_a),
+            "layout fantasma no mapa"
+        );
+    }
+
+    #[test]
+    fn fechar_aba_de_outra_worktree_nao_apaga_a_notificacao() {
+        let (mut state, _, ids) = com_worktrees();
+        update(&mut state, Event::SelectWorktree(ids[0]));
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+        update(
+            &mut state,
+            Event::Notificar {
+                tab,
+                titulo: "acabou".to_owned(),
+                corpo: String::new(),
+                fonte: Fonte::Sino,
+                silenciar: false,
+                agora,
+            },
+        );
+
+        // A aba fica guardada na worktree que saiu da tela; fechar pelo id não a fecha.
+        update(&mut state, Event::SelectWorktree(ids[1]));
+        update(&mut state, Event::CloseTab(tab));
+
+        assert!(state.tem_aba(tab), "a aba continua viva");
+        assert_eq!(state.notificacoes.itens().len(), 1);
+    }
+
+    #[test]
+    fn apagar_worktree_que_o_git_recusou_mantem_o_historico() {
+        let (mut state, _, ids) = com_worktrees();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+        update(
+            &mut state,
+            Event::Notificar {
+                tab,
+                titulo: "acabou".to_owned(),
+                corpo: String::new(),
+                fonte: Fonte::Sino,
+                silenciar: false,
+                agora,
+            },
+        );
+
+        update(&mut state, Event::DeleteWorktree(ids[0]));
+        update(
+            &mut state,
+            Event::WorktreeDeleteFailed("worktree suja".to_owned()),
+        );
+
+        assert!(state.worktree_location(ids[0]).is_some());
+        assert_eq!(
+            state.notificacoes.itens().len(),
+            1,
+            "a worktree continua no app: o histórico dela também"
+        );
+    }
+
+    #[test]
+    fn salto_para_notificacao_troca_de_worktree_e_recarrega_os_scripts() {
+        let (mut state, repository, ids) = com_worktrees();
+        update(&mut state, Event::SelectWorktree(ids[1]));
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+        let id =
+            state
+                .notificacoes
+                .inserir(tab, Some(ids[1]), None, "acabou", "", Fonte::Sino, agora);
+
+        update(&mut state, Event::SelectWorktree(ids[0]));
+        let commands = update(&mut state, Event::AbrirNotificacao(id));
+
+        assert_eq!(state.selected_worktree, Some(ids[1]));
+        assert!(
+            commands.iter().any(|comando| matches!(
+                comando,
+                Command::LoadScripts { repository: dono, .. } if *dono == repository
+            )),
+            "o botão de rodar é do repositório da worktree nova"
+        );
     }
 }

@@ -284,6 +284,7 @@ impl Root {
         };
 
         let aba = self.aba_do_caminho(cwd);
+        let silenciar = self.silenciar(aba);
 
         self.dispatch(
             Event::PresencaDeAgente {
@@ -294,6 +295,8 @@ impl Root {
                 fim: false,
                 // O `agent report` do CLI não carrega retomada: ela vem do `OSC 3008` do hook.
                 retomar: None,
+                silenciar,
+                agora: Instant::now(),
             },
             cx,
         );
