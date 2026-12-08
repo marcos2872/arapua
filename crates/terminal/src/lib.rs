@@ -21,6 +21,22 @@ pub use screen::{
 /// travar a thread da UI: o resto fica para o próximo quadro.
 const PUMP_BUDGET: usize = 256 * 1024;
 
+/// Versão do emulador que a sessão anuncia em `TERM_PROGRAM_VERSION`.
+///
+/// A sessão se identifica como `ghostty` porque as TUIs escolhem o kitty gráfico pelo nome, sem
+/// perguntar. A versão é a do `libghostty-vt` em uso ("1.3.2-main+b40acce" → "1.3.2"), não a do
+/// arapua: quem gateia recurso por versão vê uma versão coerente com o que o emulador implementa.
+#[must_use]
+pub fn versao_do_emulador() -> &'static str {
+    let versao = ghostty_vt::build_info::pinned_version();
+
+    versao
+        .split(['-', '+'])
+        .next()
+        .filter(|versao| !versao.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 /// Terminal pronto para a UI: shell rodando numa PTY e a tela correspondente.
 #[derive(Debug)]
 pub struct Terminal {

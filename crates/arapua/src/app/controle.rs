@@ -644,7 +644,7 @@ pub(super) fn ambiente_da_sessao(
         ("TERM_PROGRAM".to_owned(), "ghostty".to_owned()),
         (
             "TERM_PROGRAM_VERSION".to_owned(),
-            env!("CARGO_PKG_VERSION").to_owned(),
+            terminal::versao_do_emulador().to_owned(),
         ),
     ];
 
@@ -751,7 +751,18 @@ mod tests {
         };
 
         assert_eq!(valor("TERM_PROGRAM"), "ghostty");
-        assert_eq!(valor("TERM_PROGRAM_VERSION"), env!("CARGO_PKG_VERSION"));
+        // A versão é a do emulador (é o que ele implementa), não a do arapua.
+        assert_eq!(
+            valor("TERM_PROGRAM_VERSION"),
+            terminal::versao_do_emulador()
+        );
+        assert!(
+            valor("TERM_PROGRAM_VERSION")
+                .chars()
+                .all(|caractere| caractere.is_ascii_digit() || caractere == '.'),
+            "versão de terminal de verdade: {}",
+            valor("TERM_PROGRAM_VERSION")
+        );
     }
 
     #[test]

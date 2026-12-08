@@ -678,6 +678,9 @@ fn collect_images<'s>(
     let mut seen: Vec<(u32, u64)> = Vec::new();
 
     while let Some(placement) = placements.next() {
+        // `kind` (fixed/virtual/relativa) fica de fora de propósito: a geometria vem do estado de
+        // render já resolvida (`viewport_*`, `cell_offset_*` e o recorte), que é a mesma que o
+        // renderer do Ghostty usa. Filtrar por `kind` perderia as relativas (o `icat` usa).
         let Ok(RenderPlacement {
             image_id,
             image_generation,

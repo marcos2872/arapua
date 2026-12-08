@@ -4086,6 +4086,17 @@ impl Render for Root {
         self.ui_width = f32::from(window.bounds().size.width);
         self.atender_pedido_de_scripts();
 
+        // Textura de aba fechada sai do atlas: sem isso o `drop_image` só aconteceria na
+        // expulsão por orçamento, e a prévia do gerenciador ficaria na GPU para sempre.
+        let vivas: std::collections::HashSet<u64> = std::iter::once(&self.state.layout)
+            .chain(self.state.layouts.values())
+            .flat_map(core_state::Layout::tabs_ids)
+            .map(core_state::TabId::get)
+            .collect();
+        self.images
+            .borrow_mut()
+            .podar(|aba| vivas.contains(&aba), window);
+
         if self.pedido_abrir_repositorio {
             self.pedido_abrir_repositorio = false;
             self.pick_repository(window, cx);
