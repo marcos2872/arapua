@@ -38,6 +38,21 @@ fn main() {
         }
     }
 
+    // Uma janela por usuário: duas dividem o `state.json` (last-writer-wins) e as sessões
+    // `app-*` (o `reap` de uma mataria as sessões da outra). A segunda entrega o pedido e sai.
+    let instancia = control::socket::travar_instancia();
+    if let control::socket::Instancia::Outra(_) = &instancia {
+        match std::env::var("ARAPUA_DEEPLINK") {
+            Ok(url) => {
+                let _ = control::cli::executar(&[url]);
+            }
+            Err(_) => {
+                let _ = control::cli::trazer_instancia_viva();
+            }
+        }
+        std::process::exit(0);
+    }
+
     gpui::Application::new()
         .with_assets(app::assets())
         .run(app::open);
