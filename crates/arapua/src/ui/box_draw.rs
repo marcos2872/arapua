@@ -155,33 +155,36 @@ const PESADO: f32 = 2.5;
 /// `traco / largura` e `traco / altura` deixa o traço com a mesma espessura em pixels nos dois
 /// eixos.
 #[must_use]
-pub fn molduras(c: char, tx: f32, ty: f32) -> Option<Vec<Ret>> {
-    if let Some(rets) = bloco(c) {
-        return Some(rets);
+#[allow(
+    clippy::needless_pass_by_ref_mut,
+    reason = "o buffer é do chamador: é ele que evita o `Vec` por célula"
+)]
+pub fn molduras(c: char, tx: f32, ty: f32, saida: &mut Vec<Ret>) -> bool {
+    if bloco(c, saida) {
+        return true;
     }
 
-    let &(cima, baixo, esquerda, direita, tracejado) =
-        LADOS.get((c as usize).wrapping_sub(0x2500))?;
+    let Some(&(cima, baixo, esquerda, direita, tracejado)) =
+        LADOS.get((c as usize).wrapping_sub(0x2500))
+    else {
+        return false;
+    };
 
     if cima | baixo | esquerda | direita == 0 {
-        return None;
+        return false;
     }
 
-    let mut rets = Vec::new();
+    let cortado = tracejado != 0;
     for (horizontal, peso, positivo) in [
         (false, cima, false),
         (false, baixo, true),
         (true, esquerda, false),
         (true, direita, true),
     ] {
-        lado(&mut rets, horizontal, peso, positivo, tx, ty);
+        lado(saida, horizontal, peso, positivo, cortado, tx, ty);
     }
 
-    if tracejado != 0 {
-        rets = tracejar(rets);
-    }
-
-    Some(rets)
+    true
 }
 
 /// Opacidade dos blocos de sombreado (`░▒▓`), que são a célula inteira com alfa.
@@ -196,7 +199,15 @@ pub fn sombra(c: char) -> Option<f32> {
 }
 
 /// Traço de um lado da moldura: espessura do lado e o quanto ele entra no centro da célula.
-fn lado(saida: &mut Vec<Ret>, horizontal: bool, peso: u8, positivo: bool, tx: f32, ty: f32) {
+fn lado(
+    saida: &mut Vec<Ret>,
+    horizontal: bool,
+    peso: u8,
+    positivo: bool,
+    tracejado: bool,
+    tx: f32,
+    ty: f32,
+) {
     // `esp` corre no eixo transversal ao traço; `t` no eixo do próprio traço (a emenda do centro).
     let (esp, t) = if horizontal { (ty, tx) } else { (tx, ty) };
 
@@ -218,47 +229,48 @@ fn lado(saida: &mut Vec<Ret>, horizontal: bool, peso: u8, positivo: bool, tx: f3
     for &(faixa, fator) in faixas {
         let grossura = esp * fator;
         let posicao = 0.5 + faixa * esp - grossura / 2.0;
-        saida.push(if horizontal {
+        let traco = if horizontal {
             (inicio, posicao, fim - inicio, grossura)
         } else {
             (posicao, inicio, grossura, fim - inicio)
-        });
+        };
+        if tracejado {
+            riscos(saida, traco);
+        } else {
+            saida.push(traco);
+        }
     }
 }
 
-/// Corta os traços no padrão do tracejado (`┄┅┆┇┈┉┊┋`): três riscos por célula, medidos na célula
+/// Corta um traço no padrão do tracejado (`┄┅┆┇┈┉┊┋`): três riscos por célula, medidos na célula
 /// inteira — assim dois meios-traços (esquerda + direita) não viram seis riscos.
-fn tracejar(rets: Vec<Ret>) -> Vec<Ret> {
+fn riscos(saida: &mut Vec<Ret>, (x, y, w, h): Ret) {
     const RISCOS: [(f32, f32); 3] = [
         (0.0, 1.0 / 6.0),
         (2.0 / 6.0, 3.0 / 6.0),
         (4.0 / 6.0, 5.0 / 6.0),
     ];
 
-    let mut saida = Vec::new();
-    for (x, y, w, h) in rets {
-        let horizontal = w >= h;
-        for (de, ate) in RISCOS {
-            if horizontal {
-                let inicio = x.max(de);
-                let fim = (x + w).min(ate);
-                if fim > inicio {
-                    saida.push((inicio, y, fim - inicio, h));
-                }
-            } else {
-                let inicio = y.max(de);
-                let fim = (y + h).min(ate);
-                if fim > inicio {
-                    saida.push((x, inicio, w, fim - inicio));
-                }
+    let horizontal = w >= h;
+    for (de, ate) in RISCOS {
+        if horizontal {
+            let inicio = x.max(de);
+            let fim = (x + w).min(ate);
+            if fim > inicio {
+                saida.push((inicio, y, fim - inicio, h));
+            }
+        } else {
+            let inicio = y.max(de);
+            let fim = (y + h).min(ate);
+            if fim > inicio {
+                saida.push((x, inicio, w, fim - inicio));
             }
         }
     }
-    saida
 }
 
 /// Blocos (`U+2580`–`U+259F`, menos os sombreados): retângulos de fração da célula.
-fn bloco(c: char) -> Option<Vec<Ret>> {
+fn bloco(c: char, saida: &mut Vec<Ret>) -> bool {
     /// A partir daqui a lista tem mais de um retângulo.
     const QUADRANTE: f32 = 0.5;
 
@@ -310,10 +322,11 @@ fn bloco(c: char) -> Option<Vec<Ret>> {
             (0.0, QUADRANTE, 1.0, QUADRANTE),
             (QUADRANTE, 0.0, QUADRANTE, QUADRANTE),
         ],
-        _ => return None,
+        _ => return false,
     };
 
-    Some(rets.to_vec())
+    saida.extend_from_slice(rets);
+    true
 }
 
 #[cfg(test)]
@@ -325,7 +338,17 @@ mod tests {
     const TY: f32 = 1.0 / 16.0;
 
     fn molduras_de(c: char) -> Vec<Ret> {
-        molduras(c, TX, TY).expect("o caractere devia virar traço")
+        let mut saida = Vec::new();
+        assert!(
+            molduras(c, TX, TY, &mut saida),
+            "o caractere devia virar traço"
+        );
+        saida
+    }
+
+    /// O caractere é desenhado pelo app?
+    fn e_moldura(c: char) -> bool {
+        molduras(c, TX, TY, &mut Vec::new())
     }
 
     /// Um retângulo cobre `x` (ou `y`)? Usa o meio do eixo como sonda.
@@ -415,16 +438,13 @@ mod tests {
         assert_eq!(sombra('░'), Some(0.25));
         assert_eq!(sombra('▒'), Some(0.5));
         assert_eq!(sombra('▓'), Some(0.75));
-        assert!(
-            molduras('▒', TX, TY).is_none(),
-            "▒ é preenchimento, não traço"
-        );
+        assert!(!e_moldura('▒'), "▒ é preenchimento, não traço");
     }
 
     #[test]
     fn o_que_nao_e_moldura_fica_para_a_fonte() {
-        assert!(molduras('a', TX, TY).is_none());
-        assert!(molduras('╱', TX, TY).is_none(), "diagonal fica na fonte");
-        assert!(molduras('🦀', TX, TY).is_none());
+        assert!(!e_moldura('a'));
+        assert!(!e_moldura('╱'), "diagonal fica na fonte");
+        assert!(!e_moldura('🦀'));
     }
 }

@@ -8,6 +8,7 @@
 //! (`crates/terminal_view/src/terminal_element.rs`), e é o que mantém molduras de TUI alinhadas.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -24,7 +25,18 @@ use crate::ui::box_draw::{self, Ret};
 use crate::ui::terminal_images::TerminalImages;
 
 /// Fonte do terminal com fallback para emoji/símbolos (sem isso o logo do pi vira quadrado).
+///
+/// A fonte é a mesma a vida toda: montar o `Font` (com o vetor de fallbacks) a cada quadro custava
+/// alocação e o hash da família em cada `resolve_font` do `shape_line`.
 pub fn fonte_terminal() -> gpui::Font {
+    thread_local! {
+        static FONTE: gpui::Font = montar_fonte();
+    }
+
+    FONTE.with(Clone::clone)
+}
+
+fn montar_fonte() -> gpui::Font {
     gpui::Font {
         family: theme::TERMINAL_FONT_FAMILY.into(),
         fallbacks: Some(gpui::FontFallbacks::from_fonts(
@@ -99,10 +111,11 @@ pub mod medida {
 /// Desenha a grade inteira.
 ///
 /// `focused` controla o cursor (terminal nativo some sem foco) e `blink_on` a pisca do app.
-/// `images` é o cache de texturas das imagens do app (kitty gráfico), por aba.
+/// `images` é o cache de texturas das imagens do app (kitty gráfico), por aba; `desenhos` é o
+/// desenho pronto de cada linha (o que evita re-shapear a tela inteira a cada quadro).
 #[allow(
     clippy::too_many_arguments,
-    reason = "é o desenho do painel: grade, métrica, foco e imagens do mesmo quadro"
+    reason = "é o desenho do painel: grade, métrica, foco, imagens e cache de linha do mesmo quadro"
 )]
 pub fn terminal_view(
     palette: &Palette,
@@ -113,6 +126,7 @@ pub fn terminal_view(
     blink_on: bool,
     selection: Option<(u16, u16, u16, u16)>,
     images: Rc<RefCell<TerminalImages>>,
+    desenhos: Rc<RefCell<CacheDeLinhas>>,
     tab: u64,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -135,7 +149,7 @@ pub fn terminal_view(
                     let inicio = std::time::Instant::now();
                     let pintado = prepaint(
                         &palette, bounds, &grid, font_size, cell, focused, blink_on, selection,
-                        &images, tab, window,
+                        &images, &desenhos, tab, window,
                     );
                     medida::somar(&medida::PREPAINT_NS, inicio);
                     pintado
@@ -156,12 +170,25 @@ struct TerminalPaint {
     quads: Vec<(Bounds<Pixels>, Hsla)>,
     /// Traços de moldura e bloco, pintados sobre os fundos e antes do texto.
     glifos: Vec<(Bounds<Pixels>, Hsla)>,
-    /// Trechos de texto na posição da coluna.
-    lines: Vec<(Point<Pixels>, ShapedLine)>,
+    /// Trechos de texto na posição da coluna (o trecho é compartilhado com o cache da linha).
+    lines: Vec<(Point<Pixels>, Rc<ShapedLine>)>,
     /// Barra, sublinhado e contorno do cursor (por cima do texto).
     overlays: Vec<gpui::PaintQuad>,
     /// Imagens do app (kitty gráfico), com a camada em que entram.
     images: Vec<(Bounds<Pixels>, Arc<RenderImage>, ImageLayer)>,
+}
+
+impl TerminalPaint {
+    /// Quadro vazio, com espaço para o que uma tela costuma ter (evita crescer todo frame).
+    fn novo(rows: usize) -> Self {
+        Self {
+            quads: Vec::with_capacity(rows),
+            glifos: Vec::with_capacity(rows / 4),
+            lines: Vec::with_capacity(rows),
+            overlays: Vec::with_capacity(1),
+            images: Vec::with_capacity(1),
+        }
+    }
 }
 
 /// Estilo de um trecho de células.
@@ -200,6 +227,395 @@ impl Run {
     }
 }
 
+/// Desenho pronto de uma linha, em coordenadas relativas à origem dela.
+///
+/// `Screen::grid` entrega cada linha num `Rc` que só muda quando a linha muda. Guardar o desenho
+/// pronto evita, no quadro de quem está parado (digitação, `vim`, pisca do cursor), montar trechos
+/// e re-shapear a tela inteira: só as linhas que mudaram são refeitas.
+#[derive(Debug, Default)]
+struct LinhaPintada {
+    /// Linha que gerou este desenho. Manter o `Rc` vivo é o que impede o ponteiro comparado em
+    /// [`LinhaPintada::bate`] de ser reciclado por outra linha.
+    linha: Option<Rc<Vec<Cell>>>,
+    /// Seleção nesta linha: `(da coluna, até a coluna)`.
+    selecao: Option<(u16, u16)>,
+    /// Cursor nesta linha: coluna e forma.
+    cursor: Option<(u16, terminal::CursorShape)>,
+    /// A linha tem célula com SGR 5 (pisca)?
+    pisca: bool,
+    /// Fase da pisca em que o desenho foi feito (só importa quando `pisca`).
+    fase: bool,
+    /// Fundos, seleção e cursor em bloco.
+    quads: Vec<(Ret, Hsla)>,
+    /// Traços de moldura e bloco.
+    glifos: Vec<(Ret, Hsla)>,
+    /// Trechos de texto: `(x relativo à linha, trecho já em forma)`.
+    trechos: Vec<(f32, Rc<ShapedLine>)>,
+    /// Barra, sublinhado ou contorno do cursor (bloco cheio vai em `quads`).
+    sobreposicao: Option<Sobreposicao>,
+    /// Buffer dos traços de moldura, reaproveitado entre células e entre montagens.
+    tracos: Vec<Ret>,
+}
+
+/// Cursor com forma que não é bloco cheio.
+#[derive(Debug, Clone, Copy)]
+enum Sobreposicao {
+    /// Barra ou sublinhado.
+    Cheia(Ret, Hsla),
+    /// Contorno.
+    Contorno(Ret, Hsla),
+}
+
+/// Estado que vale para a grade inteira: mudou um campo, o cache todo cai.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct EstadoDoQuadro {
+    cols: u16,
+    font_size: u32,
+    cell_width: u32,
+    cell_height: u32,
+    fundo: u32,
+    frente: u32,
+    cursor: u32,
+    selecao: u32,
+}
+
+/// O que o desenho precisa saber do quadro, além da grade.
+struct Quadro<'a> {
+    palette: &'a Palette,
+    font_size: f32,
+    cell: CellMetrics,
+    font: gpui::Font,
+    cursor: Option<Cursor>,
+    selecao: Option<(u16, u16, u16, u16)>,
+    blink_on: bool,
+}
+
+impl Quadro<'_> {
+    /// Assinatura do que muda a grade inteira (fonte, métrica, paleta, colunas).
+    fn estado(&self, grid: &Grid) -> EstadoDoQuadro {
+        EstadoDoQuadro {
+            cols: grid.cols,
+            font_size: self.font_size.to_bits(),
+            cell_width: self.cell.width.to_bits(),
+            cell_height: self.cell.height.to_bits(),
+            fundo: self.palette.terminal_bg,
+            frente: self.palette.terminal_fg,
+            cursor: self.palette.terminal_cursor,
+            selecao: self.palette.selection_bg,
+        }
+    }
+
+    /// Trecho da seleção que cai nesta linha, se a linha estiver dentro dela.
+    fn selecao_da_linha(&self, y: u16, cols: u16) -> Option<(u16, u16)> {
+        self.selecao
+            .filter(|(start, _, end, _)| y >= *start && y <= *end)
+            .map(|(start, start_col, end, end_col)| {
+                if y == start {
+                    (start_col, if y == end { end_col } else { cols })
+                } else if y == end {
+                    (0, end_col)
+                } else {
+                    (0, cols)
+                }
+            })
+    }
+}
+
+/// Cache do desenho por linha, por aba.
+///
+/// Chave: a linha (comparada por ponteiro) + seleção, cursor e fase de pisca que caem nela. É o
+/// que mantém o quadro parado em ~0,5 ms de prepaint em vez de re-montar a tela toda.
+#[derive(Debug, Default)]
+pub struct CacheDeLinhas {
+    abas: HashMap<u64, Aba>,
+}
+
+/// O desenho de uma aba: o estado do quadro e o desenho de cada linha.
+#[derive(Debug, Default)]
+struct Aba {
+    estado: EstadoDoQuadro,
+    linhas: Vec<LinhaPintada>,
+}
+
+impl CacheDeLinhas {
+    /// Handle compartilhado com o `Root` (o `canvas` do GPUI exige um `'static`).
+    pub fn shared() -> Rc<RefCell<Self>> {
+        Rc::new(RefCell::new(Self::default()))
+    }
+
+    /// Larga o desenho das abas que não existem mais (aba fechada).
+    pub fn podar(&mut self, vivo: impl Fn(u64) -> bool) {
+        self.abas.retain(|aba, _| vivo(*aba));
+    }
+
+    /// Preenche `paint` com a grade inteira, montando só as linhas que mudaram.
+    fn pintar(
+        &mut self,
+        tab: u64,
+        bounds: Bounds<Pixels>,
+        grid: &Grid,
+        quadro: &Quadro,
+        paint: &mut TerminalPaint,
+        window: &mut Window,
+    ) {
+        let estado = quadro.estado(grid);
+        let aba = self.abas.entry(tab).or_default();
+        if aba.estado != estado {
+            aba.estado = estado;
+            aba.linhas.clear();
+        }
+        aba.linhas
+            .resize_with(grid.lines.len(), LinhaPintada::default);
+
+        let cell_height = px(quadro.cell.height);
+
+        for (y, linha) in grid.lines.iter().enumerate() {
+            let y = y as u16;
+            let selecao = quadro.selecao_da_linha(y, grid.cols);
+            let cursor = quadro
+                .cursor
+                .filter(|cursor| cursor.y == y)
+                .map(|cursor| (cursor.x, cursor.shape));
+
+            let pintada = &mut aba.linhas[usize::from(y)];
+            if !pintada.bate(linha, selecao, cursor, quadro.blink_on) {
+                pintada.montar(linha, selecao, cursor, quadro, window);
+            }
+
+            let origem = point(
+                bounds.origin.x,
+                bounds.origin.y + cell_height * f32::from(y),
+            );
+            pintada.transferir(paint, origem);
+        }
+    }
+}
+
+impl LinhaPintada {
+    /// O desenho guardado ainda vale para esta linha, com esta seleção, cursor e fase de pisca?
+    fn bate(
+        &self,
+        linha: &Rc<Vec<Cell>>,
+        selecao: Option<(u16, u16)>,
+        cursor: Option<(u16, terminal::CursorShape)>,
+        blink_on: bool,
+    ) -> bool {
+        self.linha
+            .as_ref()
+            .is_some_and(|guardada| Rc::ptr_eq(guardada, linha))
+            && self.selecao == selecao
+            && self.cursor == cursor
+            // Só a linha que tem célula piscante é que depende da fase.
+            && (!self.pisca || self.fase == blink_on)
+    }
+
+    /// (Re)monta o desenho da linha. Os `Vec` são reaproveitados: refazer uma linha não aloca.
+    fn montar(
+        &mut self,
+        linha: &Rc<Vec<Cell>>,
+        selecao: Option<(u16, u16)>,
+        cursor: Option<(u16, terminal::CursorShape)>,
+        quadro: &Quadro,
+        window: &mut Window,
+    ) {
+        self.linha = Some(Rc::clone(linha));
+        self.selecao = selecao;
+        self.cursor = cursor;
+        self.fase = quadro.blink_on;
+        self.pisca = false;
+        self.quads.clear();
+        self.glifos.clear();
+        self.trechos.clear();
+        self.sobreposicao = None;
+
+        let palette = quadro.palette;
+        let cell_width = px(quadro.cell.width);
+        let cell_height = px(quadro.cell.height);
+        let bloco = cursor.is_some_and(|(_, shape)| shape == terminal::CursorShape::Block);
+
+        // Fim útil da linha: não desenha célula vazia sobrando, mas o cursor e a seleção contam.
+        let mut end = linha.len();
+        while end > 0 {
+            let cell = &linha[end - 1];
+            let col = (end - 1) as u16;
+            let visible = !cell.text.is_empty()
+                || cell.bg.is_some()
+                || cursor.is_some_and(|(x, _)| x == col)
+                || selecao.is_some_and(|(from, to)| col >= from && col <= to);
+            if visible {
+                break;
+            }
+            end -= 1;
+        }
+
+        let mut run = Run::new(hsla(palette.terminal_fg));
+        let mut background: Option<(u16, u16, Hsla)> = None;
+
+        for (col, cell) in linha.iter().take(end).enumerate() {
+            let col = col as u16;
+            let under_cursor = cursor.is_some_and(|(x, _)| x == col);
+            let bit = selecao.is_some_and(|(from, to)| col >= from && col <= to);
+
+            let style = cell_style(palette, cell, under_cursor, bloco, bit, quadro.blink_on);
+            self.pisca |= cell.attrs.blink;
+
+            // Fundo da célula, emendando células vizinhas da mesma cor num retângulo só.
+            match (style.background, background) {
+                (Some(color), Some((start, len, current))) if current == color => {
+                    background = Some((start, len + 1, current));
+                }
+                (Some(color), Some((start, len, current))) => {
+                    self.quads
+                        .push((cell_rect(start, len, cell_width, cell_height), current));
+                    background = Some((col, 1, color));
+                }
+                (Some(color), None) => background = Some((col, 1, color)),
+                (None, Some((start, len, current))) => {
+                    self.quads
+                        .push((cell_rect(start, len, cell_width, cell_height), current));
+                    background = None;
+                }
+                (None, None) => {}
+            }
+
+            // Sombreado (`░▒▓`) é a célula inteira com alfa, no lugar do glifo.
+            if let Some(alfa) = sombra_da_celula(cell) {
+                flush_run(
+                    &mut run,
+                    &mut self.trechos,
+                    quadro.font_size,
+                    cell_width,
+                    &quadro.font,
+                    window,
+                );
+                self.glifos.push((
+                    cell_rect(col, 1, cell_width, cell_height),
+                    style.run.color.opacity(alfa),
+                ));
+                continue;
+            }
+
+            // Moldura e bloco têm desenho próprio: saem do texto e viram retângulos na célula
+            // inteira (é o que emenda a linha entre uma linha de texto e a seguinte).
+            self.tracos.clear();
+            if molduras_da_celula(cell, cell_width, cell_height, &mut self.tracos) {
+                flush_run(
+                    &mut run,
+                    &mut self.trechos,
+                    quadro.font_size,
+                    cell_width,
+                    &quadro.font,
+                    window,
+                );
+                let color = style.run.color;
+                for &(x, y, w, h) in &self.tracos {
+                    self.glifos.push((
+                        (
+                            f32::from(cell_width) * (f32::from(col) + x),
+                            f32::from(cell_height) * y,
+                            f32::from(cell_width) * w,
+                            f32::from(cell_height) * h,
+                        ),
+                        color,
+                    ));
+                }
+                continue;
+            }
+
+            // Célula de continuação de glifo largo não desenha nada (o glifo invade as 2 colunas).
+            if cell.width == CellWidth::Spacer {
+                flush_run(
+                    &mut run,
+                    &mut self.trechos,
+                    quadro.font_size,
+                    cell_width,
+                    &quadro.font,
+                    window,
+                );
+                continue;
+            }
+
+            // Glifo largo ou combinante fica sozinho no seu `shape_line`: assim não desloca os
+            // vizinhos, que continuam na coluna exata.
+            let solo = cell.width == CellWidth::Wide || cell.text.is_cluster();
+
+            if run.text.is_empty() {
+                run.start = col;
+                run.style = style.run;
+            } else if solo || run.style != style.run {
+                flush_run(
+                    &mut run,
+                    &mut self.trechos,
+                    quadro.font_size,
+                    cell_width,
+                    &quadro.font,
+                    window,
+                );
+                run.start = col;
+                run.style = style.run;
+            }
+
+            if cell.text.is_empty() {
+                run.text.push(' ');
+            } else {
+                cell.text.push_to(&mut run.text);
+            }
+
+            if solo {
+                flush_run(
+                    &mut run,
+                    &mut self.trechos,
+                    quadro.font_size,
+                    cell_width,
+                    &quadro.font,
+                    window,
+                );
+            }
+        }
+
+        flush_run(
+            &mut run,
+            &mut self.trechos,
+            quadro.font_size,
+            cell_width,
+            &quadro.font,
+            window,
+        );
+
+        if let Some((start, len, color)) = background {
+            self.quads
+                .push((cell_rect(start, len, cell_width, cell_height), color));
+        }
+
+        if let Some((x, shape)) = cursor {
+            self.sobreposicao = cursor_sobreposicao(palette, x, shape, cell_width, cell_height);
+        }
+    }
+
+    /// Passa o desenho para o quadro, somando a origem da linha.
+    fn transferir(&self, paint: &mut TerminalPaint, origem: Point<Pixels>) {
+        for (ret, color) in &self.quads {
+            paint.quads.push((deslocar(origem, *ret), *color));
+        }
+        for (ret, color) in &self.glifos {
+            paint.glifos.push((deslocar(origem, *ret), *color));
+        }
+        for (x, trecho) in &self.trechos {
+            paint
+                .lines
+                .push((point(origem.x + px(*x), origem.y), Rc::clone(trecho)));
+        }
+        if let Some(sobreposicao) = self.sobreposicao {
+            paint.overlays.push(match sobreposicao {
+                Sobreposicao::Cheia(ret, color) => fill(deslocar(origem, ret), color),
+                Sobreposicao::Contorno(ret, color) => {
+                    outline(deslocar(origem, ret), color, gpui::BorderStyle::Solid)
+                }
+            });
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "é o passo de pintura, com o estado do quadro"
@@ -214,23 +630,13 @@ fn prepaint(
     blink_on: bool,
     selection: Option<(u16, u16, u16, u16)>,
     images: &Rc<RefCell<TerminalImages>>,
+    desenhos: &Rc<RefCell<CacheDeLinhas>>,
     tab: u64,
     window: &mut Window,
 ) -> TerminalPaint {
     let cell_width = px(cell.width);
     let cell_height = px(cell.height);
-    let font = fonte_terminal();
-    let cursor = grid
-        .cursor
-        .filter(|cursor| focused && !(cursor.blinking && !blink_on));
-
-    let mut paint = TerminalPaint {
-        quads: Vec::new(),
-        glifos: Vec::new(),
-        lines: Vec::new(),
-        overlays: Vec::new(),
-        images: Vec::new(),
-    };
+    let mut paint = TerminalPaint::novo(grid.lines.len());
 
     // Imagens do app (kitty gráfico): a textura sai do cache por geração; a posição, da célula.
     // `row` negativa (imagem que rolou para cima) é cortada pelo `overflow_hidden` do painel.
@@ -252,199 +658,67 @@ fn prepaint(
         }
     }
 
-    for (y, line) in grid.lines.iter().enumerate() {
-        let y = y as u16;
-        let row_origin = point(
-            bounds.origin.x,
-            bounds.origin.y + cell_height * f32::from(y),
-        );
-        let cursor_here = cursor.filter(|cursor| cursor.y == y);
-        let selected = selection
-            .filter(|(start, _, end, _)| y >= *start && y <= *end)
-            .map(|(start, start_col, end, end_col)| {
-                let (from, to) = if y == start {
-                    (start_col, if y == end { end_col } else { grid.cols })
-                } else if y == end {
-                    (0, end_col)
-                } else {
-                    (0, grid.cols)
-                };
-                (from, to)
-            });
+    let quadro = Quadro {
+        palette,
+        font_size,
+        cell,
+        font: fonte_terminal(),
+        cursor: grid
+            .cursor
+            .filter(|cursor| focused && !(cursor.blinking && !blink_on)),
+        selecao: selection,
+        blink_on,
+    };
 
-        // Fim útil da linha: não desenha célula vazia sobrando, mas o cursor e a seleção contam.
-        let mut end = line.len();
-        while end > 0 {
-            let cell = &line[end - 1];
-            let col = (end - 1) as u16;
-            let visible = !cell.text.is_empty()
-                || cell.bg.is_some()
-                || cursor_here.is_some_and(|cursor| cursor.x == col)
-                || selected.is_some_and(|(from, to)| col >= from && col <= to);
-            if visible {
-                break;
-            }
-            end -= 1;
-        }
-
-        let mut run = Run::new(hsla(palette.terminal_fg));
-        let mut background: Option<(u16, u16, Hsla)> = None;
-
-        for (col, cell) in line.iter().take(end).enumerate() {
-            let col = col as u16;
-            let under_cursor = cursor_here.is_some_and(|cursor| cursor.x == col);
-            let bit = selected.is_some_and(|(from, to)| col >= from && col <= to);
-
-            let style = cell_style(palette, cell, under_cursor, cursor_here, bit, blink_on);
-
-            // Fundo da célula, emendando células vizinhas da mesma cor num retângulo só.
-            match (style.background, background) {
-                (Some(color), Some((start, len, current))) if current == color => {
-                    background = Some((start, len + 1, current));
-                }
-                (Some(color), Some((start, len, current))) => {
-                    paint.quads.push((
-                        cell_rect(row_origin, start, len, cell_width, cell_height),
-                        current,
-                    ));
-                    background = Some((col, 1, color));
-                }
-                (Some(color), None) => background = Some((col, 1, color)),
-                (None, Some((start, len, current))) => {
-                    paint.quads.push((
-                        cell_rect(row_origin, start, len, cell_width, cell_height),
-                        current,
-                    ));
-                    background = None;
-                }
-                (None, None) => {}
-            }
-
-            // Sombreado (`░▒▓`) é a célula inteira com alfa, no lugar do glifo.
-            if let Some(alfa) = sombra_da_celula(cell) {
-                flush_run(
-                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
-                );
-                paint.glifos.push((
-                    cell_rect(row_origin, col, 1, cell_width, cell_height),
-                    style.run.color.opacity(alfa),
-                ));
-                continue;
-            }
-
-            // Moldura e bloco têm desenho próprio: saem do texto e viram retângulos na célula
-            // inteira (é o que emenda a linha entre uma linha de texto e a seguinte).
-            if let Some(tracos) = molduras_da_celula(cell, cell_width, cell_height) {
-                flush_run(
-                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
-                );
-                let color = style.run.color;
-                for traco in tracos {
-                    paint.glifos.push((
-                        Bounds::new(
-                            point(
-                                row_origin.x + cell_width * (f32::from(col) + traco.0),
-                                row_origin.y + cell_height * traco.1,
-                            ),
-                            size(cell_width * traco.2, cell_height * traco.3),
-                        ),
-                        color,
-                    ));
-                }
-                continue;
-            }
-
-            // Célula de continuação de glifo largo não desenha nada (o glifo invade as 2 colunas).
-            if cell.width == CellWidth::Spacer {
-                flush_run(
-                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
-                );
-                continue;
-            }
-
-            // Glifo largo ou combinante fica sozinho no seu `shape_line`: assim não desloca os
-            // vizinhos, que continuam na coluna exata.
-            let solo = cell.width == CellWidth::Wide || cell.text.chars().count() > 1;
-
-            if run.text.is_empty() {
-                run.start = col;
-                run.style = style.run;
-            } else if solo || run.style != style.run {
-                flush_run(
-                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
-                );
-                run.start = col;
-                run.style = style.run;
-            }
-
-            let text = if cell.text.is_empty() {
-                " "
-            } else {
-                cell.text.as_str()
-            };
-            run.text.push_str(text);
-
-            if solo {
-                flush_run(
-                    &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
-                );
-            }
-        }
-
-        flush_run(
-            &mut run, &mut paint, row_origin, font_size, cell_width, &font, window,
-        );
-
-        if let Some((start, len, color)) = background {
-            paint.quads.push((
-                cell_rect(row_origin, start, len, cell_width, cell_height),
-                color,
-            ));
-        }
-
-        if let Some(cursor_here) = cursor_here {
-            push_cursor(
-                palette,
-                &mut paint,
-                cursor_here,
-                row_origin,
-                cell_width,
-                cell_height,
-            );
-        }
-    }
+    desenhos
+        .borrow_mut()
+        .pintar(tab, bounds, grid, &quadro, &mut paint, window);
 
     paint
 }
 
-/// Traços de moldura/bloco de uma célula, em fração da célula (vazio para texto comum).
+/// Traços de moldura/bloco de uma célula, em fração da célula (`false` = texto comum).
 ///
 /// Sombreado (`░▒▓`) não é traço: é a célula inteira com alfa, então vira um retângulo só.
-fn molduras_da_celula(cell: &Cell, cell_width: Pixels, cell_height: Pixels) -> Option<Vec<Ret>> {
-    let c = caractere_unico(cell)?;
+fn molduras_da_celula(
+    cell: &Cell,
+    cell_width: Pixels,
+    cell_height: Pixels,
+    saida: &mut Vec<Ret>,
+) -> bool {
+    let Some(c) = cell.text.single() else {
+        return false;
+    };
     let traco = px(theme::TERMINAL_LINE_THICKNESS);
     let tx = f32::from(traco) / f32::from(cell_width);
     let ty = f32::from(traco) / f32::from(cell_height);
 
-    box_draw::molduras(c, tx, ty)
+    box_draw::molduras(c, tx, ty, saida)
 }
 
 /// Opacidade de um bloco de sombreado (`░▒▓`), se a célula for um.
 fn sombra_da_celula(cell: &Cell) -> Option<f32> {
-    box_draw::sombra(caractere_unico(cell)?)
+    box_draw::sombra(cell.text.single()?)
 }
 
-/// O caractere da célula, se ela tiver exatamente um (glifo largo/combinante não conta).
-fn caractere_unico(cell: &Cell) -> Option<char> {
-    let mut chars = cell.text.chars();
-    let c = chars.next()?;
-    chars.next().is_none().then_some(c)
+/// Retângulo de `len` células a partir da coluna `col`, em coordenadas da linha.
+fn cell_rect(col: u16, len: u16, cell_width: Pixels, cell_height: Pixels) -> Ret {
+    (
+        f32::from(cell_width) * f32::from(col),
+        0.0,
+        f32::from(cell_width) * f32::from(len),
+        f32::from(cell_height),
+    )
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "é o passo de pintura, com o estado do quadro"
-)]
+/// Retângulo relativo levado para a posição da linha no painel.
+fn deslocar(origem: Point<Pixels>, (x, y, w, h): Ret) -> Bounds<Pixels> {
+    Bounds::new(
+        point(origem.x + px(x), origem.y + px(y)),
+        size(px(w), px(h)),
+    )
+}
+
 fn paint(paint: TerminalPaint, line_height: Pixels, window: &mut Window, cx: &mut gpui::App) {
     let TerminalPaint {
         quads,
@@ -524,7 +798,7 @@ fn cell_style(
     palette: &Palette,
     cell: &Cell,
     under_cursor: bool,
-    cursor: Option<Cursor>,
+    bloco: bool,
     selected: bool,
     blink_on: bool,
 ) -> CellStyle {
@@ -555,7 +829,7 @@ fn cell_style(
         color = background.unwrap_or(bg);
     }
 
-    if under_cursor && cursor.is_some_and(|cursor| cursor.shape == terminal::CursorShape::Block) {
+    if under_cursor && bloco {
         // O bloco inverte a célula; barra/sublinhado/contorno vão em `overlays`.
         color = palette.terminal_bg;
         background = Some(palette.terminal_cursor);
@@ -575,11 +849,10 @@ fn cell_style(
     }
 }
 
-/// Fecha o trecho atual em forma de texto pintável.
+/// Fecha o trecho atual em forma de texto pintável, em coordenadas da linha.
 fn flush_run(
     run: &mut Run,
-    paint: &mut TerminalPaint,
-    row_origin: Point<Pixels>,
+    trechos: &mut Vec<(f32, Rc<ShapedLine>)>,
     font_size: f32,
     cell_width: Pixels,
     font: &gpui::Font,
@@ -623,63 +896,38 @@ fn flush_run(
         Some(cell_width),
     );
 
-    paint.lines.push((
-        point(
-            row_origin.x + cell_width * f32::from(run.start),
-            row_origin.y,
-        ),
-        shaped,
+    trechos.push((
+        f32::from(cell_width) * f32::from(run.start),
+        Rc::new(shaped),
     ));
 }
 
-/// Cursor cuja forma não é bloco cheio: barra, sublinhado ou contorno.
-fn push_cursor(
+/// Cursor cuja forma não é bloco cheio: barra, sublinhado ou contorno (em coordenadas da linha).
+fn cursor_sobreposicao(
     palette: &Palette,
-    paint: &mut TerminalPaint,
-    cursor: Cursor,
-    row_origin: Point<Pixels>,
+    x: u16,
+    shape: terminal::CursorShape,
     cell_width: Pixels,
     cell_height: Pixels,
-) {
-    let origin = point(
-        row_origin.x + cell_width * f32::from(cursor.x),
-        row_origin.y,
-    );
+) -> Option<Sobreposicao> {
+    let coluna = f32::from(cell_width) * f32::from(x);
+    let largura = f32::from(cell_width);
+    let altura = f32::from(cell_height);
     let color = hsla(palette.terminal_cursor);
 
-    match cursor.shape {
-        terminal::CursorShape::Bar => paint
-            .overlays
-            .push(fill(Bounds::new(origin, size(px(2.0), cell_height)), color)),
-        terminal::CursorShape::Underline => paint.overlays.push(fill(
-            Bounds::new(
-                point(origin.x, origin.y + cell_height - px(2.0)),
-                size(cell_width, px(2.0)),
-            ),
+    match shape {
+        terminal::CursorShape::Bar => Some(Sobreposicao::Cheia((coluna, 0.0, 2.0, altura), color)),
+        terminal::CursorShape::Underline => Some(Sobreposicao::Cheia(
+            (coluna, altura - 2.0, largura, 2.0),
             color,
         )),
         // `outline` já é o retângulo vazado: contorno de 1 px.
-        terminal::CursorShape::Hollow => paint.overlays.push(outline(
-            Bounds::new(origin, size(cell_width, cell_height)),
+        terminal::CursorShape::Hollow => Some(Sobreposicao::Contorno(
+            (coluna, 0.0, largura, altura),
             color,
-            gpui::BorderStyle::Solid,
         )),
-        terminal::CursorShape::Block => {}
+        terminal::CursorShape::Block => None,
     }
-}
-
-/// Retângulo de `len` células a partir da coluna `col`, dentro da linha.
-fn cell_rect(
-    row_origin: Point<Pixels>,
-    col: u16,
-    len: u16,
-    cell_width: Pixels,
-    cell_height: Pixels,
-) -> Bounds<Pixels> {
-    Bounds::new(
-        point(row_origin.x + cell_width * f32::from(col), row_origin.y),
-        size(cell_width * f32::from(len), cell_height),
-    )
 }
 
 /// Cor hex do tema em `Hsla`.
@@ -716,7 +964,7 @@ mod tests {
     fn blink_apaga_o_texto_e_nao_o_fundo() {
         let palette = Palette::DARK;
         let celula = Cell {
-            text: "X".to_owned(),
+            text: terminal::Glyph::Char('X'),
             width: terminal::CellWidth::Narrow,
             fg: None,
             bg: None,
@@ -726,12 +974,47 @@ mod tests {
             },
         };
 
-        let acesso = cell_style(&palette, &celula, false, None, false, true);
-        let apagado = cell_style(&palette, &celula, false, None, false, false);
+        let acesso = cell_style(&palette, &celula, false, false, false, true);
+        let apagado = cell_style(&palette, &celula, false, false, false, false);
 
         assert_eq!(acesso.run.color, hsla(palette.terminal_fg));
         assert_eq!(apagado.run.color, hsla(palette.terminal_bg));
         assert_eq!(apagado.background, None, "o fundo não pisca");
+    }
+
+    /// Célula com um caractere e nada mais.
+    fn celula(c: char) -> Cell {
+        Cell {
+            text: terminal::Glyph::Char(c),
+            width: terminal::CellWidth::Narrow,
+            fg: None,
+            bg: None,
+            attrs: terminal::Attributes::default(),
+        }
+    }
+
+    #[test]
+    fn cache_da_linha_so_remonta_o_que_mudou() {
+        let linha: Rc<Vec<Cell>> = Rc::new(vec![celula('a')]);
+        let outra: Rc<Vec<Cell>> = Rc::new(vec![celula('a')]);
+        let mut pintada = LinhaPintada {
+            linha: Some(Rc::clone(&linha)),
+            fase: true,
+            ..LinhaPintada::default()
+        };
+
+        // Mesma linha, mesma seleção e cursor: reaproveita o desenho.
+        assert!(pintada.bate(&linha, None, None, true));
+        // Seleção ou cursor nesta linha mudando: refaz.
+        assert!(!pintada.bate(&linha, Some((0, 0)), None, true));
+        assert!(!pintada.bate(&linha, None, Some((0, terminal::CursorShape::Block)), true));
+        // Linha nova (ponteiro diferente) com o mesmo texto: refaz, não compara conteúdo.
+        assert!(!pintada.bate(&outra, None, None, true));
+        // Linha com célula piscante depende da fase da pisca.
+        pintada.pisca = true;
+        assert!(!pintada.bate(&linha, None, None, false));
+        pintada.fase = false;
+        assert!(pintada.bate(&linha, None, None, false));
     }
 
     #[test]
