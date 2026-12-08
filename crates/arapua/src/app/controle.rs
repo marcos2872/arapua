@@ -292,6 +292,8 @@ impl Root {
                 evento,
                 pid,
                 fim: false,
+                // O `agent report` do CLI não carrega retomada: ela vem do `OSC 3008` do hook.
+                retomar: None,
             },
             cx,
         );

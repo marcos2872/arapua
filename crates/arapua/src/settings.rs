@@ -125,6 +125,8 @@ pub struct Settings {
     pub default_path: Option<PathBuf>,
     /// Mostra o fps na barra de status.
     pub show_fps: bool,
+    /// Reabre o agente da aba com o comando que ele reportou (`03` §5.2).
+    pub resume_sessions: bool,
     /// O que ações automatizadas (CLI e deeplink) podem fazer sem perguntar (`03` §10.3).
     pub automated_action_policy: control::Politica,
     /// Desenha marca/ponto de agente na sidebar e na aba (`03` §5.3).
@@ -154,6 +156,7 @@ impl Default for Settings {
             file_manager: None,
             default_path: None,
             show_fps: false,
+            resume_sessions: true,
             automated_action_policy: control::Politica::default(),
             agent_presence_badges: true,
             in_app_notifications: true,
@@ -248,7 +251,8 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
+  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -261,6 +265,7 @@ impl Settings {
                 |comando| { format!("\"{}\"", escape(comando)) }
             ),
             self.show_fps,
+            self.resume_sessions,
             self.automated_action_policy.nome(),
             self.agent_presence_badges,
             self.in_app_notifications,
@@ -317,6 +322,9 @@ impl Settings {
 
         if let Some(value) = boolean_of(text, "show_fps") {
             settings.show_fps = value;
+        }
+        if let Some(value) = boolean_of(text, "resumeSessions") {
+            settings.resume_sessions = value;
         }
 
         if let Some(value) = value_of(text, "automatedActionPolicy")
@@ -524,6 +532,7 @@ mod tests {
             app_font_size: 18.0,
             default_path: Some(PathBuf::from("/home/marcos/projetos")),
             show_fps: true,
+            resume_sessions: false,
             automated_action_policy: control::Politica::Never,
             shortcuts: Shortcuts::default(),
             ..Settings::default()

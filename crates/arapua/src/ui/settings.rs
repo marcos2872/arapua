@@ -142,6 +142,8 @@ pub enum ChaveDeAgente {
     SilenciarFocada,
     /// Aceita o notify rico.
     Rico,
+    /// Reabre o agente da aba com o comando que ele reportou.
+    Retomada,
 }
 
 /// Uma linha da seção `scripts`, com o texto já resolvido.
@@ -223,6 +225,8 @@ pub struct SettingsProps<'a> {
     pub mute_notifications_for_active_surface: bool,
     /// Aceita o notify rico do `OSC 3008`.
     pub rich_agent_notifications: bool,
+    /// Reabre o agente da aba com o comando que ele reportou (`03` §5.2).
+    pub resume_sessions: bool,
     /// Teto de notificações por worktree (`0` = ilimitado).
     pub notification_retention: usize,
     /// Scripts efetivos da worktree ativa.
@@ -620,6 +624,12 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     "notificação rica do agente",
                     props.rich_agent_notifications,
                     "título e corpo vindos do hook, não do OSC 9",
+                ),
+                (
+                    ChaveDeAgente::Retomada,
+                    "retomar agente ao abrir",
+                    props.resume_sessions,
+                    "reabre o agente da aba no comando que ele reportou, depois de reiniciar",
                 ),
             ] {
                 let mut segment = segmented(format!("chave-{}", rotulo));

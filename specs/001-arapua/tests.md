@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (112 testes, `crates/core-state/src/`)
+## core-state (116 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -41,7 +41,11 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Restaurar layout de worktree não troca o ativo; o da ativa troca | `restaurar_layout_de_worktree_nao_troca_o_ativo`, `restaurar_a_worktree_ativa_troca_o_layout_que_esta_na_tela` |
 | Mutação de layout pede gravação; no-op não pede | `evento_que_muda_layout_pede_para_gravar`, `evento_que_nao_muda_layout_nao_pede_para_gravar` |
 | Forma do layout no disco é estável; campo que falta usa o padrão | `layout_no_disco_tem_forma_estavel`, `layout_com_campo_faltando_usa_o_padrao` |
-| Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba`, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
+| Título reportado atualiza a aba (inclusive de worktree guardada); vazio é ignorado | `titulo_reportado_atualiza_a_aba` |
+| `OSC 7` guarda o diretório da aba (é onde ela reabre) e é persistido; caminho relativo é ignorado | `diretorio_do_shell_fica_na_aba_e_e_persistido` |
+| Presença grava o comando de retomada na aba e o limpa quando o agente sai | `presenca_guarda_e_limpa_o_comando_de_retomada` |
+| `retomar=` do `OSC 3008` vem em base64 | `agente::tests::retomada_do_osc_3008_vem_em_base64` |
+| Comando de retomada recusado fora do próprio agente, com metacaractere de shell ou longo | `agente::tests::retomada_recusa_comando_que_nao_e_do_agente` |, `titulo_de_aba_de_worktree_guardada_tambem_atualiza`, `titulo_vazio_ou_de_aba_inexistente_nao_muda_nada` |
 | Maior id percorre a árvore inteira | `maior_id_percorre_a_arvore_inteira` |
 
 | Presença: `start`/`end` do `3008`, `event`/`pid`, `kind=notify` com base64, campo repetido e agente inválido descartados | `agente::tests::{start_sem_evento_e_session_start, end_marca_fim_e_traz_pid, evento_desconhecido_e_descartado, campo_repetido_invalida_a_mensagem, agente_fora_do_formato_e_descartado, notify_rico_decodifica_titulo_e_corpo, notify_sem_titulo_ou_com_base64_torto_e_descartado}` |
@@ -81,7 +85,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (62 testes, `crates/terminal/src/`)
+## terminal (63 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -98,6 +102,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Scroll no histórico e volta ao fim | `screen::tests::scroll_sobe_no_historico_e_volta_ao_fim` |
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
 | Imagem do kitty gráfico (`APC _G`, RGB cru) vira placement com RGBA na célula certa | `screen::tests::imagem_do_kitty_grafico_chega_na_grade` |
+| Comando de retomada roda antes do shell e deixa o shell no lugar dele | `pty::tests::comando_de_retomada_roda_antes_do_shell` |
 | Pixels da imagem ficam em cache por geração (sem `vt_write`, não recopia) | `screen::tests::pixels_da_imagem_ficam_em_cache` |
 | Placeholder unicode (`U+10EEEE`, o que o superfile manda) vira imagem e não vira glifo | `screen::tests::placeholder_unicode_do_kitty_vira_imagem` |
 | Título por OSC 0/2 | `screen::tests::titulo_reportado_por_osc_e_lido` |
@@ -130,7 +135,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 76 testes)
+## arapua (binário, 78 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -151,6 +156,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Grade nunca zera nem estoura; arredonda para baixo | `app::tests::grid_size_nunca_zera_nem_estoura`, `app::tests::grid_size_arredonda_para_baixo` |
 | SGR 2 (dim) mistura as cores | `ui::terminal_view::tests::blend_do_dim_fica_no_meio`, `ui::terminal_view::tests::mistura_zero_mantem_a_cor` |
 | Configuração: ida e volta do JSON, arquivo parcial, lixo, chave desconhecida | `settings::tests::json_ida_e_volta`, `settings::tests::arquivo_parcial_usa_default_no_que_falta`, `settings::tests::lixo_nao_derruba_o_app`, `settings::tests::valor_desconhecido_cai_no_default_da_chave` |
+| `cwd` e `retomada` da aba vêm do `state.json` (o que sobrevive a um reboot) | `estado::tests::cwd_e_retomada_da_aba_vem_do_arquivo` |
 | Caminho com aspas sobrevive; fonte limitada ao intervalo | `settings::tests::caminho_com_aspas_sobrevive`, `settings::tests::fonte_e_limitada_ao_intervalo` |
 | Tema escuro e claro com contraste de texto | `theme::tests::texto_e_fundo_tem_contraste_nas_duas_variantes` |
 | Sobre: versão e links do repositório | `about::tests::versao_nao_e_vazia`, `about::tests::links_apontam_para_o_repositorio_ou_nao_existem` |
@@ -176,8 +182,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 | Env da sessão se identifica (`TERM_PROGRAM`): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
 | Retomada de sessão nasce no tamanho do painel medido (e não em 80×24) | `app::tests::retomada_nasce_no_tamanho_do_painel` |
+| Hooks mandam o comando de retomada (`pi --session`, `claude --resume`) no `session_start` | `agente::tests::hooks_mandam_o_comando_de_retomada` |
 
-## persistence (52 testes, `crates/persistence/src/`)
+## persistence (53 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|

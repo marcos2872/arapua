@@ -150,6 +150,15 @@ mod tests {
         let mut painel = Pane::with_tab(PaneId::from_raw(1), aba(2, "bash"));
         painel.push(aba(3, "vim"));
 
+        // O que sobrevive a um reboot: onde o shell estava e como reabrir o agente.
+        if let Some(primeira) = painel.tabs.first_mut() {
+            primeira.cwd = Some("/home/ana/api/src".to_owned());
+            primeira.retomada = Some(core_state::Retomada {
+                agente: "pi".to_owned(),
+                comando: "pi --session 01a2".to_owned(),
+            });
+        }
+
         Estado {
             schema_version: crate::VERSAO_ESTADO,
             selected_worktree: Some(PathBuf::from("/home/ana/api")),
@@ -181,6 +190,32 @@ mod tests {
         assert_eq!(lido, estado);
         assert!(gravavel);
         assert_eq!(aviso, None);
+    }
+
+    #[test]
+    fn cwd_e_retomada_da_aba_vem_do_arquivo() {
+        let dir = temporario();
+        let caminho = dir.path().join("state.json");
+        let json = r#"{
+            "schemaVersion": 2,
+            "worktrees": {
+                "/tmp/api": {"layout": {"pane": {"id": 1, "tabs": [{
+                    "id": 2,
+                    "cwd": "/tmp/api/src",
+                    "retomada": {"agente": "claude", "comando": "claude --resume abc"}
+                }]}}}
+            }
+        }"#;
+        std::fs::write(&caminho, json).expect("escrever");
+
+        let (estado, _, _) = Estado::carregar_de(&caminho);
+        let aba = &estado.worktrees[&PathBuf::from("/tmp/api")].layout.panes()[0].tabs[0];
+
+        assert_eq!(aba.cwd.as_deref(), Some("/tmp/api/src"));
+        assert_eq!(
+            aba.retomada.as_ref().map(|r| r.comando.as_str()),
+            Some("claude --resume abc")
+        );
     }
 
     #[test]

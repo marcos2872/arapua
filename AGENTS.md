@@ -228,7 +228,16 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   list|install|remove` (em `main.rs`, antes do GPUI) escreve o
   script em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e instala em Claude/Codex (JSON com hooks,
   podável pelo marcador `arapua-managed-hook`) e em OpenCode/Pi (módulo TS nosso). O hook escreve no
-  **tty do processo pai**, nunca em stdout.
+  **tty do processo pai**, nunca em stdout. No `session_start` ele manda também
+  `retomar=<base64>` (`pi --session <id>`, `claude --resume <id>`): é o que faz a **conversa**
+  voltar depois de um reboot — o processo não volta (sessão é processo; o socket do `zmx` vive em
+  `/run`, que é tmpfs). O comando é validado em `core-state::agente` (binário do próprio agente,
+  allowlist, sem metacaractere de shell) e vira o argv do `zmx attach`, que só usa argv na
+  **criação** da sessão.
+- **Aba guarda `cwd` e `retomada`** no `state.json`: o `cwd` vem do `OSC 7` (já lido pelo scanner;
+  `Root::sinal` traduz) e a `retomada` do `OSC 3008`. Os dois entram na assinatura do layout, então
+  mudar de diretório já agenda a gravação; o spawn usa `diretorio_da_aba`/`retomada_da_aba` (com a
+  chave `resumeSessions` para desligar).
 - **Sessão recebe `ARAPUA_*`** (`terminal_for` → `app/controle.rs::ambiente_da_sessao`):
   `ARAPUA_TAB_ID`, `ARAPUA_SURFACE_ID`, `ARAPUA_WORKTREE_ID` (caminho percent-encoded),
   `ARAPUA_WORKTREE_PATH`, `ARAPUA_REPO_ID`, `ARAPUA_ROOT_PATH`, `ARAPUA_SOCKET_PATH`,
