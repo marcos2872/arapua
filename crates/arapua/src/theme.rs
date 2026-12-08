@@ -96,7 +96,7 @@ pub const ICON_SIZE_SM: f32 = 13.0;
 /// Espessura do divisor de splits.
 pub const DIVIDER: f32 = 4.0;
 /// Largura do popover do menu principal.
-pub const MENU_WIDTH: f32 = 220.0;
+pub const MENU_WIDTH: f32 = 264.0;
 
 /// Largura padrão e arrastável do painel de inspetor (`02` §4).
 pub const INSPECTOR_WIDTH: f32 = 320.0;
@@ -116,8 +116,6 @@ pub const SPACE_S: f32 = 8.0;
 
 /// Espaçamento médio (entre blocos de um painel).
 pub const SPACE_M: f32 = 12.0;
-/// Largura do cartão do "Sobre".
-pub const OVERLAY_CARD_WIDTH: f32 = 420.0;
 /// Largura da coluna de navegação da tela de Configurações.
 pub const SETTINGS_NAV_WIDTH: f32 = 200.0;
 /// Altura máxima da lista de escolha dentro de um diálogo (rola além disso).
@@ -155,6 +153,30 @@ pub const SIDEBAR_MIN_WIDTH: f32 = 180.0;
 /// Largura máxima da sidebar.
 pub const SIDEBAR_MAX_WIDTH: f32 = 520.0;
 
+/// Altura padrão de um controle (botão, campo, item de menu).
+pub const CONTROL_HEIGHT: f32 = 28.0;
+
+/// Altura dos controles pequenos (chips, botão `sm`).
+pub const CONTROL_SM: f32 = 24.0;
+
+/// Altura de uma linha de lista.
+pub const LIST_ROW_HEIGHT: f32 = 30.0;
+
+/// Espaço mínimo (dentro de um chip, entre um ícone e o texto).
+pub const SPACE_XS: f32 = 4.0;
+
+/// Espaço grande (padding de cartão, respiro entre blocos).
+pub const SPACE_L: f32 = 16.0;
+
+/// Largura de um cartão de camada modal.
+pub const CARD_WIDTH: f32 = 420.0;
+
+/// Largura do rótulo de uma linha de Configurações.
+pub const LABEL_WIDTH: f32 = 200.0;
+
+/// Véu escuro atrás de uma camada modal.
+pub const OVERLAY_SCRIM: u32 = 0x0000_00B0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +186,17 @@ mod tests {
         assert_ne!(Palette::DARK.background, Palette::LIGHT.background);
         assert_ne!(Palette::DARK.text, Palette::LIGHT.text);
         assert_ne!(Palette::DARK.accent, Palette::LIGHT.accent);
+    }
+
+    #[test]
+    fn medidas_do_kit_sao_coerentes() {
+        // O controle pequeno não pode passar do padrão, e todo espaço é múltiplo de 2 (medida
+        // solta nova denuncia o descuido na hora).
+        const { assert!(CONTROL_SM < CONTROL_HEIGHT) };
+        const { assert!(LIST_ROW_HEIGHT >= CONTROL_HEIGHT) };
+        for espaco in [SPACE_XS, SPACE_S, SPACE_M, SPACE_L] {
+            assert_eq!(espaco % 2.0, 0.0, "espaço fora da grade: {espaco}");
+        }
     }
 
     #[test]

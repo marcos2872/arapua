@@ -15,6 +15,10 @@ use crate::{
     theme::{self, Palette},
     ui::{
         icon::{IconName, icon},
+        kit::{
+            button::{Button, Tamanho, Variante},
+            modal::{self, Ancoragem},
+        },
         tooltip,
     },
 };
@@ -85,42 +89,35 @@ pub fn popover(
     let on_abrir = Rc::new(on_abrir);
     let on_fechar = Rc::new(on_fechar);
 
-    let backdrop = div()
-        .id(ElementId::Name("notificacoes-backdrop".into()))
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {})
-        .on_click(move |_: &ClickEvent, window, cx| on_fechar(window, cx));
+    let backdrop = modal::backdrop(
+        "notificacoes-backdrop",
+        move |_: &ClickEvent, window, cx| {
+            on_fechar(window, cx);
+        },
+    );
 
-    let mut cartao = div()
-        .id(ElementId::Name("notificacoes-cartao".into()))
-        .absolute()
-        .top(px(theme::TITLE_BAR_HEIGHT + 8.0))
-        .left(px(left + 12.0))
-        .flex()
-        .flex_col()
-        .gap_1()
-        .w(px(320.0))
-        .p_2()
-        .rounded(px(theme::RADIUS_SM))
-        .bg(rgb(palette.surface))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {})
-        .child(
-            div()
-                .px_1()
-                .pb_1()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(match nao_lidas {
-                    0 => "notificações".to_owned(),
-                    1 => "notificações · 1 não lida".to_owned(),
-                    total => format!("notificações · {total} não lidas"),
-                })),
-        );
+    let mut cartao = modal::card(
+        &palette,
+        320.0,
+        Ancoragem::Ponto {
+            left: left + 12.0,
+            top: theme::TITLE_BAR_HEIGHT + 8.0,
+        },
+    )
+    .gap(px(theme::SPACE_XS))
+    .p(px(theme::SPACE_S))
+    .child(
+        div()
+            .px_1()
+            .pb_1()
+            .text_xs()
+            .text_color(rgb(palette.text_muted))
+            .child(SharedString::from(match nao_lidas {
+                0 => "notificações".to_owned(),
+                1 => "notificações · 1 não lida".to_owned(),
+                total => format!("notificações · {total} não lidas"),
+            })),
+    );
 
     if itens.is_empty() {
         cartao = cartao.child(
@@ -200,21 +197,15 @@ pub fn popover(
 
     if nao_lidas > 0 {
         cartao = cartao.child(
-            div()
-                .id(ElementId::Name("notificacoes-marcar-lidas".into()))
-                .flex()
-                .items_center()
-                .px_1()
-                .py_1()
-                .rounded(px(theme::RADIUS_SM))
-                .text_xs()
-                .text_color(rgb(palette.accent))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(palette.surface_hover)))
-                .child(SharedString::from(format!(
-                    "marcar todas como lidas ({nao_lidas})"
-                )))
-                .on_click(on_marcar_lidas),
+            Button::new(
+                &palette,
+                "notificacoes-marcar-lidas",
+                format!("marcar todas como lidas ({nao_lidas})"),
+                Variante::Ghost,
+            )
+            .size(Tamanho::Sm)
+            .on_click(on_marcar_lidas)
+            .render(),
         );
     }
 

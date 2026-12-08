@@ -1,0 +1,77 @@
+//! Chip: informação curta (ícone + texto), selo colorido e filtro ligado/desligado.
+
+use gpui::{
+    App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+};
+
+use crate::{
+    theme::{self, Palette},
+    ui::icon::{IconName, icon},
+};
+
+/// Chip discreto: ícone pequeno e texto curto.
+pub fn chip(palette: &Palette, nome: IconName, texto: impl Into<SharedString>) -> impl IntoElement {
+    let palette = *palette;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_XS))
+        .text_sm()
+        .text_color(rgb(palette.text_muted))
+        .child(icon(nome, theme::ICON_SIZE_SM, rgb(palette.text_muted)))
+        .child(texto.into())
+}
+
+/// Selo do tipo do comando (`rodar`, `testes`…): texto pequeno na cor pedida.
+pub fn selo(_palette: &Palette, texto: impl Into<SharedString>, cor: u32) -> impl IntoElement {
+    div()
+        .flex_none()
+        .px(px(theme::SPACE_XS))
+        .rounded(px(theme::RADIUS_SM))
+        .border_1()
+        .border_color(rgb(cor))
+        .text_xs()
+        .text_color(rgb(cor))
+        .child(texto.into())
+}
+
+/// Divisor entre chips (`/` na barra de título).
+pub fn separador(palette: &Palette) -> impl IntoElement {
+    let palette = *palette;
+    div()
+        .px(px(2.0))
+        .text_sm()
+        .text_color(rgb(palette.border))
+        .child("/")
+}
+
+/// Filtro ligado/desligado: fundo aceso e texto de destaque quando ativo.
+pub fn filtro(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    rotulo: impl Into<SharedString>,
+    ativo: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<gpui::Div> {
+    let palette = *palette;
+    div()
+        .id(id)
+        .px(px(theme::SPACE_S))
+        .py(px(2.0))
+        .rounded(px(theme::RADIUS_SM))
+        .text_xs()
+        .text_color(rgb(if ativo {
+            palette.accent
+        } else {
+            palette.text_muted
+        }))
+        .bg(rgb(if ativo {
+            palette.surface_hover
+        } else {
+            palette.surface
+        }))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(rotulo.into())
+}

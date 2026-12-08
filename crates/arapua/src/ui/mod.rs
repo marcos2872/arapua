@@ -7,11 +7,10 @@
 pub mod about;
 pub mod agent_badge;
 pub mod box_draw;
-pub mod chip;
 pub mod dialog;
 pub mod icon;
-pub mod icon_button;
 pub mod inspector;
+pub mod kit;
 pub mod menu;
 pub mod notifications;
 pub mod palette;

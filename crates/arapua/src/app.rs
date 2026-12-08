@@ -49,8 +49,8 @@ use crate::{
         agent_badge,
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
-        icon_button::{icon_button, icon_button_with_hint},
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
+        kit::icon_button::{icon_button, icon_button_with_hint},
         menu::{
             LinhaAction, MenuAction, RepoAction, ScriptMenuAction, ScriptNoMenu, menu,
             menu_da_linha, menu_de_scripts, menu_do_repo,
@@ -451,6 +451,8 @@ enum Overlay {
         /// Restringe a uma categoria (`Ctrl+Alt+K` abre só worktrees).
         categoria: Option<core_state::paleta::Categoria>,
     },
+    /// Galeria do kit de componentes (demo `ARAPUA_UI_DEMO_OVERLAY=kit`).
+    Kit,
     /// Tela de Configurações, no lugar do workspace.
     Settings {
         /// Seção aberta.
@@ -820,6 +822,7 @@ impl Root {
             Ok("novo-comando") => root.abrir_novo_script(cx),
             // Preview do seletor de pasta (abre na pasta do projeto em foco).
             Ok("escolher") => root.pedido_abrir_repositorio = true,
+            Ok("kit") => root.overlay = Some(Overlay::Kit),
             Ok("gerenciar") => root.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx),
             Ok("gerenciar-globais") => root.abrir_gerenciador_global(cx),
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
@@ -3957,6 +3960,7 @@ impl Render for Root {
             ))
             .child(match &self.overlay {
                 Some(Overlay::Settings { .. }) => self.settings_view(cx),
+                Some(Overlay::Kit) => crate::ui::kit::gallery::gallery(&palette),
                 _ => self.content(cx).into_any_element(),
             })
             .child(status_bar(&palette, self.status_line(), self.fps_line()))
@@ -4214,6 +4218,7 @@ impl Root {
                 )
             }
             // A tela de Configurações não é modal: ela substitui o conteúdo da janela.
+            Overlay::Kit => None,
             Overlay::Settings { .. } => None,
             Overlay::MenuDaLinha { worktree, top } => {
                 let worktree = *worktree;

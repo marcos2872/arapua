@@ -12,9 +12,9 @@ use gpui::{
 use crate::{
     theme::{self, Palette},
     ui::{
-        chip::{chip, separator},
         icon::IconName,
-        icon_button::icon_button,
+        kit::chip::{chip, separador},
+        kit::icon_button::icon_button,
     },
 };
 
@@ -130,7 +130,7 @@ pub fn title_bar(
                 .items_center()
                 .gap_1()
                 .child(chip(palette, IconName::Worktree, context.worktree))
-                .child(separator(palette))
+                .child(separador(palette))
                 .child(chip(palette, IconName::Branch, context.branch)),
         );
     }

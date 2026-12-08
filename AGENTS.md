@@ -105,7 +105,7 @@ Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
 | `about.rs` | dados do Sobre, vindos do `Cargo.toml` (`CARGO_PKG_*`) |
 | `theme.rs` | `Palette` escura/clara, medidas e pilha de fontes — única fonte de cor e medida |
 | `assets.rs` | `AssetSource` que serve os SVGs embutidos (`assets/icons/*.svg`) |
-| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `chip`, `icon`, `icon_button`, `status_bar`, `tooltip`, `agent_badge`, `notifications` |
+| `ui/` | um componente por arquivo: `title_bar`, `sidebar`, `tab_strip`, `tab`, `terminal_view`, `dialog`, `menu`, `about`, `settings`, `palette`, `inspector`, `status_bar`, `tooltip`, `agent_badge`, `notifications`; `ui/kit/` tem os primitivos reutilizáveis (botão, campo, modal, lista, chip, seção, segmentado, stepper, galeria) |
 
 Fluxo de dados (contrato de `specs/001-arapua/plan.md`):
 
@@ -199,7 +199,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   novo" focar em vez de duplicar; "parar" mata a PTY e fecha a aba. O `setup` roda sozinho na
   primeira aba da worktree criada pelo app (`setup_pendente` no laço de 8 ms, prazo de 5 s).
 - **Configuração em disco**: JSON plano em `$XDG_CONFIG_HOME/arapua/config.json` (ou
-  `~/.config/arapua/config.json`), com `theme` (`sistema`/`escuro`/`claro`), `terminal_theme`,
+  `~/.config/arapua/config.json`), com `theme` (`system`/`dark`/`light` no arquivo; `escuro`/`claro`/
+  `sistema` são os rótulos da tela), `terminal_theme`,
   `font_size`, `app_font_size`, `sidebar_width`, `inspector`, `inspector_width`, `file_manager`,
   `default_path`, `show_fps` e uma chave
   `shortcut.<nome>` por atalho. Sem serde de propósito: são poucas chaves e o
@@ -247,6 +248,10 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   ou `px` solto nos componentes.
 - **Componentes de UI**: função que devolve elemento (ou struct com `render`), recebendo dados
   prontos e callbacks; nada de I/O nem de leitura direta do `State`.
+- **Kit** (`crates/arapua/src/ui/kit/`): botão, campo, modal, lista, chip, seção, segmentado e
+  stepper moram lá e são a única fonte desses desenhos. Tela nova usa o kit; medida e cor vêm de
+  `theme`/`Palette`, `px` ou hex solto num componente é bug. Visual novo = variante no kit
+  (`specs/001-arapua/componentizacao-ui.md`).
 - **Ação de teclado**: declarar em `actions.rs` (macro `actions!`), registrar o atalho em
   `Shortcut::ALL` (`keymap.rs`: nome estável, rótulo, chord padrão, binding) e tratar o `on_action`
   no `Root`. `keymap::label` é a forma que a UI mostra (`Ctrl+Alt+P`, `Ctrl+Alt+→`). Chord que resolve em `keymap::resolve` não vaza para o shell — trocar a lista de

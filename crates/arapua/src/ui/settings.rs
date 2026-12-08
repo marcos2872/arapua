@@ -18,7 +18,14 @@ use crate::{
         ThemePref,
     },
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::{IconName, icon},
+        kit::{
+            field::{Campo as CampoDoKit, field as kit_field},
+            icon_button::icon_button,
+            segmented as kit_segmented, stepper as kit_stepper,
+        },
+    },
 };
 
 /// Callback único da tela: cada controle devolve a ação que quer disparar.
@@ -1219,7 +1226,7 @@ fn row(
         .child(
             div()
                 .flex_none()
-                .w(px(200.0))
+                .w(px(theme::LABEL_WIDTH))
                 .text_sm()
                 .text_color(rgb(palette.text))
                 .child(label),
@@ -1363,37 +1370,10 @@ fn agent_row(
 }
 
 /// Mesmo chip do `choice`, mas sem clique: o agente não está nesta máquina.
-fn choice_disabled(
-    palette: &Palette,
-    key: impl Into<gpui::SharedString>,
-    label: impl Into<gpui::SharedString>,
-) -> impl IntoElement {
-    let palette = *palette;
-    let key: gpui::SharedString = key.into();
-    let label: gpui::SharedString = label.into();
-
-    div()
-        .id(ElementId::Name(format!("choice-{key}").into()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(26.0))
-        .px_3()
-        .rounded(px(theme::RADIUS_SM))
-        .text_sm()
-        .bg(rgb(palette.surface))
-        .text_color(rgb(palette.border))
-        .child(label)
-}
-
 /// Grupo de escolha exclusiva (um botão por opção).
 fn segmented(key: impl Into<gpui::SharedString>) -> Stateful<Div> {
     let key: gpui::SharedString = key.into();
-    div()
-        .id(ElementId::Name(format!("segment-{key}").into()))
-        .flex()
-        .flex_row()
-        .gap_1()
+    kit_segmented::segmented(ElementId::Name(format!("segment-{key}").into()))
 }
 
 /// Um botão do segmentado.
@@ -1404,55 +1384,28 @@ fn choice(
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = *palette;
     let key: gpui::SharedString = key.into();
-    let label: gpui::SharedString = label.into();
-
-    div()
-        .id(ElementId::Name(format!("choice-{key}").into()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(26.0))
-        .px_3()
-        .rounded(px(theme::RADIUS_SM))
-        .text_sm()
-        .cursor_pointer()
-        .bg(rgb(if selected {
-            palette.accent
-        } else {
-            palette.surface
-        }))
-        .text_color(rgb(if selected {
-            palette.background
-        } else {
-            palette.text_muted
-        }))
-        .border_1()
-        .border_color(rgb(if selected {
-            palette.accent
-        } else {
-            palette.border
-        }))
-        .hover(move |style| {
-            if selected {
-                style.opacity(0.9)
-            } else {
-                style.bg(rgb(palette.surface_hover))
-            }
-        })
-        .on_click(on_click)
-        .child(label)
+    kit_segmented::opcao(
+        palette,
+        ElementId::Name(format!("choice-{key}").into()),
+        label,
+        selected,
+        on_click,
+    )
 }
 
-/// Chave de id dos botões do stepper (`fonte-terminal` + `menos`).
-fn key_more(key: &'static str, sufixo: &'static str) -> &'static str {
-    match (key, sufixo) {
-        ("fonte-terminal", "menos") => "font-terminal-menos",
-        ("fonte-terminal", _) => "font-terminal-mais",
-        ("fonte-app", "menos") => "font-app-menos",
-        _ => "font-app-mais",
-    }
+/// Opção indisponível (no limite do stepper, por exemplo).
+fn choice_disabled(
+    palette: &Palette,
+    key: impl Into<gpui::SharedString>,
+    label: impl Into<gpui::SharedString>,
+) -> Stateful<Div> {
+    let key: gpui::SharedString = key.into();
+    kit_segmented::opcao_desabilitada(
+        palette,
+        ElementId::Name(format!("choice-{key}").into()),
+        label,
+    )
 }
 
 /// `[−] valor [+]`, com as pontas desabilitadas no limite.
@@ -1465,66 +1418,15 @@ fn stepper(
     on_minus: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_plus: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let palette = *palette;
-
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(step_button(
-            palette,
-            key_more(key, "menos"),
-            "−",
-            at_min,
-            on_minus,
-        ))
-        .child(
-            div()
-                .w(px(56.0))
-                .text_sm()
-                .text_color(rgb(palette.text))
-                .child(value.to_owned()),
-        )
-        .child(step_button(
-            palette,
-            key_more(key, "mais"),
-            "+",
-            at_max,
-            on_plus,
-        ))
-}
-
-fn step_button(
-    palette: Palette,
-    key: &'static str,
-    label: &'static str,
-    disabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let button = div()
-        .id(ElementId::Name(format!("settings-{key}").into()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(26.0))
-        .rounded(px(theme::RADIUS_SM))
-        .bg(rgb(palette.surface))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .text_sm()
-        // O rótulo entra sempre: no limite o botão fica apagado, não vazio.
-        .child(label);
-
-    if disabled {
-        return button.text_color(rgb(palette.text_muted)).cursor_default();
-    }
-
-    button
-        .text_color(rgb(palette.text))
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.surface_hover)))
-        .on_click(on_click)
+    kit_stepper::stepper(
+        palette,
+        key,
+        value.to_owned(),
+        at_min,
+        at_max,
+        on_minus,
+        on_plus,
+    )
 }
 
 /// Campo de texto do caminho: mono, com borda de destaque quando em edição.
@@ -1536,79 +1438,16 @@ fn field(
     caret: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = *palette;
-    let texto = if value.is_empty() {
-        "vazio = home".to_owned()
-    } else {
-        value.to_owned()
-    };
-    let cor = palette.text;
-    let borda = if editing {
-        palette.accent
-    } else {
-        palette.border
-    };
+    let mut campo = CampoDoKit::new(value, "vazio = home")
+        .mono()
+        .largura(360.0)
+        .fundo(palette.surface);
 
-    div()
-        .id(ElementId::Name("settings-path".into()))
-        .flex()
-        .items_center()
-        .h(px(28.0))
-        .px_2()
-        .overflow_hidden()
-        .w(px(360.0))
-        .rounded(px(theme::RADIUS_SM))
-        .bg(rgb(palette.surface))
-        .border_1()
-        .border_color(rgb(borda))
-        .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
-        .text_sm()
-        .text_color(rgb(cor))
-        .cursor_pointer()
-        .on_click(on_click)
-        .child({
-            let (antes, depois) = crate::app::texto::dividir(&texto, caret);
-            div()
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .child(div().flex_none().child(antes.to_owned()))
-                // Cursor de texto do campo em edição, piscando como o do terminal.
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(1.0))
-                        .h(px(14.0))
-                        .bg(rgb(if editing && cursor {
-                            palette.accent
-                        } else {
-                            palette.surface
-                        })),
-                )
-                .child(div().flex_none().child(depois.to_owned()))
-        })
-}
+    if editing {
+        campo = campo.caret(caret, cursor);
+    }
 
-/// Botão de ícone da tela (voltar).
-fn icon_button(
-    palette: &Palette,
-    key: &str,
-    name: IconName,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let palette = *palette;
-
-    div()
-        .id(ElementId::Name(format!("settings-{key}").into()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(theme::CONTROL_SIZE))
-        .rounded(px(theme::RADIUS_SM))
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.surface_hover)))
-        .on_click(on_click)
-        .child(icon(name, theme::ICON_SIZE, rgb(palette.text)))
+    kit_field(palette, "settings-path", campo, on_click)
 }
 
 #[cfg(test)]

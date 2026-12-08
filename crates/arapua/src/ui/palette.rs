@@ -7,11 +7,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    div, px, rgb,
 };
 
-use crate::theme::{self, Palette};
+use crate::{
+    theme::{self, Palette},
+    ui::kit::{
+        field::{Campo, field},
+        list::{self, EstadoDaLinha, Linha as KitLinha},
+        modal::{self, Ancoragem},
+    },
+};
 
 /// Item pronto para desenhar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,48 +54,23 @@ pub fn palette(
     let palette = *palette;
     let on_action = Rc::new(on_action);
 
-    let campo = if consulta.is_empty() {
-        div()
-            .text_sm()
-            .text_color(rgb(palette.text_muted))
-            .child("o que você quer fazer?")
-            .into_any_element()
-    } else {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .flex_1()
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .text_sm()
-            .text_color(rgb(palette.text))
-            .child(
-                div()
-                    .flex_none()
-                    .truncate()
-                    .whitespace_nowrap()
-                    .child(consulta.to_owned()),
-            )
-            .child(div().w(px(1.0)).h(px(14.0)).ml(px(1.0)).bg(rgb(if cursor {
-                palette.accent
-            } else {
-                palette.surface
-            })))
-            .into_any_element()
-    };
+    let campo = field(
+        &palette,
+        "palette-campo",
+        Campo::new(consulta, "o que você quer fazer?")
+            .caret(consulta.len(), cursor)
+            .fundo(palette.surface),
+        {
+            let on_action = on_action.clone();
+            move |_, window, cx| on_action(PaletteAction::Fechar, window, cx)
+        },
+    )
+    .border_0()
+    .into_any_element();
 
     let mut lista: Vec<AnyElement> = Vec::new();
     if linhas.is_empty() {
-        lista.push(
-            div()
-                .px(px(theme::SPACE_M))
-                .py(px(theme::SPACE_S))
-                .text_sm()
-                .text_color(rgb(palette.text_muted))
-                .child("nada encontrado")
-                .into_any_element(),
-        );
+        lista.push(list::vazio(&palette, "nada encontrado").into_any_element());
     }
 
     for (indice, linha) in linhas.iter().enumerate() {
@@ -104,7 +86,7 @@ pub fn palette(
         ));
     }
 
-    backdrop("palette-backdrop", {
+    modal::backdrop("palette-backdrop", {
         let on_action = on_action.clone();
         move |_: &ClickEvent, window, cx| on_action(PaletteAction::Fechar, window, cx)
     })
@@ -118,14 +100,7 @@ pub fn palette(
             .flex()
             .justify_center()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(px(theme::PALETTE_WIDTH))
-                    .rounded(px(theme::RADIUS_SM))
-                    .border_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.surface))
+                modal::card(&palette, theme::PALETTE_WIDTH, Ancoragem::Centro)
                     .shadow_lg()
                     .p(px(theme::SPACE_S))
                     .child(
@@ -160,95 +135,26 @@ fn linha_da_palette(
     selecionada: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let cor = if linha.habilitada {
-        palette.text
+    let estado = if !linha.habilitada {
+        EstadoDaLinha::Desabilitada
+    } else if selecionada {
+        EstadoDaLinha::Focada
     } else {
-        palette.text_muted
+        EstadoDaLinha::Normal
     };
 
-    let fundo = if selecionada && linha.habilitada {
-        palette.surface_hover
-    } else {
-        palette.surface
-    };
+    let mut item = KitLinha::new(format!("palette-linha-{indice}"), linha.titulo.clone())
+        .estado(estado)
+        .detalhe_abaixo()
+        .altura(theme::LIST_ROW_HEIGHT + 8.0);
 
-    let mut detalhes: Vec<AnyElement> = Vec::new();
     if let Some(subtitulo) = &linha.subtitulo {
-        detalhes.push(
-            div()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .truncate()
-                .child(subtitulo.clone())
-                .into_any_element(),
-        );
+        item = item.detalhe(subtitulo.clone());
     }
 
-    let conteudo = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
-        .overflow_hidden()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(cor))
-                .truncate()
-                .whitespace_nowrap()
-                .child(linha.titulo.clone()),
-        )
-        .children(detalhes);
-
-    let mut atalho: Vec<AnyElement> = Vec::new();
-    if let Some(chord) = &linha.atalho {
-        atalho.push(
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(chord.clone())
-                .into_any_element(),
-        );
+    if let Some(atalho) = &linha.atalho {
+        item = item.atalho(atalho.clone());
     }
 
-    let linha_elemento = div()
-        .id(ElementId::Name(format!("palette-linha-{indice}").into()))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(theme::SPACE_S))
-        .px(px(theme::SPACE_S))
-        .py(px(4.0))
-        .rounded(px(theme::RADIUS_SM))
-        .bg(rgb(fundo))
-        .child(conteudo)
-        .children(atalho);
-
-    if linha.habilitada {
-        linha_elemento
-            .cursor_pointer()
-            .on_click(on_click)
-            .into_any_element()
-    } else {
-        linha_elemento.into_any_element()
-    }
-}
-
-/// Camada transparente de tela cheia: clique fora fecha.
-fn backdrop(
-    key: &'static str,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(key.into()))
-        // `occlude` tira o mouse dos elementos de baixo: o clique não chega à PTY.
-        .occlude()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .on_mouse_down(MouseButton::Left, |_, _, _| {})
-        .on_click(on_close)
+    list::row(palette, item, on_click).into_any_element()
 }
