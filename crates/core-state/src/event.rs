@@ -1148,6 +1148,9 @@ fn assinar_layout(layout: &crate::layout::Layout, hasher: &mut impl std::hash::H
                 tab.title.hash(hasher);
                 tab.cwd.hash(hasher);
                 tab.retomada.hash(hasher);
+                // A presença de agente vai para o `state.json`: fora do hash, o badge só sobrevivia
+                // ao quit por acidente (quando outro evento sujava o layout depois do sinal).
+                tab.agents.hash(hasher);
             }
         }
         crate::layout::Layout::Split(split) => {
@@ -2440,6 +2443,30 @@ mod tests {
             !comandos.contains(&Command::SaveState),
             "selecionar a aba já ativa é no-op"
         );
+    }
+
+    #[test]
+    fn presenca_de_agente_entra_na_gravacao() {
+        // O agente só emite `session_start` uma vez por processo: sem gravar, o badge some no quit
+        // e não volta sozinho.
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+
+        let comandos = update(
+            &mut state,
+            Event::PresencaDeAgente {
+                tab,
+                agente: "pi".to_owned(),
+                evento: crate::agente::EventoPresenca::Done,
+                pid: Some(42),
+                fim: false,
+                retomar: None,
+                silenciar: false,
+                agora: std::time::Instant::now(),
+            },
+        );
+
+        assert!(comandos.contains(&Command::SaveState), "badge persistido");
     }
 
     #[test]
