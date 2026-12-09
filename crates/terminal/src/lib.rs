@@ -13,8 +13,8 @@ mod screen;
 pub use input::{KeyChord, key_event};
 pub use pty::Session;
 pub use screen::{
-    Attributes, Cell, CellWidth, Cursor, CursorShape, Grid, ImageLayer, ImagePlacement, Requests,
-    Rgb, Screen, Underline,
+    Attributes, Cell, CellWidth, Cursor, CursorShape, Glyph, Grid, ImageLayer, ImagePlacement,
+    Requests, Rgb, Screen, Underline,
 };
 
 /// Bytes que um `pump` consome por chamada, para uma saída enorme (`cat` de arquivo grande) não
@@ -285,9 +285,11 @@ mod tests {
                 line.iter()
                     .map(|cell| {
                         if cell.text.is_empty() {
-                            " "
+                            " ".to_owned()
                         } else {
-                            cell.text.as_str()
+                            let mut texto = String::new();
+                            cell.text.push_to(&mut texto);
+                            texto
                         }
                     })
                     .collect::<String>()

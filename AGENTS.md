@@ -26,6 +26,8 @@ a lista viva).
 | `make lint` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `make test` | `cargo test --workspace` |
 | `make check` | `fmt-check` + `lint` + `test` — é o portão antes de commitar |
+| `make bench` | mede o caminho quente das crates de domínio em `release` (testes `#[ignore]`: emulador, scanner OSC, `state.json`, `update`); não precisa de display e roda no CI |
+| `make quadro` | mede o quadro real do app com uma TUI sintética (`tools/desempenho/`), p50/p90/p99 por etapa; precisa de display (`QUADRO_ARGS="--cenario 1..4"`) |
 | `make deps` | confere via `pkg-config` fontconfig, freetype, wayland, xkbcommon, x11, exige **Zig 0.17.x** no `PATH` e instala o `zmx` e a fonte (`fonte`) |
 | `make fonte` | instala a `JetBrainsMono Nerd Font` 3.5.1 (`.tar.xz` do nerd-fonts com sha256 conferido) em `~/.local/share/fonts` + `fc-cache`; sem ela toda TUI moderna sai sem ícone |
 | `make zmx` | empacota o `zmx` 1.0.2 (release com sha256 conferido) em `~/.local/share/arapua/bin/zmx`; é o daemon das sessões persistentes |
@@ -33,7 +35,7 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 462):
+Testes individualizados (`make test` roda os 467):
 
 ```sh
 cargo test -p control               # socket, protocolo, deeplinks, CLI, política, trava (52)
@@ -41,8 +43,8 @@ cargo test -p core-state            # estado, layout, eventos, presença, notifi
 cargo test -p git-repo              # worktrees com git real (14)
 cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (59)
 cargo test -p sessions              # zmx, frames do socket, OSC (38)
-cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (64)
-cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (100)
+cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (69)
+cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (101)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -69,7 +71,8 @@ Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo 
 quadro mesmo com a tela vazia. E o reflow do terminal só acontece depois que o tamanho assenta
 (`RESIZE_SETTLE`) — um reflow por coluna do arrasto derruba para ~21 fps. A aba `dev` das
 configurações mostra o fps (de uso; `ocioso` quando parado) e registra `quadro lento` com a quebra
-por etapa; receita de medição em
+por etapa. Para medir: `make quadro` (quadro real, com TUI sintética) e `make bench` (crates de
+domínio) — números de referência e armadilhas em `docs/desempenho.md`; receita completa em
 `docs/dev.md` (2.1).
 
 ## Arquitetura

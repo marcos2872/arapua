@@ -1,0 +1,62 @@
+name: desempenho
+
+# Bancada de desempenho das crates de domínio, sem display: `make bench`. É um canário — os tetos
+# dentro dos testes pegam regressão de ordem de grandeza (10×), não diferença de 10%. Máquina de
+# runner é mais lenta e mais ruidosa que a de desenvolvimento, por isso o teto é folgado.
+#
+# A medição do quadro real do app (`make quadro`) **não** roda aqui: precisa de display e GPU.
+# Software rendering (Xvfb + lavapipe) produz números que não valem para o app real; quem quiser
+# acompanhar isso usa `make quadro` localmente ou um runner self-hosted com Wayland.
+
+on:
+  push:
+    branches: [main]
+    paths: [crates/**, Cargo.toml, Cargo.lock, .github/workflows/desempenho.yml]
+  pull_request:
+    paths: [crates/**, Cargo.toml, Cargo.lock, .github/workflows/desempenho.yml]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Mesmas libs de `make deps`, em equivalentes Debian/Ubuntu (o build precisa delas).
+      - name: bibliotecas de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev \
+            libx11-dev libx11-xcb-dev
+
+      - name: zig ${{ env.ZIG_VERSION }}
+        run: |
+          curl -sSfL -o zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          tar -xJf zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: rust estável
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: make bench
+        run: |
+          set -o pipefail
+          make bench 2>&1 | tee /tmp/bench.txt
+          {
+            echo "### desempenho (release, runner do CI)"
+            echo '```'
+            grep '^DESEMPENHO' /tmp/bench.txt || true
+            echo '```'
+            echo "Referência e o que cada teste cobre: \`docs/desempenho.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"

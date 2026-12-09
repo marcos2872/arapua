@@ -137,6 +137,8 @@ pub struct Root {
     pane_bounds: Rc<RefCell<HashMap<u64, gpui::Bounds<gpui::Pixels>>>>,
     /// Texturas das imagens do app (kitty gráfico), por aba (o `canvas` precisa de um `'static`).
     images: Rc<RefCell<TerminalImages>>,
+    /// Desenho pronto de cada linha do terminal, por aba (idem: `'static` para o `canvas`).
+    desenhos: Rc<RefCell<crate::ui::terminal_view::CacheDeLinhas>>,
     /// Seleção de texto na aba.
     selection: Option<Selection>,
     /// Largura atual da sidebar (arrastável).
@@ -151,8 +153,10 @@ pub struct Root {
     blink_on: bool,
     /// Tamanho da fonte do terminal (Ctrl+= / Ctrl+-).
     font_size: f32,
-    /// Métrica da célula, medida na fonte a cada quadro.
+    /// Métrica da célula, medida na fonte real (só quando o tamanho da fonte muda).
     cell: CellMetrics,
+    /// Tamanho de fonte com que `cell` foi medido (`None` = ainda não medido na janela).
+    cell_font_size: Option<f32>,
     /// Rascunho do caminho padrão (a tela de Configurações edita este buffer).
     path_draft: String,
     /// Largura da janela no último quadro (ancora o card de comandos).
@@ -554,6 +558,7 @@ impl Root {
             terminals: HashMap::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
             images: TerminalImages::shared(),
+            desenhos: crate::ui::terminal_view::CacheDeLinhas::shared(),
             selection: None,
             sidebar_width: settings.sidebar_width,
             sidebar_drag: None,
@@ -562,6 +567,7 @@ impl Root {
             blink_on: true,
             font_size: settings.font_size,
             cell: CellMetrics::estimate(settings.font_size),
+            cell_font_size: None,
             path_draft: String::new(),
             ui_width: 0.0,
             caret: usize::MAX,
@@ -998,13 +1004,21 @@ impl Root {
             .last_slow_log
             .is_none_or(|ultimo| agora.duration_since(ultimo) >= Duration::from_millis(1000));
 
-        // Medição sem screenshot: `ARAPUA_PROFILE=1` manda cada quadro no stderr, com a quebra
-        // por etapa (intervalo, árvore, prepaint, texto, pump, resize — todos em ms).
-        if std::env::var_os("ARAPUA_PROFILE").is_some() && ms > 5.0 {
-            eprintln!(
-                "MEDIDA {ms:.2} {:.2} {prepaint:.2} {paint:.2} {:.2} {:.2}",
-                self.t_render, self.t_pump, self.t_resize
-            );
+        // Medição sem screenshot: `ARAPUA_PROFILE` manda um `MEDIDA` por quadro no stderr, com a
+        // quebra por etapa (intervalo, árvore, prepaint, texto, pump, resize — todos em ms). O
+        // valor é o **mínimo** de ms para o quadro ser impresso: `0` imprime todos (é o que o
+        // `tools/desempenho/quadro.sh` usa); sem número, o padrão é 5 (só o que passou do quadro).
+        if let Some(valor) = std::env::var_os("ARAPUA_PROFILE") {
+            let minimo = valor
+                .to_str()
+                .and_then(|texto| texto.parse::<f32>().ok())
+                .unwrap_or(5.0);
+            if ms > minimo {
+                eprintln!(
+                    "MEDIDA {ms:.2} {:.2} {prepaint:.2} {paint:.2} {:.2} {:.2}",
+                    self.t_render, self.t_pump, self.t_resize
+                );
+            }
         }
 
         if ms > LIMITE_MS && pode_registrar {
@@ -1139,24 +1153,34 @@ impl Root {
     fn pump_terminals(&mut self, cx: &mut Context<Self>) -> bool {
         let inicio = std::time::Instant::now();
         let mut eventos = Vec::new();
-        let mudou = self
-            .terminals
-            .iter_mut()
-            .map(|(tab, terminal)| {
-                let mudou = terminal.pump();
-                eventos.extend(
-                    terminal
-                        .take_eventos()
-                        .into_iter()
-                        .map(|evento| (*tab, evento)),
-                );
-                mudou
-            })
-            .fold(false, |changed, tick| changed | tick);
+        let mut mudaram = Vec::new();
+        for (tab, terminal) in &mut self.terminals {
+            if terminal.pump() {
+                mudaram.push(*tab);
+            }
+            eventos.extend(
+                terminal
+                    .take_eventos()
+                    .into_iter()
+                    .map(|evento| (*tab, evento)),
+            );
+        }
         self.t_pump = inicio.elapsed().as_secs_f32() * 1000.0;
 
+        // Todas as abas são drenadas (a oculta precisa do estado dela), mas só a saída de uma aba
+        // à vista redesenha: aba oculta compilando repintava a janela 125 vezes por segundo sem
+        // nada mudar na tela.
+        let visivel = !mudaram.is_empty()
+            && self
+                .state
+                .layout
+                .panes()
+                .iter()
+                .filter_map(|pane| pane.selected)
+                .any(|selecionada| mudaram.contains(&selecionada.get()));
+
         // Saída de PTY é uso: é o que faz TUI (btop, pi) animar.
-        if mudou {
+        if visivel {
             self.last_activity = Some(std::time::Instant::now());
         }
 
@@ -1164,7 +1188,7 @@ impl Root {
             self.sinal(TabId::from_raw(tab), evento, cx);
         }
 
-        mudou
+        visivel
     }
 
     /// Traduz o que o scanner viu num `Event` — o mesmo caminho para aba viva e aba dormente.
@@ -4314,8 +4338,12 @@ impl Render for Root {
         let inicio_render = std::time::Instant::now();
         self.measure_frame();
         // A célula é medida na fonte real: é ela que define colunas da PTY, desenho, mouse e
-        // seleção. Uma medição por quadro (cacheada pelo `TextSystem`).
-        self.cell = cell_metrics(window, self.font_size);
+        // seleção. A métrica só muda com o tamanho da fonte — medir a cada quadro custava o
+        // `resolve_font` (hash da família e dos fallbacks) e o `advance` sem necessidade.
+        if self.cell_font_size != Some(self.font_size) {
+            self.cell = cell_metrics(window, self.font_size);
+            self.cell_font_size = Some(self.font_size);
+        }
         self.appearance = window.appearance();
 
         // Voltou o foco: os agentes podem ter morrido enquanto a janela estava atrás.
@@ -4341,6 +4369,7 @@ impl Render for Root {
             self.images
                 .borrow_mut()
                 .podar(|aba| vivas.contains(&aba), window);
+            self.desenhos.borrow_mut().podar(|aba| vivas.contains(&aba));
         }
 
         if self.pedido_abrir_repositorio {
@@ -6501,7 +6530,7 @@ impl Root {
                 if cell.text.is_empty() {
                     trecho.push(' ');
                 } else {
-                    trecho.push_str(&cell.text);
+                    cell.text.push_to(&mut trecho);
                 }
             }
             text.push_str(trecho.trim_end());
@@ -6641,6 +6670,7 @@ impl Root {
                 let focused = self.state.focused == Some(pane.id);
                 let blink_on = self.blink_on;
                 let images = self.images.clone();
+                let desenhos = self.desenhos.clone();
                 let tab_id = tab.get();
                 let selection =
                     self.selection
@@ -6665,6 +6695,7 @@ impl Root {
                             blink_on,
                             selection,
                             images,
+                            desenhos,
                             tab_id,
                         )
                         .into_any_element(),

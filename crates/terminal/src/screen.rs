@@ -121,11 +121,76 @@ pub enum CellWidth {
     Spacer,
 }
 
+/// Texto de uma célula.
+///
+/// A grade é monoespaçada: quase toda célula tem exatamente um caractere. Guardar um `String` por
+/// célula custava a alocação (e a liberação) por célula em todo quadro de tela cheia — era metade
+/// do custo de montar o snapshot. O caso comum fica sem alocação nenhuma.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Glyph {
+    /// Célula sem texto (fundo).
+    #[default]
+    Empty,
+    /// Um caractere só.
+    Char(char),
+    /// Aglomerado de grafemas: base + combinante, emoji com modificador.
+    Cluster(String),
+}
+
+impl Glyph {
+    /// A célula não tem texto.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    /// O caractere, quando a célula tem exatamente um.
+    #[must_use]
+    pub fn single(&self) -> Option<char> {
+        match self {
+            Self::Char(c) => Some(*c),
+            _ => None,
+        }
+    }
+
+    /// Tem mais de um grafema (o glifo precisa ocupar a célula sozinho).
+    #[must_use]
+    pub fn is_cluster(&self) -> bool {
+        matches!(self, Self::Cluster(_))
+    }
+
+    /// Anexa o texto da célula ao fim de `saida` (sem alocar no caso de um caractere).
+    pub fn push_to(&self, saida: &mut String) {
+        match self {
+            Self::Empty => {}
+            Self::Char(c) => saida.push(*c),
+            Self::Cluster(texto) => saida.push_str(texto),
+        }
+    }
+}
+
+impl From<&str> for Glyph {
+    fn from(texto: &str) -> Self {
+        let mut chars = texto.chars();
+        match (chars.next(), chars.next()) {
+            (None, _) => Self::Empty,
+            (Some(c), None) => Self::Char(c),
+            (Some(_), Some(_)) => Self::Cluster(texto.to_owned()),
+        }
+    }
+}
+
+impl From<char> for Glyph {
+    fn from(c: char) -> Self {
+        Self::Char(c)
+    }
+}
+
 /// Uma célula da grade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     /// Texto da célula (vazio em célula de fundo).
-    pub text: String,
+    pub text: Glyph,
     /// Largura reportada pelo emulador.
     pub width: CellWidth,
     /// Cor de frente, quando definida pela aplicação.
@@ -242,6 +307,12 @@ pub struct Screen {
     cell_height_px: u32,
     /// Linhas em cache; só as sujas são reconstruídas a cada snapshot.
     lines: Vec<Rc<Vec<Cell>>>,
+    /// Assinatura do conteúdo de cada linha do cache (`None` = ainda não calculada).
+    ///
+    /// O emulador marca como suja toda linha por onde o cursor passou, mesmo que o conteúdo seja
+    /// o do quadro anterior. Comparar a assinatura evita trocar o `Rc` de uma linha igual — e é a
+    /// troca do `Rc` que invalida o desenho pronto da UI (`Rc::ptr_eq`).
+    assinaturas: Vec<Option<u64>>,
     /// Quebra de linha (soft wrap) por linha do cache.
     wraps: Vec<bool>,
     /// Pixels das imagens do app, por `(id, geração)`. O emulador invalida a imagem a cada
@@ -310,6 +381,7 @@ impl Screen {
             cell_width_px: 0,
             cell_height_px: 0,
             lines: (0..rows).map(|_| Rc::new(Vec::new())).collect(),
+            assinaturas: vec![None; usize::from(rows)],
             wraps: vec![false; usize::from(rows)],
             imagens: HashMap::new(),
         })
@@ -510,6 +582,7 @@ impl Screen {
             self.images_it = images_it;
         }
         self.lines = (0..rows).map(|_| Rc::new(Vec::new())).collect();
+        self.assinaturas = vec![None; usize::from(rows)];
         self.wraps = vec![false; usize::from(rows)];
 
         true
@@ -607,6 +680,7 @@ impl Screen {
 
             if self.lines.len() != usize::from(rows) {
                 self.lines = (0..rows).map(|_| Rc::new(Vec::new())).collect();
+                self.assinaturas = vec![None; usize::from(rows)];
                 self.wraps = vec![false; usize::from(rows)];
             }
 
@@ -638,8 +712,20 @@ impl Screen {
             snapshot.clean().ok();
 
             for (y, line, wrapped) in dirty {
-                if let Some(slot) = self.lines.get_mut(y) {
-                    *slot = Rc::new(line);
+                // Linha igual à do quadro anterior (só o cursor passou por ela): o `Rc` fica, e
+                // com ele o desenho pronto que a UI guardou para essa linha.
+                let assinatura = assinatura_da_linha(&line);
+                let igual = self
+                    .assinaturas
+                    .get(y)
+                    .is_some_and(|antiga| *antiga == Some(assinatura));
+                if !igual {
+                    if let Some(slot) = self.lines.get_mut(y) {
+                        *slot = Rc::new(line);
+                    }
+                    if let Some(slot) = self.assinaturas.get_mut(y) {
+                        *slot = Some(assinatura);
+                    }
                 }
                 if let Some(slot) = self.wraps.get_mut(y) {
                     *slot = wrapped;
@@ -824,17 +910,93 @@ impl From<RgbColor> for Rgb {
     }
 }
 
+/// Assinatura do conteúdo de uma linha (FNV-1a sobre texto, cores e atributos).
+///
+/// Serve para não trocar o `Rc` de uma linha que o emulador marcou como suja mas cujo conteúdo é
+/// o mesmo do quadro anterior. Colisão aqui custaria um quadro com uma linha desatualizada; com
+/// 64 bits, é a mesma margem de qualquer cache por conteúdo.
+fn assinatura_da_linha(cells: &[Cell]) -> u64 {
+    const BASE: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIMO: u64 = 0x0000_0100_0000_01b3;
+
+    #[inline]
+    fn misturar(h: u64, valor: u64) -> u64 {
+        (h ^ valor).wrapping_mul(PRIMO)
+    }
+
+    /// Cor como u64 (`0` = sem cor, senão `1 + hex`).
+    #[inline]
+    fn cor(valor: Option<Rgb>) -> u64 {
+        valor.map_or(0, |rgb| 1 + u64::from(rgb.hex()))
+    }
+
+    /// Atributos como máscara de bits.
+    #[inline]
+    fn atributos(a: Attributes) -> u64 {
+        let mut bits = u64::from(a.bold)
+            | u64::from(a.italic) << 1
+            | u64::from(a.faint) << 2
+            | u64::from(a.blink) << 3
+            | u64::from(a.inverse) << 4
+            | u64::from(a.invisible) << 5
+            | u64::from(a.strikethrough) << 6;
+        bits |= (a.underline as u64) << 7;
+        bits
+    }
+
+    let mut h = misturar(BASE, cells.len() as u64);
+    for cell in cells {
+        match &cell.text {
+            Glyph::Empty => h = misturar(h, 0),
+            Glyph::Char(c) => h = misturar(h, 1 + *c as u64),
+            Glyph::Cluster(texto) => {
+                h = misturar(h, 2);
+                for byte in texto.bytes() {
+                    h = misturar(h, 3 + u64::from(byte));
+                }
+            }
+        }
+        h = misturar(h, cell.width as u64);
+        h = misturar(h, cor(cell.fg));
+        h = misturar(h, cor(cell.bg));
+        h = misturar(h, atributos(cell.attrs));
+    }
+    h
+}
+
+/// Texto da célula, em `Glyph`.
+///
+/// O `String` de destino é reaproveitado entre células (é um `thread_local`): a extração do glifo
+/// escreve nele e só aloca quando a célula é um aglomerado de grafemas.
+fn glyph_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Glyph {
+    thread_local! {
+        static TEXTO: std::cell::RefCell<String> =
+            const { std::cell::RefCell::new(String::new()) };
+    }
+
+    TEXTO.with(|texto| {
+        let mut texto = texto.borrow_mut();
+        texto.clear();
+        cell.graphemes_utf8(&mut texto).ok();
+
+        let mut chars = texto.chars();
+        match chars.next() {
+            None => Glyph::Empty,
+            // Placeholder do kitty gráfico (`U+10EEEE` + diacríticos que dizem a linha e a coluna
+            // da imagem): quem desenha a imagem é o app, então o código do placeholder não pode
+            // virar glifo — sem isto a prévia da TUI vira uma parede de `@`.
+            Some('\u{10EEEE}') => Glyph::Empty,
+            Some(primeiro) if chars.next().is_none() => Glyph::Char(primeiro),
+            // Aglomerado: sai do buffer reaproveitado (o `take` deixa o `String` vazio para a
+            // próxima célula, sem alocar de novo).
+            Some(_) => Glyph::Cluster(std::mem::take(&mut *texto)),
+        }
+    })
+}
+
 /// Converte a célula do Ghostty no que a UI precisa.
 fn cell_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Cell {
-    let mut text = String::new();
-    cell.graphemes_utf8(&mut text).ok();
-
-    // Placeholder do kitty gráfico (`U+10EEEE` + diacríticos que dizem a linha e a coluna da
-    // imagem): quem desenha a imagem é o app, então o código do placeholder não pode virar
-    // glifo — sem isto a prévia da TUI vira uma parede de `@`.
-    if text.starts_with('\u{10EEEE}') {
-        text.clear();
-    }
+    let text = glyph_of(cell);
 
     let width = match cell.raw_cell().ok().and_then(|raw| raw.wide().ok()) {
         Some(CellWide::Wide) => CellWidth::Wide,
@@ -893,7 +1055,7 @@ mod tests {
                     if cell.text.is_empty() {
                         text.push(' ');
                     } else {
-                        text.push_str(&cell.text);
+                        cell.text.push_to(&mut text);
                     }
                 }
                 text.trim_end().to_owned()
@@ -952,7 +1114,7 @@ mod tests {
         assert!(!grid.images.is_empty(), "nenhuma imagem: {grid:?}");
         assert_eq!(grid.images[0].id, 1);
         // O placeholder não pode virar glifo: era isso que saía como parede de `@`.
-        assert_eq!(grid.lines[0][0].text, "");
+        assert_eq!(grid.lines[0][0].text, Glyph::Empty);
     }
 
     #[test]
@@ -969,6 +1131,103 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_reaproveita_a_linha_que_nao_mudou() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.feed(b"aaa\r\nbbb\r\nccc");
+        let antes = screen.grid();
+
+        // Escrever na primeira linha suja a linha do cursor também; só a linha que mudou de
+        // conteúdo pode ganhar um `Rc` novo (é o que a UI usa para não redesenhar a linha).
+        screen.feed(b"\x1b[1;1H\x1b[0mX");
+        let depois = screen.grid();
+
+        assert!(
+            !Rc::ptr_eq(&antes.lines[0], &depois.lines[0]),
+            "linha 0 mudou"
+        );
+        for y in 1..4 {
+            assert!(
+                Rc::ptr_eq(&antes.lines[y], &depois.lines[y]),
+                "linha {y} não mudou"
+            );
+        }
+    }
+
+    #[test]
+    fn assinatura_acompanha_texto_cor_e_atributo() {
+        let celula = |texto: Glyph, attrs: Attributes| Cell {
+            text: texto,
+            width: CellWidth::Narrow,
+            fg: None,
+            bg: None,
+            attrs,
+        };
+        let base = assinatura_da_linha(&[celula(Glyph::Char('a'), Attributes::default())]);
+
+        assert_eq!(
+            base,
+            assinatura_da_linha(&[celula(Glyph::Char('a'), Attributes::default())])
+        );
+        assert_ne!(
+            base,
+            assinatura_da_linha(&[celula(Glyph::Char('b'), Attributes::default())])
+        );
+        assert_ne!(
+            base,
+            assinatura_da_linha(&[celula(
+                Glyph::Char('a'),
+                Attributes {
+                    bold: true,
+                    ..Attributes::default()
+                }
+            )])
+        );
+        assert_ne!(
+            base,
+            assinatura_da_linha(&[
+                celula(Glyph::Char('a'), Attributes::default()),
+                celula(Glyph::Empty, Attributes::default())
+            ])
+        );
+    }
+
+    #[test]
+    fn celula_ascii_vira_caractere_e_combinante_vira_aglomerado() {
+        let mut screen = Screen::new(20, 2).expect("tela");
+        screen.feed("e\u{0301}b".as_bytes());
+
+        let grid = screen.grid();
+
+        // Base + combinante é um glifo só: precisa ocupar a célula sozinho no desenho.
+        assert_eq!(
+            grid.lines[0][0].text,
+            Glyph::Cluster("e\u{0301}".to_owned())
+        );
+        assert!(grid.lines[0][0].text.is_cluster());
+        assert_eq!(grid.lines[0][0].text.single(), None);
+        // Uma letra só fica sem alocação nenhuma.
+        assert_eq!(grid.lines[0][1].text.single(), Some('b'));
+        assert_eq!(grid.lines[0][2].text, Glyph::Empty);
+    }
+
+    #[test]
+    fn glyph_guarda_um_caractere_por_vez_e_anexa_o_texto() {
+        let mut saida = String::new();
+        for glyph in [
+            Glyph::from('a'),
+            Glyph::from("xy"),
+            Glyph::from(""),
+            Glyph::from("z"),
+        ] {
+            glyph.push_to(&mut saida);
+        }
+
+        assert_eq!(saida, "axyz");
+        assert_eq!(Glyph::from("").single(), None);
+        assert!(!Glyph::from("x").is_empty());
+    }
+
+    #[test]
     fn cores_e_negrito_chegam_na_celula() {
         let mut screen = Screen::new(20, 2).expect("tela");
         screen.feed(b"\x1b[31;1mX\x1b[0m");
@@ -976,7 +1235,7 @@ mod tests {
         let grid = screen.grid();
         let cell = &grid.lines[0][0];
 
-        assert_eq!(cell.text, "X");
+        assert_eq!(cell.text, Glyph::Char('X'));
         // Negrito não troca a cor: continua o vermelho da paleta xterm (o peso cresce).
         assert_eq!(
             cell.fg,
@@ -1065,7 +1324,7 @@ mod tests {
         // Cada ideograma vem numa célula larga seguida de um espaçador que não se desenha.
         assert_eq!(grid.lines[0][0].width, CellWidth::Wide);
         assert_eq!(grid.lines[0][1].width, CellWidth::Spacer);
-        assert_eq!(grid.lines[0][2].text, "本");
+        assert_eq!(grid.lines[0][2].text, Glyph::Char('本'));
         assert_eq!(grid.lines[0][3].width, CellWidth::Spacer);
     }
 
