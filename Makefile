@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check deps zmx fonte coverage coverage-check clean
+.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check bench quadro deps zmx fonte coverage coverage-check clean
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -114,6 +114,17 @@ test: ## roda os testes
 	$(CARGO) test --workspace
 
 check: fmt-check lint test ## fmt + clippy + testes (antes de commitar)
+
+# Desempenho: `bench` mede as crates de domínio sem display (roda no CI); `quadro` mede o quadro
+# real do app com uma TUI sintética e precisa de display (Wayland ou X11). Os números de
+# referência e o que cada teste cobre estão em `docs/desempenho.md`.
+bench: ## mede o caminho quente das crates de domínio (release, sem display)
+	$(CARGO) test --release -p terminal -p sessions -p core-state -p persistence \
+		--test desempenho -- --ignored --nocapture
+
+QUADRO_ARGS ?= --cenario 3
+quadro: build ## mede o quadro do app com TUI sintética (QUADRO_ARGS="--cenario 1..4")
+	./tools/desempenho/quadro.sh $(QUADRO_ARGS)
 
 # zmx: sessões persistentes (specs/001-arapua/fase-4-plano.md §2). Release publicado, com
 # sha256 conferido; compilar da fonte puxaria o ghostty por git para chegar no mesmo binário.

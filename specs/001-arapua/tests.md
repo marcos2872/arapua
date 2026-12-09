@@ -97,7 +97,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (65 testes, `crates/terminal/src/`)
+## terminal (69 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -111,6 +111,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Paleta 256/truecolor resolvida; default não inventado | `screen::tests::paleta_256_e_truecolor_chegam_resolvidas`, `screen::tests::cor_default_nao_e_inventada` |
 | Caractere largo ocupa 2 colunas e marca o espaçador | `screen::tests::caractere_largo_ocupa_duas_colunas`, `screen::tests::texto_ascii_e_sempre_estreito` |
 | Snapshot incremental não perde linha intacta | `screen::tests::trocar_uma_linha_nao_perde_as_outras` |
+| Snapshot reaproveita o `Rc` da linha que não mudou de conteúdo (é o que a UI usa para não redesenhar a linha) | `screen::tests::snapshot_reaproveita_a_linha_que_nao_mudou` |
+| Assinatura da linha acompanha texto, atributo e quantidade de células | `screen::tests::assinatura_acompanha_texto_cor_e_atributo` |
+| Célula com um caractere fica sem alocação; combinante vira aglomerado | `screen::tests::{celula_ascii_vira_caractere_e_combinante_vira_aglomerado, glyph_guarda_um_caractere_por_vez_e_anexa_o_texto}` |
 | Linha quebrada por largura é marcada (cópia sem `\n` falso) | `screen::tests::linha_quebrada_por_largura_e_marcada` |
 | Scroll no histórico e volta ao fim | `screen::tests::scroll_sobe_no_historico_e_volta_ao_fim` |
 | Cursor acompanha o texto | `screen::tests::cursor_anda_com_o_texto` |
@@ -149,7 +152,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 100 testes)
+## arapua (binário, 101 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -169,6 +172,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Shift devolve o mouse para a seleção local | `app::tests::shift_devolve_o_mouse_para_a_selecao_local` |
 | Grade nunca zera nem estoura; arredonda para baixo | `app::tests::grid_size_nunca_zera_nem_estoura`, `app::tests::grid_size_arredonda_para_baixo` |
 | SGR 2 (dim) mistura as cores | `ui::terminal_view::tests::blend_do_dim_fica_no_meio`, `ui::terminal_view::tests::mistura_zero_mantem_a_cor` |
+| Cache do desenho da linha: só remonta quando a linha, a seleção, o cursor ou a fase de pisca mudam | `ui::terminal_view::tests::cache_da_linha_so_remonta_o_que_mudou` |
 | Configuração: ida e volta do JSON, arquivo parcial, lixo, chave desconhecida | `settings::tests::json_ida_e_volta`, `settings::tests::arquivo_parcial_usa_default_no_que_falta`, `settings::tests::lixo_nao_derruba_o_app`, `settings::tests::valor_desconhecido_cai_no_default_da_chave` |
 | `cwd` e `retomada` da aba vêm do `state.json` (o que sobrevive a um reboot) | `estado::tests::cwd_e_retomada_da_aba_vem_do_arquivo` |
 | Caminho com aspas sobrevive; fonte limitada ao intervalo | `settings::tests::caminho_com_aspas_sobrevive`, `settings::tests::fonte_e_limitada_ao_intervalo` |
@@ -269,6 +273,23 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | CLI: quem não responde estoura o orçamento; pedido serializado volta igual | `cli::tests::{quem_nao_responde_estoura_o_orcamento, pedido_serializado_no_fio_volta_como_acao}` |
 | Política: matriz 3 × 2 (política × origem) só para ação sensível | `politica::tests::politica_e_origem_decidem_a_confirmacao` |
 | Política: ação comum nunca pergunta; só apagar worktree é sensível; nome ida e volta | `politica::tests::{acao_comum_nunca_espera_confirmacao, so_apagar_worktree_e_sensivel, nome_da_politica_ida_e_volta}` |
+
+## Desempenho (`#[ignore]`, `make bench` e `make quadro`)
+
+Bancadas de medição, não de correção: `#[ignore]` para não entrarem no `make test`, e sempre em
+`release` (em `dev` o número não significa nada). Referência e o que cada etapa significa em
+`docs/desempenho.md`.
+
+| Funcionalidade | Teste |
+|---|---|
+| Parse do emulador + snapshot de um quadro de 200×50 sujo (pior caso do desenho) | `terminal::tests::desempenho::feed_e_snapshot_de_quadro_cheio` |
+| Só o parse do emulador, em MB/s | `terminal::tests::desempenho::feed_sem_snapshot` |
+| Snapshot sem linha suja (quadro de pisca de cursor) | `terminal::tests::desempenho::snapshot_sem_mudanca_e_barato` |
+| Segunda passada do stream: varredura de OSC em MB/s | `sessions::tests::desempenho::scanner_de_osc` |
+| Gravação e leitura do `state.json` de 20 worktrees × 8 abas | `persistence::tests::desempenho::state_json_ida_e_volta` |
+| `update` do caminho de cada prompt (título e diretório) | `core-state::tests::desempenho::update_do_caminho_de_prompt` |
+| `update` de troca de worktree | `core-state::tests::desempenho::update_troca_de_worktree` |
+| Quadro real do app com TUI sintética (p50/p90/p99 por etapa) | `make quadro` (`tools/desempenho/quadro.sh`) |
 
 ## Sem teste (depende de janela/entrada — validado à mão por screenshot)
 

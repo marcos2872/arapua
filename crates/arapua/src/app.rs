@@ -1004,13 +1004,21 @@ impl Root {
             .last_slow_log
             .is_none_or(|ultimo| agora.duration_since(ultimo) >= Duration::from_millis(1000));
 
-        // Medição sem screenshot: `ARAPUA_PROFILE=1` manda cada quadro no stderr, com a quebra
-        // por etapa (intervalo, árvore, prepaint, texto, pump, resize — todos em ms).
-        if std::env::var_os("ARAPUA_PROFILE").is_some() && ms > 5.0 {
-            eprintln!(
-                "MEDIDA {ms:.2} {:.2} {prepaint:.2} {paint:.2} {:.2} {:.2}",
-                self.t_render, self.t_pump, self.t_resize
-            );
+        // Medição sem screenshot: `ARAPUA_PROFILE` manda um `MEDIDA` por quadro no stderr, com a
+        // quebra por etapa (intervalo, árvore, prepaint, texto, pump, resize — todos em ms). O
+        // valor é o **mínimo** de ms para o quadro ser impresso: `0` imprime todos (é o que o
+        // `tools/desempenho/quadro.sh` usa); sem número, o padrão é 5 (só o que passou do quadro).
+        if let Some(valor) = std::env::var_os("ARAPUA_PROFILE") {
+            let minimo = valor
+                .to_str()
+                .and_then(|texto| texto.parse::<f32>().ok())
+                .unwrap_or(5.0);
+            if ms > minimo {
+                eprintln!(
+                    "MEDIDA {ms:.2} {:.2} {prepaint:.2} {paint:.2} {:.2} {:.2}",
+                    self.t_render, self.t_pump, self.t_resize
+                );
+            }
         }
 
         if ms > LIMITE_MS && pode_registrar {
