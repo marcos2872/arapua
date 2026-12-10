@@ -11,13 +11,17 @@ use gpui::{
 use crate::theme::{self, Palette};
 use crate::ui::{
     icon::{IconName, icon},
-    kit::{list, section},
+    kit::{
+        button::{Button, Variante},
+        section,
+    },
 };
 
 /// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
 pub fn sidebar(
     palette: &Palette,
     width: f32,
+    mostrar_adicionar: bool,
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     sections: impl IntoIterator<Item = impl IntoElement>,
 ) -> impl IntoElement {
@@ -47,12 +51,15 @@ pub fn sidebar(
                         .text_color(rgb(palette.text_muted))
                         .child("worktrees"),
                 )
-                .child(crate::ui::kit::icon_button::icon_button(
-                    palette,
-                    "sidebar-add-repository",
-                    crate::ui::icon::IconName::Plus,
-                    on_add,
-                )),
+                .children(mostrar_adicionar.then(|| {
+                    crate::ui::kit::icon_button::icon_button_with_hint(
+                        palette,
+                        "sidebar-add-repository",
+                        crate::ui::icon::IconName::Plus,
+                        "Adicionar repositório",
+                        on_add,
+                    )
+                })),
         )
         .child(
             div()
@@ -155,9 +162,41 @@ pub fn bucket_label(palette: &Palette, text: impl Into<SharedString>) -> impl In
         .child(section::rotulo(palette, text))
 }
 
-/// Estado vazio da sidebar.
-pub fn empty_state(palette: &Palette, message: impl Into<SharedString>) -> impl IntoElement {
-    list::vazio(palette, message)
+/// Estado sem repositórios, com a ação para começar.
+pub fn empty_state(
+    palette: &Palette,
+    on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(theme::SPACE_S))
+        .px(px(theme::SPACE_S))
+        .py(px(theme::SPACE_M))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(palette.text))
+                .child("Nenhum repositório aberto"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child("Adicione um repositório para começar."),
+        )
+        .child(
+            Button::new(
+                palette,
+                "sidebar-add-first-repository",
+                "Adicionar repositório",
+                Variante::Primary,
+            )
+            .leading(IconName::Plus)
+            .on_click(on_add)
+            .render(),
+        )
 }
 
 /// Linhas de um projeto, indentadas sob o cabeçalho com uma guia vertical.

@@ -25,7 +25,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
     Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, relative, rgb, size,
+    WindowDecorations, WindowOptions, div, px, relative, rgb, rgba, size,
 };
 
 mod controle;
@@ -50,7 +50,7 @@ use crate::{
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
-        kit::icon_button::{icon_button, icon_button_with_hint},
+        kit::icon_button::icon_button_with_hint,
         menu::{
             ContaAction, ContaNoMenu, LinhaAction, MenuAction, RepoAction, ScriptMenuAction,
             ScriptNoMenu, TerminalAction, menu, menu_da_linha, menu_de_contas, menu_de_scripts,
@@ -4549,7 +4549,14 @@ impl Root {
             .map(|repo| repo.worktrees.len())
             .sum::<usize>();
 
-        format!("em desenvolvimento · {panes} painel(is) · {worktrees} worktree(s)").into()
+        let painel = if panes == 1 { "painel" } else { "painéis" };
+        let worktree = if worktrees == 1 {
+            "worktree"
+        } else {
+            "worktrees"
+        };
+
+        format!("{panes} {painel} · {worktrees} {worktree}").into()
     }
 
     /// Texto de fps da barra de status (vazio quando a opção está desligada ou sem mediana).
@@ -5667,7 +5674,7 @@ impl Root {
 
     fn content(&mut self, cx: &Context<Self>) -> impl IntoElement {
         let palette = *self.palette();
-        let mut row = div().flex().flex_row().flex_1().min_h(px(0.0));
+        let mut row = div().relative().flex().flex_row().flex_1().min_h(px(0.0));
 
         if self.sidebar_visible {
             row = row.child(self.sidebar_element(cx)).child(
@@ -5712,22 +5719,6 @@ impl Root {
                 .collect();
 
             let weak = cx.weak_entity();
-            row = row.child(
-                div()
-                    .flex_none()
-                    .w(px(theme::DIVIDER))
-                    .h_full()
-                    .bg(rgb(palette.border))
-                    .cursor_col_resize()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.inspector_drag = Some(event.position.x);
-                            cx.notify();
-                        }),
-                    ),
-            );
-
             let inspetor = inspector(
                 &palette,
                 self.inspector_width,
@@ -5769,6 +5760,10 @@ impl Root {
                                 .flatten();
                             root.dispatch(Event::MarcarNotificacoesLidas { worktree }, cx);
                         }
+                        InspectorAction::LimparFiltros => {
+                            root.inspector_filtro = Default::default();
+                            cx.notify();
+                        }
                         InspectorAction::Atualizar => {
                             root.resumo_due = Some(Instant::now());
                             root.carregar_resumo();
@@ -5779,7 +5774,71 @@ impl Root {
                     let _ = window;
                 },
             );
-            row = row.child(inspetor);
+
+            let largura_sidebar = if self.sidebar_visible {
+                self.sidebar_width + theme::DIVIDER
+            } else {
+                0.0
+            };
+            let largura_workspace = (self.ui_width - largura_sidebar).max(0.0);
+            let inspetor_sobreposto = largura_workspace
+                < theme::WORKSPACE_MIN_WIDTH + self.inspector_width + theme::DIVIDER;
+
+            if inspetor_sobreposto {
+                let largura = self
+                    .inspector_width
+                    .min(theme::INSPECTOR_OVERLAY_MAX_WIDTH)
+                    .min((self.ui_width * 0.8).max(theme::INSPECTOR_MIN_WIDTH))
+                    .max(theme::INSPECTOR_MIN_WIDTH);
+                row = row
+                    .child(
+                        div()
+                            .id("inspector-responsive-backdrop")
+                            .occlude()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .bg(rgba(theme::OVERLAY_SCRIM))
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.inspector = None;
+                                this.settings.inspector = InspectorPref::Nenhum;
+                                this.salvar_settings();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("inspector-responsive-panel")
+                            .occlude()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .h_full()
+                            .w(px(largura))
+                            .shadow_lg()
+                            .child(inspetor),
+                    );
+            } else {
+                row = row
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(theme::DIVIDER))
+                            .h_full()
+                            .bg(rgb(palette.border))
+                            .cursor_col_resize()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                                    this.inspector_drag = Some(event.position.x);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .child(inspetor);
+            }
         }
 
         row
@@ -5791,8 +5850,15 @@ impl Root {
         let mut sections: Vec<AnyElement> = Vec::new();
 
         if self.state.repositories.is_empty() {
-            sections
-                .push(sidebar::empty_state(&palette, "nenhuma worktree ainda").into_any_element());
+            sections.push(
+                sidebar::empty_state(
+                    &palette,
+                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.pick_repository(window, cx)
+                    }),
+                )
+                .into_any_element(),
+            );
         }
 
         // Seção `ativas`: o que pede você sobe para o topo, além de continuar na seção do
@@ -5823,10 +5889,11 @@ impl Root {
             let mut header_actions: Vec<AnyElement> = Vec::new();
 
             header_actions.push(
-                icon_button(
+                icon_button_with_hint(
                     &palette,
                     gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
                     IconName::Ellipsis,
+                    "Opções do repositório",
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_repo_menu(repo_id, window, cx);
                     }),
@@ -5836,12 +5903,13 @@ impl Root {
 
             if repository.kind == RepoKind::Git {
                 header_actions.push(
-                    icon_button(
+                    icon_button_with_hint(
                         &palette,
                         gpui::ElementId::Name(
                             format!("section-new-worktree-{}", repo_id.get()).into(),
                         ),
                         IconName::Plus,
+                        "Nova worktree",
                         cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
                     )
                     .into_any_element(),
@@ -5899,6 +5967,7 @@ impl Root {
         sidebar::sidebar(
             &palette,
             self.sidebar_width,
+            !self.state.repositories.is_empty(),
             cx.listener(|this, _: &ClickEvent, window, cx| this.pick_repository(window, cx)),
             sections,
         )
@@ -5992,10 +6061,11 @@ impl Root {
         // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`: três ícones
         // por linha faziam a lista de projetos virar uma grade de botões (`02` §2.3).
         actions.push(
-            icon_button(
+            icon_button_with_hint(
                 palette,
                 gpui::ElementId::Name(format!("worktree-menu-{chave}").into()),
                 IconName::Ellipsis,
+                "Opções da worktree",
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_linha_menu(id, window, cx);
                 }),

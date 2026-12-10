@@ -107,6 +107,10 @@ pub const INSPECTOR_WIDTH: f32 = 320.0;
 pub const INSPECTOR_MIN_WIDTH: f32 = 240.0;
 /// Maior largura aceita para o inspetor.
 pub const INSPECTOR_MAX_WIDTH: f32 = 720.0;
+/// Largura máxima do inspetor quando ele flutua sobre o workspace estreito.
+pub const INSPECTOR_OVERLAY_MAX_WIDTH: f32 = 420.0;
+/// Espaço mínimo para o terminal antes de o inspetor sair do fluxo horizontal.
+pub const WORKSPACE_MIN_WIDTH: f32 = 360.0;
 
 /// Largura do cartão da command palette.
 pub const PALETTE_WIDTH: f32 = 560.0;

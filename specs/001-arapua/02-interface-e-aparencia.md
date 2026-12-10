@@ -106,6 +106,9 @@ Regras para o porte:
    linha de aviso, não removível; o card inferior carrega o remédio.
 6. **Placeholder** (lista vazia).
 
+Quando não há repositórios, o placeholder oferece **Adicionar repositório** como ação principal e
+ocupa o lugar do `+` do cabeçalho; com projetos na lista, o `+` volta ao cabeçalho e tem tooltip.
+
 A seção 1 pode ser desligada (`Group Pinned Rows` no menu View); desligada, as linhas
 fixadas permanecem na seção do seu repositório. **Não existe seção "ativas"**: a linha
 nunca é duplicada, e o que precisa de você aparece na própria linha (marca do agente,
@@ -307,6 +310,11 @@ Três painéis mutuamente exclusivos.
 > conflitos, relendo numa thread a cada 3 s com o painel aberto. O de notificações tem os filtros
 > (`este worktree`, `não lidas`), marcar lida/remover por linha e "marcar todas".
 
+Quando a largura restante não comporta o inspetor, sua largura atual e uma área de terminal de
+360 px, ele abre como painel sobreposto à direita. O fundo escurecido fecha o painel ao receber
+clique; o botão `×` também fecha. O inspetor volta à coluna normal quando há espaço suficiente.
+Nesse modo, sua largura visual é limitada a 420 px e a 80% da janela, sem alterar a largura salva.
+
 ### 4.1 Git / Pull request
 
 - Header: `Pull Request` (ou `Merge Request`) + link "Open in Browser ↗".
@@ -426,6 +434,9 @@ Implementado como **tela cheia dentro da janela** (`Ctrl+,` ou menu ☰ → Conf
 janela separada: header com voltar, conteúdo na coluna da esquerda e a **navegação das seções à
 direita** (escolha do projeto). Cada linha é `rótulo | controle`, com a dica curta embaixo, e
 mostra de 1 em 1 as seções.
+
+A navegação agrupa as seções existentes sob **Preferências**, **Automação** e **Desenvolvimento**;
+os grupos organizam a lista sem ocultar opções.
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
