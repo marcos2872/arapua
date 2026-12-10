@@ -388,8 +388,9 @@ e arrasta o divisor sozinho — juntos medem o pior caso de redimensionamento se
 
 ### 7.2 Barra de status
 
-Uma linha de 24 px no rodapé: mensagem à esquerda (erro em primeiro lugar, senão o resumo
-`em desenvolvimento · N painel(is) · N worktree(s)`) e, **quando `dev → mostrar fps` está ligado**,
+Uma linha de 24 px no rodapé: mensagem à esquerda (erro em primeiro lugar, depois a confirmação
+temporária de criar/remover worktree por 4 s, senão o resumo `N painel(is) · N worktree(s)`) e,
+**quando `dev → mostrar fps` está ligado**,
 `64 fps · 15.5 ms` à direita, na cor do estado (verde ≥ 55 fps, âmbar ≥ 30, vermelho abaixo).
 
 ### 8.1 Regra de cor

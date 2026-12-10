@@ -271,6 +271,8 @@ pub struct Root {
     /// Worktree recém-criada cujo `setup` ainda não rodou, e o prazo para esperar a lista de
     /// scripts chegar.
     setup_pendente: Option<(PathBuf, Instant)>,
+    /// Confirmação temporária na barra de status (mensagem e prazo).
+    status_sucesso: Option<(String, Instant)>,
     /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
     /// 3 s: rodá-lo aqui derrubaria um quadro).
     resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
@@ -642,6 +644,7 @@ impl Root {
             pedido_abrir_repositorio: false,
             pedido_menu_de_scripts: false,
             setup_pendente: None,
+            status_sucesso: None,
             resumo_thread: None,
             contas_gh: Vec::new(),
             sessoes_gh: HashMap::new(),
@@ -2408,7 +2411,13 @@ impl Root {
                 }
 
                 match git_repo::create_worktree(&root, &path, &branch, &base) {
-                    Ok(()) => vec![Event::ReloadWorktrees],
+                    Ok(()) => {
+                        self.status_sucesso = Some((
+                            format!("worktree {branch} criada"),
+                            Instant::now() + Duration::from_secs(4),
+                        ));
+                        vec![Event::ReloadWorktrees]
+                    }
                     Err(error) => vec![Event::WorktreeCreateFailed {
                         repository,
                         message: error.to_string(),
@@ -2457,7 +2466,17 @@ impl Root {
             }
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
-                    Ok(()) => vec![Event::ReloadWorktrees],
+                    Ok(()) => {
+                        let nome = path
+                            .file_name()
+                            .and_then(|nome| nome.to_str())
+                            .unwrap_or("worktree");
+                        self.status_sucesso = Some((
+                            format!("worktree {nome} removida"),
+                            Instant::now() + Duration::from_secs(4),
+                        ));
+                        vec![Event::ReloadWorktrees]
+                    }
                     Err(error) => vec![Event::WorktreeDeleteFailed(error.to_string())],
                 }
             }
@@ -4544,6 +4563,11 @@ impl Root {
     fn status_line(&self) -> SharedString {
         if let Some(error) = &self.state.last_error {
             return format!("erro: {error}").into();
+        }
+        if let Some((mensagem, ate)) = &self.status_sucesso
+            && Instant::now() < *ate
+        {
+            return mensagem.clone().into();
         }
 
         let panes = self.state.layout.panes().len();
