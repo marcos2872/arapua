@@ -4456,27 +4456,31 @@ impl Render for Root {
             },
             None => RunButtonState::Criar,
         };
-        props.actions = Some(
-            run_button(
-                &palette,
-                run_state,
-                true,
-                {
-                    let weak = cx.weak_entity();
-                    move |_, _, cx| {
-                        weak.update(cx, |root, cx| root.rodar_primario(cx)).ok();
-                    }
-                },
-                {
-                    let weak = cx.weak_entity();
-                    move |_, _, cx| {
-                        weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
-                            .ok();
-                    }
-                },
-            )
-            .into_any_element(),
-        );
+        // Sem projeto aberto não há escopo para rodar nada: o botão ficaria mentindo no empty
+        // state, onde a ação única é adicionar repositório.
+        if self.repo_selecionado().is_some() {
+            props.actions = Some(
+                run_button(
+                    &palette,
+                    run_state,
+                    true,
+                    {
+                        let weak = cx.weak_entity();
+                        move |_, _, cx| {
+                            weak.update(cx, |root, cx| root.rodar_primario(cx)).ok();
+                        }
+                    },
+                    {
+                        let weak = cx.weak_entity();
+                        move |_, _, cx| {
+                            weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
+                                .ok();
+                        }
+                    },
+                )
+                .into_any_element(),
+            );
+        }
 
         let overlay_element = self.overlay_element(window, cx);
 
@@ -5878,30 +5882,36 @@ impl Root {
             let mut header_actions: Vec<AnyElement> = Vec::new();
 
             header_actions.push(
-                icon_button_with_hint(
-                    &palette,
-                    gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
-                    IconName::Ellipsis,
-                    "Opções do repositório",
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_repo_menu(repo_id, window, cx);
-                    }),
-                )
-                .into_any_element(),
+                div()
+                    .invisible()
+                    .group_hover("section-header", |style| style.visible())
+                    .child(icon_button_with_hint(
+                        &palette,
+                        gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
+                        IconName::Ellipsis,
+                        "Opções do repositório",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_repo_menu(repo_id, window, cx);
+                        }),
+                    ))
+                    .into_any_element(),
             );
 
             if repository.kind == RepoKind::Git {
                 header_actions.push(
-                    icon_button_with_hint(
-                        &palette,
-                        gpui::ElementId::Name(
-                            format!("section-new-worktree-{}", repo_id.get()).into(),
-                        ),
-                        IconName::Plus,
-                        "Nova worktree",
-                        cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
-                    )
-                    .into_any_element(),
+                    div()
+                        .invisible()
+                        .group_hover("section-header", |style| style.visible())
+                        .child(icon_button_with_hint(
+                            &palette,
+                            gpui::ElementId::Name(
+                                format!("section-new-worktree-{}", repo_id.get()).into(),
+                            ),
+                            IconName::Plus,
+                            "Nova worktree",
+                            cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
+                        ))
+                        .into_any_element(),
                 );
             }
 
@@ -6031,10 +6041,16 @@ impl Root {
             );
         }
 
-        // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`: três ícones
-        // por linha faziam a lista de projetos virar uma grade de botões (`02` §2.3).
+        // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`, que só
+        // aparece com o mouse na linha ou nela selecionada (`02` §2.3).
+        let mut menu = div()
+            .invisible()
+            .group_hover("worktree-row", |style| style.visible());
+        if selected {
+            menu = menu.visible();
+        }
         actions.push(
-            icon_button_with_hint(
+            menu.child(icon_button_with_hint(
                 palette,
                 gpui::ElementId::Name(format!("worktree-menu-{chave}").into()),
                 IconName::Ellipsis,
@@ -6042,7 +6058,7 @@ impl Root {
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_linha_menu(id, window, cx);
                 }),
-            )
+            ))
             .into_any_element(),
         );
 

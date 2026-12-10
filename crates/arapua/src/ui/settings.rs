@@ -405,25 +405,25 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     }
                 };
 
-                let control = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(choice(
-                        palette,
-                        format!("atalho-{}", shortcut.name()),
-                        chord,
-                        capturing,
-                        edit,
-                    ))
-                    .child(choice(
+                let mut control = div().flex().flex_row().items_center().gap_1().child(choice(
+                    palette,
+                    format!("atalho-{}", shortcut.name()),
+                    chord,
+                    capturing,
+                    edit,
+                ));
+
+                // Só oferece reset quando há algo para desfazer: 23 chips "padrão" na tela
+                // competiam com os próprios atalhos.
+                if props.shortcuts.chord(shortcut) != shortcut.default_chord() {
+                    control = control.child(choice(
                         palette,
                         format!("atalho-padrao-{}", shortcut.name()),
                         "padrão",
                         false,
                         reset,
                     ));
+                }
 
                 column = column.child(row(
                     palette,
