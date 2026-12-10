@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (135 testes, `crates/core-state/src/`)
+## core-state (136 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -82,6 +82,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Marcar uma notificação como lida (linha do inspetor) | `event::tests::marcar_notificacao_lida_marca_uma_so` |
 | Id do script vem do nome (sem acento, sem espaço, teto de 32) e colisão ganha sufixo | `script::tests::{id_vem_do_nome_sem_acento_e_sem_espaco, id_repetido_ganha_sufixo}` |
 | Script novo do modal: id derivado, comando vazio recusado, nome vazio vira o id | `script::tests::novo_confere_nome_e_comando` |
+| Rótulo de rodar não repete o verbo quando o nome do script já começa com ele | `script::tests::rotulo_de_rodar_nao_repete_o_verbo` |
 
 ## git-repo (14 testes, `crates/git-repo/src/`)
 

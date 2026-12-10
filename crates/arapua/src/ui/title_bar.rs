@@ -137,20 +137,21 @@ pub fn title_bar(
             div()
                 .text_sm()
                 .text_color(rgb(palette.text))
-                .child(props.app_name),
+                .child(props.app_name.clone()),
         );
 
     if let Some(context) = props.context {
-        bar = bar.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
+        let contexto = div().flex().flex_row().items_center().gap_1();
+        // Na worktree principal o nome do projeto já está à esquerda: repeti-lo só ocupa a
+        // barra com a mesma palavra duas vezes.
+        let contexto = if context.worktree == props.app_name {
+            contexto
+        } else {
+            contexto
                 .child(chip(palette, IconName::Worktree, context.worktree))
                 .child(separador(palette))
-                .child(chip(palette, IconName::Branch, context.branch)),
-        );
+        };
+        bar = bar.child(contexto.child(chip(palette, IconName::Branch, context.branch)));
     }
 
     bar = bar.child(div().flex_1());

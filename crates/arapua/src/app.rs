@@ -9,6 +9,7 @@ use core_state::{
     Restauracao, State, Tab, TabId, Worktree, WorktreeEntry, WorktreeId,
     agente::{self, Presenca, Sinal},
     notificacoes::Fonte,
+    script::rotulo_rodar,
     update,
 };
 use std::{
@@ -3850,7 +3851,7 @@ impl Root {
             let script = &efetivo.script;
             itens.push(item(
                 format!("script-{}", script.id),
-                format!("rodar {}", script.nome),
+                rotulo_rodar(&script.nome),
                 None,
                 None,
                 Categoria::Script,

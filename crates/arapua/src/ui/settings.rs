@@ -519,6 +519,8 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "caminho padrão",
                 field(
                     palette,
+                    "settings-path",
+                    "vazio = home",
                     props.default_path,
                     props.editing_path,
                     props.cursor,
@@ -575,6 +577,8 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .child(escolha)
                     .child(field(
                         palette,
+                        "settings-manager",
+                        "ex.: superfile, yazi",
                         props.file_manager,
                         props.editing_manager,
                         props.cursor,
@@ -1500,13 +1504,15 @@ fn stepper(
 /// Campo de texto do caminho: mono, com borda de destaque quando em edição.
 fn field(
     palette: &Palette,
+    id: &'static str,
+    placeholder: &str,
     value: &str,
     editing: bool,
     cursor: bool,
     caret: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let mut campo = CampoDoKit::new(value, "vazio = home")
+    let mut campo = CampoDoKit::new(value, placeholder)
         .mono()
         .largura(360.0)
         .fundo(palette.surface);
@@ -1515,7 +1521,7 @@ fn field(
         campo = campo.caret(caret, cursor);
     }
 
-    kit_field(palette, "settings-path", campo, on_click)
+    kit_field(palette, id, campo, on_click)
 }
 
 #[cfg(test)]

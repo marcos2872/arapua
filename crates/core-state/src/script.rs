@@ -276,6 +276,16 @@ pub fn principal(efetivos: &[Efetivo]) -> Option<&Efetivo> {
         .find(|efetivo| efetivo.script.tipo == TipoScript::Run)
 }
 
+/// Rótulo da ação de rodar: não repete o verbo quando o nome do script já começa com ele.
+#[must_use]
+pub fn rotulo_rodar(nome: &str) -> String {
+    if nome.to_lowercase().starts_with("rodar") {
+        nome.to_owned()
+    } else {
+        format!("rodar {nome}")
+    }
+}
+
 /// Script de preparação, rodado ao criar a worktree.
 #[must_use]
 pub fn setup(efetivos: &[Efetivo]) -> Option<&Efetivo> {
@@ -420,6 +430,13 @@ mod tests {
             novo("", "echo oi", TipoScript::Run, &[]).map(|novo| novo.nome),
             Ok("comando".to_owned())
         );
+    }
+
+    #[test]
+    fn rotulo_de_rodar_nao_repete_o_verbo() {
+        assert_eq!(rotulo_rodar("testes"), "rodar testes");
+        assert_eq!(rotulo_rodar("rodar"), "rodar");
+        assert_eq!(rotulo_rodar("Rodar tudo"), "Rodar tudo");
     }
 
     #[test]

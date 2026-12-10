@@ -469,11 +469,16 @@ fn git_elemento(
             );
         }
         if git.nao_rastreados > 0 {
+            let rotulo = if git.nao_rastreados == 1 {
+                "1 arquivo não rastreado".to_owned()
+            } else {
+                format!("{} arquivos não rastreados", git.nao_rastreados)
+            };
             linhas.push(
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child(format!("{} não rastreado(s)", git.nao_rastreados))
+                    .child(rotulo)
                     .into_any_element(),
             );
         }

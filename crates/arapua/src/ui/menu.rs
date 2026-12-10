@@ -10,6 +10,8 @@ use gpui::{
     Window, div, px, rgb,
 };
 
+use core_state::script::rotulo_rodar;
+
 use crate::{
     keymap::{self, Shortcut, Shortcuts},
     theme::{self, Palette},
@@ -602,7 +604,7 @@ pub fn menu_de_scripts(
                     ScriptMenuAction::Parar(aba),
                 ),
                 None => (
-                    format!("rodar {}", script.nome),
+                    rotulo_rodar(&script.nome),
                     ScriptMenuAction::Rodar(script.id.clone()),
                 ),
             };
