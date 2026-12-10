@@ -14,7 +14,7 @@ use crate::{
     ui::{
         icon::{IconName, icon},
         kit::chip::{chip, separador},
-        kit::icon_button::icon_button,
+        kit::icon_button::icon_button_with_hint,
         tooltip,
     },
 };
@@ -126,10 +126,11 @@ pub fn title_bar(
                 window.start_window_move();
             }
         })
-        .child(icon_button(
+        .child(icon_button_with_hint(
             palette,
             "title-bar-menu",
             IconName::Menu,
+            "Menu principal",
             on_menu_click,
         ))
         .child(
@@ -162,22 +163,29 @@ pub fn title_bar(
         bar = bar.child(actions);
     }
 
-    bar.child(icon_button(
+    bar.child(icon_button_with_hint(
         palette,
         "title-bar-minimize",
         IconName::Minimize,
+        "Minimizar janela",
         |_, window, _| window.minimize_window(),
     ))
-    .child(icon_button(
+    .child(icon_button_with_hint(
         palette,
         "title-bar-maximize",
         maximize_icon,
+        if props.maximized {
+            "Restaurar janela"
+        } else {
+            "Maximizar janela"
+        },
         |_, window, _| window.zoom_window(),
     ))
-    .child(icon_button(
+    .child(icon_button_with_hint(
         palette,
         "title-bar-close",
         IconName::Close,
+        "Fechar janela",
         |_, window, _| window.remove_window(),
     ))
 }

@@ -81,6 +81,9 @@ no título da janela.
    linha de aviso, não removível; o card inferior carrega o remédio.
 6. **Placeholder** (lista vazia).
 
+Quando não há repositórios, o placeholder oferece **Adicionar repositório** como ação principal e
+ocupa o lugar do `+` do cabeçalho; com projetos na lista, o `+` volta ao cabeçalho e tem tooltip.
+
 A seção 1 pode ser desligada (`Group Pinned Rows` no menu View); desligada, as linhas
 fixadas permanecem na seção do seu repositório. **Não existe seção "ativas"**: a linha
 nunca é duplicada, e o que precisa de você aparece na própria linha (marca do agente,
@@ -238,6 +241,11 @@ padrão 320) e ela é gravada em `inspector_width` com o mesmo debounce da sideb
 O painel de **arquivos** não existe (lazygit e superfile cobrem) e o de **PR/checks** também não:
 a fase 8 foi descartada, e o único GitHub do app é a conta por projeto (`07`).
 
+Quando a largura restante não comporta o inspetor, sua largura atual e uma área de terminal de
+360 px, ele abre como painel sobreposto à direita. O fundo escurecido fecha o painel ao receber
+clique; o botão `×` também fecha. O inspetor volta à coluna normal quando há espaço suficiente.
+Nesse modo, sua largura visual é limitada a 420 px e a 80% da janela, sem alterar a largura salva.
+
 ### 4.1 Git
 
 - Header: nome do painel + botão de atualizar (relê agora, sem esperar o ciclo de 3 s).
@@ -305,6 +313,9 @@ como janela separada: header com voltar, conteúdo na coluna da esquerda e a **n
 
 As sete seções (`ui::settings::Section`), na ordem da navegação: `geral`, `atalhos`, `terminal`,
 `notificações`, `agentes`, `scripts` e `dev`.
+
+A navegação agrupa as seções existentes sob **Preferências**, **Automação** e **Desenvolvimento**;
+os grupos organizam a lista sem ocultar opções.
 
 ```
 ┌───────────────────────────────────────────────────────────────┐

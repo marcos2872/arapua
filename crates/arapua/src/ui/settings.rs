@@ -1166,7 +1166,26 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
         .border_l_1()
         .border_color(rgb(palette.border));
 
+    let mut grupo_anterior = None;
     for item in Section::ALL {
+        let grupo = grupo_da_secao(item);
+        if grupo_anterior != Some(grupo) {
+            column = column.child(
+                div()
+                    .mt(px(if grupo_anterior.is_some() {
+                        theme::SPACE_M
+                    } else {
+                        theme::SPACE_XS
+                    }))
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child(grupo),
+            );
+            grupo_anterior = Some(grupo);
+        }
+
         let selected = item == section;
         let on_action = on_action.clone();
 
@@ -1207,6 +1226,15 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
         .flex_none()
         .w(px(theme::SETTINGS_NAV_WIDTH))
         .child(column)
+}
+
+/// Agrupa a navegação por tarefa sem esconder nenhuma configuração.
+fn grupo_da_secao(section: Section) -> &'static str {
+    match section {
+        Section::Geral | Section::Atalhos | Section::Terminal => "Preferências",
+        Section::Notificacoes | Section::Agentes | Section::Scripts => "Automação",
+        Section::Dev => "Desenvolvimento",
+    }
 }
 
 /// Título da seção aberta.

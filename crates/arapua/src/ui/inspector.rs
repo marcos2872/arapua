@@ -58,6 +58,8 @@ pub enum InspectorAction {
     Remover(u64),
     /// Marca todas como lidas.
     MarcarTodas,
+    /// Limpa os filtros das notificações.
+    LimparFiltros,
     /// Relê o resumo do git.
     Atualizar,
 }
@@ -221,15 +223,42 @@ fn notificacoes_elemento(
     let mut linhas: Vec<AnyElement> = Vec::new();
 
     if notificacoes.is_empty() {
-        linhas.push(
-            div()
-                .px(px(theme::SPACE_S))
-                .py(px(theme::SPACE_M))
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child("nenhuma notificação")
-                .into_any_element(),
-        );
+        let filtrado = filtro.so_worktree || filtro.so_nao_lidas;
+        let mut vazio = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(theme::SPACE_S))
+            .px(px(theme::SPACE_S))
+            .py(px(theme::SPACE_M))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.text))
+                    .child(if filtrado {
+                        "Nenhuma notificação com estes filtros."
+                    } else {
+                        "Ainda não há notificações."
+                    }),
+            );
+
+        if filtrado {
+            let on_action = on_action.clone();
+            vazio = vazio.child(
+                Button::new(
+                    palette,
+                    "inspetor-limpar-filtros",
+                    "Limpar filtros",
+                    Variante::Ghost,
+                )
+                .on_click(move |_, window, cx| {
+                    on_action(InspectorAction::LimparFiltros, window, cx)
+                })
+                .render(),
+            );
+        }
+
+        linhas.push(vazio.into_any_element());
     }
 
     for linha in notificacoes {

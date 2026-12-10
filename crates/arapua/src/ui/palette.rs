@@ -70,7 +70,27 @@ pub fn palette(
 
     let mut lista: Vec<AnyElement> = Vec::new();
     if linhas.is_empty() {
-        lista.push(list::vazio(&palette, "nada encontrado").into_any_element());
+        lista.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_XS))
+                .px(px(theme::SPACE_S))
+                .py(px(theme::SPACE_M))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette.text))
+                        .child("Nenhum comando encontrado"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child("Tente outro termo ou apague a busca para ver os comandos."),
+                )
+                .into_any_element(),
+        );
     }
 
     for (indice, linha) in linhas.iter().enumerate() {
