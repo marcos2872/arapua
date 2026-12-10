@@ -60,7 +60,9 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
    célula em pixels, clampada na última (fora da grade o evento é descartado). A célula vai em
    **pixel inteiro** — o `EncoderSize` só aceita `u32` e a célula medida é fracionária (8,5 ×
    18,2), então sem arredondar o clique derivava ~1 coluna a cada 16 (coluna 100 chegava como 107).
-   **Shift não repassa**: arrasto e roda voltam a ser seleção e histórico locais, como no Ghostty.
+   **Shift não repassa**: arrasto, roda e botão direito voltam a ser seleção, histórico e clique
+   do app da aba, como no Ghostty. O botão direito sem Shift abre o card de contexto (copiar e
+   colar) no ponteiro, mesmo com o app pedindo mouse.
    Com o app pedindo mouse, o ponteiro sobre a grade é a **seta** (o que está lá é UI dele); sem
    mouse é **I-beam**, porque a interação da grade passa a ser selecionar texto. OSC 52 liga no
    clipboard do sistema.
@@ -129,6 +131,8 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
   por tick, resize igual não refaz trabalho (`0f0deb7`)
 - [ ] 11. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
 - [ ] 12. IME (composição de texto)
+- [x] 15. Menu de contexto no botão direito: copiar (só a seleção da aba do painel) e colar no
+  painel clicado, itens desabilitados sem contexto; Shift+botão direito vai para o app da aba
 - [x] 13. Moldura e bloco desenhados pelo app, sublinhado com estilo (SGR 4:x) e pisca de texto
   (SGR 5): `ui/box_draw.rs` + `terminal::Underline`
 - [x] 14. Imagens do app: kitty gráfico (PNG e RGB/RGBA cru) desenhado nas três camadas de `z`,

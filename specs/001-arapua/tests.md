@@ -189,6 +189,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Kit: estado da linha decide cor e fundo; linha padrão nasce com a altura de lista | `ui::kit::list::tests::{estado_decide_cor_e_fundo, linha_padrao_tem_altura_de_lista_e_texto_normal}` |
 | Kit: medidas coerentes (controle pequeno menor que o padrão, espaço múltiplo de 2) | `theme::tests::medidas_do_kit_sao_coerentes` |
 | Colar num campo de texto deixa tudo em uma linha (quebra e tab viram espaço; vazio não cola) | `app::tests::colagem_vira_uma_linha` |
+| "copiar" do menu do terminal só vale para a seleção da aba do painel clicado (não copia outro split nem clique sem arrasto) | `app::tests::copiar_so_vale_para_a_selecao_da_aba_do_painel` |
 | Cursor de campo anda por caractere (acento tem dois bytes), insere e apaga na posição, grampeia nas pontas | `app::texto::tests::{cursor_anda_por_caractere_nao_por_byte, inserir_no_meio_e_apagar_antes_do_cursor, cursor_fora_do_texto_e_grampeado}` |
 | Gerenciador de arquivos: `null` = padrão do sistema, ida e volta, vazio cai no padrão | `settings::tests::gerenciador_de_arquivos_ida_e_volta_e_vazio_e_o_padrao` |
 | Largura do inspetor ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_do_inspetor_ida_e_volta_e_respeita_os_limites` |

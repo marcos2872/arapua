@@ -21,6 +21,8 @@ pub enum IconName {
     Ellipsis,
     /// Copiar para a área de transferência.
     Copy,
+    /// Colar da área de transferência.
+    Clipboard,
     /// Abre link externo.
     ExternalLink,
     /// Minimizar janela.
@@ -73,6 +75,7 @@ impl IconName {
             IconName::ChevronRight => "icons/chevron-right.svg",
             IconName::Ellipsis => "icons/ellipsis.svg",
             IconName::Copy => "icons/copy.svg",
+            IconName::Clipboard => "icons/clipboard.svg",
             IconName::ExternalLink => "icons/external-link.svg",
             IconName::Minimize => "icons/minimize.svg",
             IconName::Maximize => "icons/maximize.svg",
@@ -142,6 +145,7 @@ mod tests {
             IconName::ChevronRight,
             IconName::Ellipsis,
             IconName::Copy,
+            IconName::Clipboard,
             IconName::ExternalLink,
             IconName::Minimize,
             IconName::Maximize,
