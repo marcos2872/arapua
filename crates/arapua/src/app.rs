@@ -6028,8 +6028,8 @@ impl Root {
                 })
                 .unwrap_or_default();
 
-            // A marca carrega o aviso da notificação (cor de não lida) e abre o popover dela:
-            // não existe ponto separado na linha (`02` §2.3).
+            // A marca mostra só a presença; a não lida entra na dica dela e no ponto agregado
+            // abaixo. O clique abre o popover da worktree (`02` §2.3).
             for agente in &agentes {
                 let nao_lidas = self.state.notificacoes.nao_lidas_do_agente(id, &agente.id);
                 actions.push(
@@ -6044,8 +6044,8 @@ impl Root {
             }
         }
 
-        // Não lida sem agente (sino, `OSC 9`, status de programa) não tem marca para colorir: o
-        // ponto é o único lugar que a mostra, e ele também é o alvo do popover de todas elas.
+        // Ponto agregado de todas as não lidas da worktree, com ou sem agente: é o sinal
+        // visível de que algo pede atenção, e também o alvo do popover.
         let nao_lidas = self.state.notificacoes.nao_lidas(Some(id));
         if nao_lidas > 0 {
             actions.push(

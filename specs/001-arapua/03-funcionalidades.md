@@ -297,7 +297,7 @@ então o payload é seguro para o `printf` e para o parser.
   registro continua guardando o estado de origem (o `7501` segue bloqueado até reportar outra
   coisa).
 - O chip do agente mostra **só** o estado; não existe ponto nem anel de não lida na marca
-  (a não lida fica na dica e no popover).
+  (a não lida fica na dica, no ponto agregado da linha e no popover).
 - Sidebar: até 3 marcas por linha, **uma por agente**; o estado mais urgente vence
   (`erro` > `aguardando` > `concluído` > `compactando` > `trabalhando` > `ocioso`).
 - Aba: marca do agente + estado.
@@ -336,8 +336,9 @@ então o payload é seguro para o `printf` e para o parser.
   antigas caem.
 - "Silenciar para a superfície ativa": se a superfície que emitiu está focada e visível,
   não notifica nem toca som.
-- Badge na linha: a marca do agente colorida pelo estado (o clique abre o popover); não lida
-  **sem** agente vira um ponto colorido (também clicável). Não há contador de bandeja.
+- Badge na linha: a marca do agente colorida pelo estado (o clique abre o popover); as não lidas
+  da worktree, com ou sem agente, viram um **ponto agregado com contagem** (também clicável).
+  Não há contador de bandeja.
 - `jumpToLatestUnread` (`Ctrl+Alt+U`): vai para a notificação não lida mais recente,
   selecionando worktree/aba/superfície; se a superfície não existe mais, avisa e mantém
   a seleção.

@@ -132,11 +132,11 @@ Subtítulo (nome da pasta, só quando difere do título)
 - **Ícone**: pasta ou glifo de branch. Não há glifo de PR (não há forge).
 - **Marcas (direita)**: até 3 marcas de agente, **uma por agente** (`agente::resumo` escolhe o
   estado mais urgente), com a cor do estado: trabalhando/compactando (azul), aguardando você
-  (amarelo), terminou o turno (verde), erro (vermelho), ocioso (cinza). A cor vira "não lida"
-  quando o agente tem notificação não lida.
+  (amarelo), terminou o turno (verde), erro (vermelho), ocioso (cinza). A cor da marca é só a
+  presença: a não lida entra na dica da marca.
 - A marca é o **alvo do popover**: o clique alterna o popover com as notificações daquela
-  worktree. Uma não lida **sem agente** (sino, `OSC 9`, status de programa) ganha um ponto
-  colorido, também clicável.
+  worktree. As não lidas da worktree — com ou sem agente (sino, `OSC 9`, status de programa) —
+  ganham um **ponto agregado com contagem** ao lado das marcas, também clicável.
 - **Badge com a inicial** quando o agente não tem SVG (`IconName::do_agente`).
 - Entrar na superfície (trocar de aba, focar o painel) marca as notificações dela como lidas.
 - **Não existem**: tint/cor por linha, título customizado, pontos de script na linha,
@@ -159,9 +159,8 @@ alternativa.
 - `⋯` do header: `nova worktree` (só git) e `remover repositório` (vermelho). `+` do header: novo
   worktree naquele repositório.
 - `⋯` da linha: fixar/desafixar, arquivar/desarquivar, copiar caminho, apagar (vermelho).
-- A marca do agente (até 3 por linha) abre o popover de notificações da worktree; um ponto
-  colorido aparece quando há não lida **sem** agente (o sino e o `OSC 9` não têm marca para
-  colorir).
+- A marca do agente (até 3 por linha) abre o popover de notificações da worktree; o ponto
+  agregado aparece quando há qualquer não lida, inclusive a de agente.
 - **Não existem**: seleção múltipla, navegação por setas, slots `Ctrl+1…Ctrl+9`, drag-and-drop de
   reordenação, linha em criação com menu próprio, conexão remota e "editar conexão".
 
@@ -303,7 +302,7 @@ referência (menus macOS, menu bar extra) fica na história do documento.
 
 - O ☰ abre: Sobre, Configurações, paleta de comandos, inspetor de notificações e
   mostrar/ocultar sidebar.
-- As não lidas aparecem na marca da linha e no popover da worktree, não numa bandeja.
+- As não lidas aparecem no ponto agregado da linha e no popover da worktree, não numa bandeja.
 
 ## 7. Configurações
 

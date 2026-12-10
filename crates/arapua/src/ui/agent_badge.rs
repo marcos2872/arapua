@@ -2,8 +2,8 @@
 //!
 //! Não há asset de marca por agente (e não vale desenhar marca de terceiro): o que carrega
 //! informação é o **estado**, então a inicial + a cor dizem tudo num espaço de 14 px.
-//! Toda notificação é aviso do próprio agente, então ela também vira **cor do chip** (não há
-//! ponto separado na linha). `specs/001-arapua/02-interface-e-aparencia.md` §2.3 e §3.2.
+//! A não lida aparece no **ponto agregado da linha** (com contagem) e na dica do chip; a cor do
+//! chip continua sendo só a presença. `specs/001-arapua/02-interface-e-aparencia.md` §2.3.
 
 use gpui::{
     Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful,
