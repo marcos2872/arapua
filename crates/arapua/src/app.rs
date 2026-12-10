@@ -210,6 +210,8 @@ pub struct Root {
     save_requested_at: Option<Instant>,
     /// Repositórios como estavam na última gravação de `routes.json`.
     routes_saved: Vec<PathBuf>,
+    /// Os descolapsados na última gravação de `routes.json`.
+    expanded_saved: Vec<PathBuf>,
     /// Sessões que sobreviveram ao fechamento do app, sendo lidas fora da thread de UI.
     sessoes_vivas: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     /// Leitores passivos das abas hibernadas (sessão viva, sem renderizador).
@@ -594,6 +596,7 @@ impl Root {
             save_due: None,
             save_requested_at: None,
             routes_saved: Vec::new(),
+            expanded_saved: Vec::new(),
             sessoes_vivas: None,
             watchers: HashMap::new(),
             tabs_vistas: HashMap::new(),
@@ -706,6 +709,10 @@ impl Root {
             crate::log_warn!("{aviso}");
         }
         let mut caminhos = repositories_from_env();
+        // Aberto por `ARAPUA_REPO` entra aberto, como o do `+`: o colapso lembrado vale para os
+        // repositórios que a sidebar reabre do arquivo.
+        let mut abertos = caminhos.clone();
+        abertos.extend(rotas.expanded);
         for caminho in rotas.local {
             if !caminhos.contains(&caminho) {
                 caminhos.push(caminho);
@@ -721,7 +728,14 @@ impl Root {
             crate::log_info!("abrindo repositório {}", path.display());
             root.dispatch(Event::OpenRepository { path, kind }, cx);
         }
-        root.routes_saved = caminhos_dos_repositorios(&root.state);
+        // Padrão é colapsado: só os caminhos lembrados abrem. Caminho que sumiu do disco não casa
+        // com repositório nenhum e é descartado aqui, sem aviso.
+        root.dispatch(Event::RestoreCollapsed { open: abertos }, cx);
+        if !root.state.repositories.is_empty() {
+            // A gravação de boot sai com o colapso já aplicado: `OpenRepository` grava na hora e,
+            // sem esta, o arquivo ficaria com o "tudo aberto" do começo do laço.
+            root.salvar_rotas();
+        }
 
         // O boot já carregou todos os repositórios: agora dá para saber quais layouts do disco não
         // pertencem a ninguém e quais abas ocultas continuam acompanhando a sessão. Fica aqui (e
@@ -935,7 +949,7 @@ impl Root {
                         root.refresh_blink(cx);
                         root.refresh_idle(cx);
                         root.save_state_if_due();
-                        root.save_sidebar_width_if_due();
+                        root.save_sidebar_if_due();
                         root.save_inspector_width_if_due();
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
@@ -2180,8 +2194,20 @@ impl Root {
             return;
         }
 
-        self.routes_saved = atuais.clone();
-        let rotas = Rotas { local: atuais };
+        self.routes_saved = atuais;
+        self.salvar_rotas();
+    }
+
+    /// Grava `routes.json`: a lista de repositórios e o conjunto que estava descolapsado (conjunto
+    /// dos abertos e não dos colapsados, que cresceria com repositório fechado; ausente = tudo
+    /// colapsado, que é o padrão).
+    fn salvar_rotas(&mut self) {
+        let expanded = repositorios_abertos(&self.state);
+        self.expanded_saved = expanded.clone();
+        let rotas = Rotas {
+            local: caminhos_dos_repositorios(&self.state),
+            expanded,
+        };
         if let Err(erro) = rotas.salvar() {
             crate::log_warn!("repositórios não puderam ser gravados: {erro}");
         }
@@ -2201,8 +2227,8 @@ impl Root {
         self.pending_save = true;
     }
 
-    /// Grava a largura arrastada da sidebar quando o debounce vence.
-    fn save_sidebar_width_if_due(&mut self) {
+    /// Grava a largura arrastada da sidebar e o colapso lembrado quando o debounce vence.
+    fn save_sidebar_if_due(&mut self) {
         let Some(vence) = self.sidebar_save_due else {
             return;
         };
@@ -2213,6 +2239,9 @@ impl Root {
 
         self.sidebar_save_due = None;
         self.save_sidebar_width();
+        if repositorios_abertos(&self.state) != self.expanded_saved {
+            self.salvar_rotas();
+        }
     }
 
     /// Grava a largura arrastada do inspetor quando o debounce vence.
@@ -4319,9 +4348,13 @@ impl Root {
 impl Drop for Root {
     /// Fechar a janela grava o que ficou pendente do debounce.
     fn drop(&mut self) {
-        // Fechar antes do debounce vencer não pode perder a largura arrastada.
+        // Fechar antes do debounce vencer não pode perder a largura arrastada nem o colapso
+        // clicado.
         self.save_sidebar_width();
         self.save_inspector_width();
+        if repositorios_abertos(&self.state) != self.expanded_saved {
+            self.salvar_rotas();
+        }
 
         if !self.pending_save || !self.estado_gravavel {
             return;
@@ -5780,6 +5813,9 @@ impl Root {
                     header_actions,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.dispatch(Event::ToggleCollapsed(repo_id), cx);
+                        // O colapso é lembrado quando a mão para: um clique por engano no chevron
+                        // não pode decidir o estado da próxima abertura.
+                        this.sidebar_save_due = Some(Instant::now() + SIDEBAR_SAVE_DELAY);
                     }),
                 )
                 .into_any_element(),
@@ -6993,6 +7029,16 @@ fn caminhos_dos_repositorios(state: &State) -> Vec<PathBuf> {
     state
         .repositories
         .iter()
+        .map(|repo| repo.path.clone())
+        .collect()
+}
+
+/// Os repositórios descolapsados, por caminho: é o que `routes.json` lembra do próximo boot.
+fn repositorios_abertos(state: &State) -> Vec<PathBuf> {
+    state
+        .repositories
+        .iter()
+        .filter(|repo| !repo.collapsed)
         .map(|repo| repo.path.clone())
         .collect()
 }

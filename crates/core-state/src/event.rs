@@ -74,6 +74,12 @@ pub enum Event {
     },
     /// Recolhe ou expande a seção do repositório na sidebar.
     ToggleCollapsed(RepoId),
+    /// Aplica o colapso lembrado de `routes.json`: só os caminhos em `open` abrem; o resto entra
+    /// colapsado. Roda depois de os repositórios do arquivo estarem na lista (no fim do boot).
+    RestoreCollapsed {
+        /// Caminhos que estavam descolapsados.
+        open: Vec<PathBuf>,
+    },
     /// Cria uma worktree com a branch pedida, a partir da ref base.
     CreateWorktree {
         /// Repositório dono.
@@ -468,6 +474,13 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 .find(|repo| repo.id == repository)
             {
                 repo.collapsed = !repo.collapsed;
+            }
+        }
+        Event::RestoreCollapsed { open } => {
+            // Por caminho, não por `RepoId`: o id é do processo. Caminho que sumiu do disco não
+            // casa com repositório nenhum e é descartado sem aviso.
+            for repo in &mut state.repositories {
+                repo.collapsed = !open.contains(&repo.path);
             }
         }
         Event::CreateWorktree {
@@ -1806,6 +1819,33 @@ mod tests {
 
         update(&mut state, Event::ToggleCollapsed(repository));
         assert!(!state.repositories[0].collapsed);
+    }
+
+    #[test]
+    fn restaurar_colapso_abre_so_os_caminhos_lembrados() {
+        let (mut state, _, _) = com_worktrees();
+        update(
+            &mut state,
+            Event::OpenRepository {
+                path: PathBuf::from("/tmp/notas"),
+                kind: RepoKind::Folder,
+            },
+        );
+
+        // Antes de as worktrees chegarem o colapso já vale: o evento não toca nas worktrees.
+        update(
+            &mut state,
+            Event::RestoreCollapsed {
+                open: vec![PathBuf::from("/tmp/notas"), PathBuf::from("/tmp/sumiu")],
+            },
+        );
+
+        assert!(
+            state.repositories[0].collapsed,
+            "/tmp/api não estava aberto"
+        );
+        assert!(!state.repositories[1].collapsed);
+        assert_eq!(state.repositories[0].worktrees.len(), 2);
     }
 
     #[test]
