@@ -260,7 +260,9 @@ Cada card é dispensável e o "dispensado em" é persistido.
 ### 3.4 Mouse
 
 - Arrastar sobre a grade seleciona; `Ctrl+Shift+C` / `Ctrl+Shift+V` copiam e colam (o `Ctrl+C`
-  também copia quando há seleção; sem seleção continua sendo `SIGINT`).
+  também copia quando há seleção; sem seleção continua sendo `SIGINT`). A seleção está presa ao
+  texto: rolar (roda ou histórico) leva o destaque com o conteúdo, e o que sai da tela continua
+  sendo o que se copia; a parte visível do destaque é cortada na borda.
 - Com TUI pedindo mouse (`?1000h`…, como `lazygit` e `htop`), o clique e a roda vão para o app da
   aba e o ponteiro sobre a grade é a seta; **Shift fura** — shift+arrastar e shift+roda voltam a
   ser seleção e histórico locais.

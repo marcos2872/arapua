@@ -140,8 +140,6 @@ pub struct Root {
     images: Rc<RefCell<TerminalImages>>,
     /// Desenho pronto de cada linha do terminal, por aba (idem: `'static` para o `canvas`).
     desenhos: Rc<RefCell<crate::ui::terminal_view::CacheDeLinhas>>,
-    /// Seleção de texto na aba.
-    selection: Option<Selection>,
     /// Largura atual da sidebar (arrastável).
     sidebar_width: f32,
     /// Arrasto do divisor da sidebar: última posição X.
@@ -451,6 +449,8 @@ enum Overlay {
         top: f32,
         /// Havia texto no clipboard quando o card abriu.
         pode_colar: bool,
+        /// A aba do painel tinha seleção quando o card abriu.
+        pode_copiar: bool,
     },
     /// Escolha da conta do GitHub do projeto, ancorada abaixo do chip da barra de título.
     ContaDoGitHub {
@@ -573,7 +573,6 @@ impl Root {
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
             images: TerminalImages::shared(),
             desenhos: crate::ui::terminal_view::CacheDeLinhas::shared(),
-            selection: None,
             sidebar_width: settings.sidebar_width,
             sidebar_drag: None,
             sidebar_save_due: None,
@@ -2067,6 +2066,8 @@ impl Root {
                 left: self.sidebar_width + 320.0,
                 top: 160.0,
                 pode_colar: true,
+                // A demo mostra o item habilitado; no uso real quem decide é a seleção da aba.
+                pode_copiar: true,
             }),
             _ => repo.worktrees.first().map(|worktree| Overlay::MenuDaLinha {
                 worktree: worktree.id,
@@ -4864,11 +4865,10 @@ impl Root {
                 pane,
                 left,
                 top,
+                pode_copiar,
                 pode_colar,
             } => {
                 let pane = *pane;
-                let aba = self.state.layout.pane(pane).and_then(|pane| pane.selected);
-                let pode_copiar = aba.is_some_and(|aba| selecao_do_painel(self.selection, aba));
                 let fraco = cx.weak_entity();
                 Some(
                     menu_do_terminal(
@@ -4876,7 +4876,7 @@ impl Root {
                         &self.settings.shortcuts,
                         *left,
                         *top,
-                        pode_copiar,
+                        *pode_copiar,
                         *pode_colar,
                         move |action, _, cx| {
                             fraco
@@ -6063,15 +6063,26 @@ impl Root {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // Copiar só vale para a seleção deste painel: a seleção mora no terminal da aba dele, e
+        // copiar o que está marcado em outro split não é "copiar o que eu vejo marcado aqui".
+        let pode_copiar = self
+            .state
+            .layout
+            .pane(pane)
+            .and_then(|pane| pane.selected)
+            .and_then(|aba| self.terminal_for(aba))
+            .is_some_and(terminal::Terminal::tem_selecao);
+
         self.overlay = Some(Overlay::MenuDoTerminal {
             pane,
             left: ancora_left(f32::from(posicao.x), window),
             top: ancora(f32::from(posicao.y), window),
-            // Lido uma vez, na abertura: o card não relê o clipboard a cada quadro.
+            // Lidos uma vez, na abertura: o card não relê o clipboard a cada quadro.
             pode_colar: cx
                 .read_from_clipboard()
                 .and_then(|item| item.text())
                 .is_some(),
+            pode_copiar,
         });
         cx.notify();
     }
@@ -6084,7 +6095,10 @@ impl Root {
             // Só a seleção da aba deste painel: copiar a de outro split seria outra coisa.
             TerminalAction::Copiar => {
                 let aba = self.state.layout.pane(pane).and_then(|pane| pane.selected);
-                if aba.is_some_and(|aba| selecao_do_painel(self.selection, aba)) {
+                if aba
+                    .and_then(|aba| self.terminal_for(aba))
+                    .is_some_and(terminal::Terminal::tem_selecao)
+                {
                     self.copy_selection(cx);
                 }
             }
@@ -6616,66 +6630,29 @@ impl Root {
         ))
     }
 
-    /// Texto da seleção atual, preservando as quebras de linha.
-    fn selection_text(&mut self) -> Option<String> {
-        let Selection {
-            tab,
-            anchor: inicio,
-            end: fim,
-        } = self.selection?;
-        let (inicio, fim) = if inicio <= fim {
-            (inicio, fim)
-        } else {
-            (fim, inicio)
+    /// Copia a seleção da aba focada.
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(texto) = self.selecao_texto() else {
+            return;
         };
-        let grid = self.terminal_for(tab)?.grid();
 
-        let mut text = String::new();
-        for (linha, cells) in grid.lines.iter().enumerate() {
-            let linha = linha as u16;
-            if linha < inicio.0 || linha > fim.0 {
-                continue;
-            }
-            let de = if linha == inicio.0 { inicio.1 } else { 0 };
-            let ate = if linha == fim.0 {
-                fim.1.min(cells.len().saturating_sub(1) as u16)
-            } else {
-                cells.len().saturating_sub(1) as u16
-            };
-            let mut trecho = String::new();
-            for cell in cells
-                .iter()
-                .take(usize::from(ate) + 1)
-                .skip(usize::from(de))
-            {
-                // O espaçador só existe para o glifo largo anterior ocupar 2 colunas.
-                if cell.width == terminal::CellWidth::Spacer {
-                    continue;
-                }
-                if cell.text.is_empty() {
-                    trecho.push(' ');
-                } else {
-                    cell.text.push_to(&mut trecho);
-                }
-            }
-            text.push_str(trecho.trim_end());
-            // Linha que quebrou por largura continua na seguinte: não inventa `\n`.
-            let quebrou = grid.wraps.get(usize::from(linha)).copied().unwrap_or(false);
-            if linha < fim.0 && !quebrou {
-                text.push('\n');
-            }
-        }
-
-        (!text.is_empty()).then_some(text)
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(texto));
     }
 
-    fn copy_selection(&mut self, cx: &mut Context<Self>) {
-        if !self.has_selection() {
-            return;
-        }
+    /// Texto da seleção da aba focada. A seleção mora no `Terminal` (presa ao texto), então
+    /// rolar ou redimensionar não copia o que está embaixo dela agora.
+    fn selecao_texto(&mut self) -> Option<String> {
+        let tab = self.focused_tab()?;
 
-        if let Some(text) = self.selection_text() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.terminal_for(tab)?.selecao_texto()
+    }
+
+    /// Abandona a seleção da aba focada.
+    fn limpar_selecao(&mut self) {
+        if let Some(tab) = self.focused_tab()
+            && let Some(terminal) = self.terminal_for(tab)
+        {
+            terminal.limpar_selecao();
         }
     }
 
@@ -6725,9 +6702,10 @@ impl Root {
     }
 
     /// Se o clique/arrasto deixou uma seleção de mais de uma célula.
-    fn has_selection(&self) -> bool {
-        self.selection
-            .is_some_and(|selection| selection.anchor != selection.end)
+    fn has_selection(&mut self) -> bool {
+        self.focused_tab()
+            .and_then(|tab| self.terminal_for(tab))
+            .is_some_and(terminal::Terminal::tem_selecao)
     }
 
     fn pane_content(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
@@ -6745,19 +6723,18 @@ impl Root {
                 event.position,
                 event.modifiers,
             ) {
-                this.selection = None;
+                this.limpar_selecao();
                 return;
             }
 
             // Clique inicia uma nova seleção (arrastar amplia em on_mouse_move).
-            if let Some(cell) = this.cell_at(pane_id, event.position)
-                && let Some(tab) = this.state.layout.pane(pane_id).and_then(|p| p.selected)
+            if let (Some((linha, coluna)), Some(tab)) = (
+                this.cell_at(pane_id, event.position),
+                this.state.layout.pane(pane_id).and_then(|p| p.selected),
+            ) && let Some(terminal) = this.terminal_for(tab)
             {
-                this.selection = Some(Selection {
-                    tab,
-                    anchor: cell,
-                    end: cell,
-                });
+                terminal.selecionar_de(linha, coluna);
+                cx.notify();
             }
         });
         let drag = cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -6776,14 +6753,13 @@ impl Root {
             if event.pressed_button != Some(gpui::MouseButton::Left) {
                 return;
             }
-            let Some(selection) = this.selection else {
-                return;
-            };
-            if let Some(cell) = this.cell_at(pane_id, event.position) {
-                this.selection = Some(Selection {
-                    end: cell,
-                    ..selection
-                });
+            // Sem seleção em andamento `selecionar_ate` não faz nada: não há arrasto a estender.
+            if let (Some((linha, coluna)), Some(tab)) = (
+                this.cell_at(pane_id, event.position),
+                this.state.layout.pane(pane_id).and_then(|p| p.selected),
+            ) && let Some(terminal) = this.terminal_for(tab)
+            {
+                terminal.selecionar_ate(linha, coluna);
                 cx.notify();
             }
         });
@@ -6797,17 +6773,6 @@ impl Root {
                 let images = self.images.clone();
                 let desenhos = self.desenhos.clone();
                 let tab_id = tab.get();
-                let selection =
-                    self.selection
-                        .filter(|selection| selection.tab == tab)
-                        .map(|selection| {
-                            let ((r0, c0), (r1, c1)) = (selection.anchor, selection.end);
-                            if (r0, c0) <= (r1, c1) {
-                                (r0, c0, r1, c1)
-                            } else {
-                                (r1, c1, r0, c0)
-                            }
-                        });
 
                 match self.terminal_for(tab) {
                     Some(terminal) => (
@@ -6818,7 +6783,6 @@ impl Root {
                             cell,
                             focused,
                             blink_on,
-                            selection,
                             images,
                             desenhos,
                             tab_id,
@@ -6979,14 +6943,6 @@ fn botao_de(button: gpui::MouseButton) -> Option<ghostty_vt::mouse::Button> {
     }
 }
 
-/// Seleção de texto: aba, âncora e extremidade, em (linha, coluna).
-#[derive(Debug, Clone, Copy)]
-struct Selection {
-    tab: TabId,
-    anchor: (u16, u16),
-    end: (u16, u16),
-}
-
 /// Caractere digitado por uma tecla, quando existe (layout com acento incluído). `key` não serve
 /// de reserva: numa tecla morta em composição o GPUI deixa ali o palpite ASCII do keycode físico.
 fn typed_char(keystroke: &gpui::Keystroke) -> Option<String> {
@@ -7108,14 +7064,6 @@ fn ancora_left(left: f32, window: &Window) -> f32 {
     let limite = f32::from(window.viewport_size().width) - theme::MENU_WIDTH - 8.0;
 
     left.min(limite).max(8.0)
-}
-
-/// A seleção é desta aba e cobre mais de uma célula: é o que o "copiar" do terminal copia.
-///
-/// Seleção de outro painel não vale — copiar o que está marcado em outro split não é "copiar o
-/// que eu vejo marcado aqui".
-fn selecao_do_painel(selection: Option<Selection>, tab: TabId) -> bool {
-    selection.is_some_and(|selection| selection.tab == tab && selection.anchor != selection.end)
 }
 
 /// Hora relativa curta para a lista de notificações.
@@ -7252,29 +7200,6 @@ mod tests {
             Some("cargo build cargo test".to_owned())
         );
         assert_eq!(super::Root::normalizar_colagem("   "), None);
-    }
-
-    #[test]
-    fn copiar_so_vale_para_a_selecao_da_aba_do_painel() {
-        let aba = TabId::from_raw(7);
-        let selecao = super::Selection {
-            tab: aba,
-            anchor: (1, 2),
-            end: (3, 4),
-        };
-
-        assert!(super::selecao_do_painel(Some(selecao), aba));
-        // Seleção de outro split não é "o que eu vejo marcado aqui".
-        assert!(!super::selecao_do_painel(Some(selecao), TabId::from_raw(8)));
-        assert!(!super::selecao_do_painel(None, aba));
-        // Clique sem arrasto não seleciona nada para copiar.
-        assert!(!super::selecao_do_painel(
-            Some(super::Selection {
-                end: (1, 2),
-                ..selecao
-            }),
-            aba
-        ));
     }
 
     #[test]
