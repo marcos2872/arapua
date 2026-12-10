@@ -232,7 +232,7 @@ O kit é desenho, então o teste é onde há regra pura:
 - Tema de terceiros / tokens em arquivo — `theme.rs` segue como única fonte.
 - Redesenho das telas (sidebar, inspetor, paleta) — já entregues nas fases anteriores.
 
-## 9. O que foi entregue (fase 8)
+## 9. O que foi entregue
 
 Tudo entrou num PR só, como combinado. O que mudou em relação ao plano:
 
@@ -248,4 +248,4 @@ Tudo entrou num PR só, como combinado. O que mudou em relação ao plano:
 
 Arquivos: `ui/kit/{mod,button,icon_button,field,modal,list,chip,section,segmented,stepper,gallery}.rs`;
 saíram `ui/chip.rs` e `ui/icon_button.rs`; `theme.rs` ganhou os tokens da §3. Galeria em
-`ARAPUA_UI_DEMO_OVERLAY=kit`. Testes: 6 novos (403 no workspace).
+`ARAPUA_UI_DEMO_OVERLAY=kit`. Testes: 6 novos (473 no workspace em `main`).

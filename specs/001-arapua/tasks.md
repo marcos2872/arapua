@@ -1,4 +1,4 @@
-# Tarefas: arapua — v1 (fase 1 em execução)
+# Tarefas: arapua — v1 (fases 1 a 7 entregues)
 
 **Spec**: [spec.md](spec.md) | **Plano**: [plan.md](plan.md)
 
@@ -34,7 +34,8 @@ verde.
 
 ## Fase 3 — Superfície de terminal
 
-- [x] **T201** `crates/ghostty`: bindings FFI do `libghostty-vt` atrás de `Terminal`/`Snapshot`
+- [x] **T201** `crates/terminal`: o emulador `libghostty-vt` (crate `ghostty-vt`) atrás de
+  `Terminal`/`Screen`/`Grid`, com a PTY própria (`portable-pty`)
 - [x] **T202** PTY própria + `fork`/`exec` do shell, ligada ao `feed` do VT
 - [x] **T203** Render do grid no GPUI (glifos, cores por célula, cursor)
   (canvas único: métrica medida na fonte, avanço forçado por coluna, largura de glifo do emulador,
@@ -124,7 +125,8 @@ Plano detalhado: [fase-7-plano.md](fase-7-plano.md).
 - [x] **T602** Inspetores (git/PR, arquivos, notificações)
   (painel à direita de 320 px com `notificações` — filtros, marcar lida, remover, pular — e `git`
   local: branch, ahead/behind, `+N/−N` do índice e da árvore, conflitos; leitura do git em thread a
-  cada 3 s. **Arquivos** fica fora: lazygit e superfile cobrem. **PR** é a fase 8)
+  cada 3 s. **Arquivos** fica fora (lazygit e superfile cobrem) e **PR/checks** também: não há
+  inspetor de forge)
 - [x] **T603** Scripts (setup, run, archive, delete) com env vars
   (`.arapua/scripts.json` na raiz do repo + global em `$XDG_CONFIG_HOME/arapua/scripts.json`, repo
   vence em colisão de id; tipos `setup`/`run`/`test`/`lint`/`format`/`deploy`/`custom`; aba própria
@@ -133,9 +135,5 @@ Plano detalhado: [fase-7-plano.md](fase-7-plano.md).
   a operação de arquivar/deletar com espera)
 - [x] **T604** Janela de Ajustes (atalhos customizáveis já entregues em T257)
   (seções `notificações` — as cinco chaves que só existiam no JSON — e `scripts`; seção `agentes` veio
-  na fase 6. `worktrees`/`updates`/`forges` continuam fora: dependem de features que não existem)
+  na fase 6. `worktrees` e `updates` continuam fora: dependem de features que não existem)
 
-## Fase 8 — Forges
-
-- [ ] **T701** `gh`/`glab`: PR por branch, checks, veredito de prontidão
-- [ ] **T702** Ações de merge gated por capacidade
