@@ -389,7 +389,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 let chord = if capturing {
                     "gravando…".to_owned()
                 } else {
-                    keymap::label(&props.shortcuts, shortcut)
+                    keymap::label(props.shortcuts, shortcut)
                 };
 
                 let edit = {
@@ -520,15 +520,14 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 field(
                     palette,
                     "settings-path",
-                    "vazio = home",
-                    props.default_path,
-                    props.editing_path,
-                    props.cursor,
-                    if props.editing_path {
-                        props.caret
-                    } else {
-                        usize::MAX
-                    },
+                    campo_de_texto(
+                        props.default_path,
+                        "vazio = home",
+                        palette,
+                        props.editing_path,
+                        props.cursor,
+                        props.caret,
+                    ),
                     focus,
                 )
                 .into_any_element(),
@@ -578,15 +577,14 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .child(field(
                         palette,
                         "settings-manager",
-                        "ex.: superfile, yazi",
-                        props.file_manager,
-                        props.editing_manager,
-                        props.cursor,
-                        if props.editing_manager {
-                            props.caret
-                        } else {
-                            usize::MAX
-                        },
+                        campo_de_texto(
+                            props.file_manager,
+                            "ex.: superfile, yazi",
+                            palette,
+                            props.editing_manager,
+                            props.cursor,
+                            props.caret,
+                        ),
                         {
                             let on_action = on_action.clone();
                             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1501,26 +1499,34 @@ fn stepper(
     )
 }
 
-/// Campo de texto do caminho: mono, com borda de destaque quando em edição.
-fn field(
+/// Campo de texto das duas opções de caminho: mono, com cursor quando em edição.
+fn campo_de_texto<'a>(
+    value: &'a str,
+    placeholder: &'a str,
     palette: &Palette,
-    id: &'static str,
-    placeholder: &str,
-    value: &str,
     editing: bool,
     cursor: bool,
     caret: usize,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let mut campo = CampoDoKit::new(value, placeholder)
+) -> CampoDoKit<'a> {
+    let campo = CampoDoKit::new(value, placeholder)
         .mono()
         .largura(360.0)
         .fundo(palette.surface);
 
     if editing {
-        campo = campo.caret(caret, cursor);
+        campo.caret(caret, cursor)
+    } else {
+        campo
     }
+}
 
+/// Campo de texto do caminho, com id próprio e borda de destaque quando em edição.
+fn field(
+    palette: &Palette,
+    id: &'static str,
+    campo: CampoDoKit<'_>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     kit_field(palette, id, campo, on_click)
 }
 

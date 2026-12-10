@@ -79,7 +79,6 @@ pub fn ponto(
 pub fn popover(
     palette: &Palette,
     left: f32,
-    bottom: f32,
     itens: &[Item],
     nao_lidas: usize,
     on_abrir: impl Fn(u64, &mut Window, &mut App) + 'static,
@@ -102,7 +101,7 @@ pub fn popover(
         320.0,
         Ancoragem::Inferior {
             left: left + 12.0,
-            bottom,
+            bottom: theme::STATUS_BAR_HEIGHT + 8.0,
         },
     )
     .gap(px(theme::SPACE_XS))
