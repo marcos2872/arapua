@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::{
-    keymap::{Shortcut, Shortcuts},
+    keymap::{self, Shortcut, Shortcuts},
     log::{Entry, Filter, Level},
     settings::RETENCAO_OPCOES,
     settings::{
@@ -389,7 +389,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 let chord = if capturing {
                     "gravando…".to_owned()
                 } else {
-                    props.shortcuts.chord(shortcut).to_owned()
+                    keymap::label(&props.shortcuts, shortcut)
                 };
 
                 let edit = {
