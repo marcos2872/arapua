@@ -57,7 +57,7 @@ ARAPUA_UI_DEMO=1 make dev                 # worktree/branch de mentira na barra 
 ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspeção
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
 ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
-ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo|paleta|inspetor|notificacoes
+ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo|card-terminal|paleta|inspetor|notificacoes
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, `ativas`, popover)
 ARAPUA_UI_DEMO_SCRIPTS=1 make dev         # cria .arapua/scripts.json de exemplo no repo aberto
 ARAPUA_UI_DEMO_SCRIPT_ABERTA=1 make dev   # roda o script `run` sem teclado (aba + ARAPUA_SCRIPT_*)
@@ -153,8 +153,10 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   `pump` reescreve as respostas de query (DA, OSC 4/10/11, kitty, CPR), o OSC 52 e o bracketed paste
   saem pelo próprio `Terminal`. O mouse da grade vai ao app da aba quando ele pede (`?1000h`…), em
   pixels da célula, **e Shift fura**: shift+arrastar/roda é seleção e histórico locais, como no
-  Ghostty; com mouse ligado o ponteiro ali é a seta, sem mouse é I-beam. As decisões e o que ainda
-  falta estão em `specs/001-arapua/terminal-fidelidade.md`.
+  Ghostty; com mouse ligado o ponteiro ali é a seta, sem mouse é I-beam. O **botão direito** abre o
+  card de contexto (copiar/colar) no ponteiro, por `Overlay::MenuDoTerminal` — com TUI pedindo
+  mouse o card ganha, e shift+botão direito continua indo para o app da aba. As decisões e o que
+  ainda falta estão em `specs/001-arapua/terminal-fidelidade.md`.
 - **Moldura e bloco não passam pela fonte**: `─│┌┼╔═║▀▄█▌░▒▓` (`U+2500`–`U+259F`) saem da
   `ShapedLine` e viram retângulo na célula inteira em `ui/box_draw.rs`. O glifo da fonte não cobre a
   célula (a linha é 1,4× a fonte), então desenhar de fonte deixava a vertical com fresta entre uma

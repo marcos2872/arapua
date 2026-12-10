@@ -18,5 +18,7 @@ para identificar o agente na tela. Para trocar um ícone, substitua o SVG manten
 GPUI pinta o ícone com a cor de texto do elemento (`ui::icon`).
 
 - `play.svg` — Lucide "play" (`play`), ISC. Botão de rodar comando na barra de título.
+- `clipboard.svg` — Lucide "clipboard" (`clipboard`), ISC. Item "colar" do menu de contexto do
+  terminal.
 - `github.svg` — [simple-icons](https://github.com/simple-icons/simple-icons) (`github`), CC0 1.0.
   Conta do GitHub do projeto, na barra de título.

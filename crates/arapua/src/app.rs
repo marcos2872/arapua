@@ -53,7 +53,8 @@ use crate::{
         kit::icon_button::{icon_button, icon_button_with_hint},
         menu::{
             ContaAction, ContaNoMenu, LinhaAction, MenuAction, RepoAction, ScriptMenuAction,
-            ScriptNoMenu, menu, menu_da_linha, menu_de_contas, menu_de_scripts, menu_do_repo,
+            ScriptNoMenu, TerminalAction, menu, menu_da_linha, menu_de_contas, menu_de_scripts,
+            menu_do_repo, menu_do_terminal,
         },
         notifications as notificacoes_ui,
         palette::{Linha as LinhaDaPaleta, PaletteAction, palette as palette_ui},
@@ -440,6 +441,17 @@ enum Overlay {
     MenuDaLinha { worktree: WorktreeId, top: f32 },
     /// Opções de um repositório, ancoradas na altura do clique.
     MenuDoRepo { repository: RepoId, top: f32 },
+    /// Menu de contexto do terminal, no ponteiro: copiar e colar do painel clicado.
+    MenuDoTerminal {
+        /// Painel clicado (colar vai para ele, não para o foco do momento).
+        pane: PaneId,
+        /// Posição do cartão.
+        left: f32,
+        /// Posição do cartão.
+        top: f32,
+        /// Havia texto no clipboard quando o card abriu.
+        pode_colar: bool,
+    },
     /// Escolha da conta do GitHub do projeto, ancorada abaixo do chip da barra de título.
     ContaDoGitHub {
         /// Posição do cartão.
@@ -915,6 +927,7 @@ impl Root {
             // Os cards precisam de uma worktree carregada: abrem quando o git responde.
             Ok("linha") => root.demo_card = Some("linha"),
             Ok("repo") => root.demo_card = Some("repo"),
+            Ok("card-terminal") => root.demo_card = Some("card-terminal"),
             _ => {}
         }
         // As worktrees podem já ter carregado acima (o git responde no boot).
@@ -2028,8 +2041,8 @@ impl Root {
         cx.notify();
     }
 
-    /// Abre o card de opções da demo (`ARAPUA_UI_DEMO_OVERLAY=linha|repo`) quando o git respondeu:
-    /// antes disso não existe id de worktree para ancorar o card.
+    /// Abre o card de opções da demo (`ARAPUA_UI_DEMO_OVERLAY=linha|repo|card-terminal`) quando o
+    /// git respondeu: antes disso não existe id de worktree para ancorar o card.
     fn abrir_card_de_demo(&mut self) {
         let Some(card) = self.demo_card else {
             return;
@@ -2044,16 +2057,21 @@ impl Root {
         };
 
         self.demo_card = None;
-        self.overlay = if card == "repo" {
-            Some(Overlay::MenuDoRepo {
+        self.overlay = match card {
+            "repo" => Some(Overlay::MenuDoRepo {
                 repository: repo.id,
                 top: 120.0,
-            })
-        } else {
-            repo.worktrees.first().map(|worktree| Overlay::MenuDaLinha {
+            }),
+            "card-terminal" => self.focused_pane().map(|pane| Overlay::MenuDoTerminal {
+                pane,
+                left: self.sidebar_width + 320.0,
+                top: 160.0,
+                pode_colar: true,
+            }),
+            _ => repo.worktrees.first().map(|worktree| Overlay::MenuDaLinha {
                 worktree: worktree.id,
                 top: 120.0,
-            })
+            }),
         };
     }
 
@@ -4842,6 +4860,33 @@ impl Root {
                     .into_any_element(),
                 )
             }
+            Overlay::MenuDoTerminal {
+                pane,
+                left,
+                top,
+                pode_colar,
+            } => {
+                let pane = *pane;
+                let aba = self.state.layout.pane(pane).and_then(|pane| pane.selected);
+                let pode_copiar = aba.is_some_and(|aba| selecao_do_painel(self.selection, aba));
+                let fraco = cx.weak_entity();
+                Some(
+                    menu_do_terminal(
+                        &palette,
+                        &self.settings.shortcuts,
+                        *left,
+                        *top,
+                        pode_copiar,
+                        *pode_colar,
+                        move |action, _, cx| {
+                            fraco
+                                .update(cx, |root, cx| root.on_terminal_action(pane, action, cx))
+                                .ok();
+                        },
+                    )
+                    .into_any_element(),
+                )
+            }
             Overlay::Confirm(dialog) => self.confirm_element(dialog, &palette, cx),
         }
     }
@@ -6010,6 +6055,50 @@ impl Root {
         cx.notify();
     }
 
+    /// Abre o menu de contexto do terminal no ponteiro do clique direito.
+    fn abrir_menu_do_terminal(
+        &mut self,
+        pane: PaneId,
+        posicao: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = Some(Overlay::MenuDoTerminal {
+            pane,
+            left: ancora_left(f32::from(posicao.x), window),
+            top: ancora(f32::from(posicao.y), window),
+            // Lido uma vez, na abertura: o card não relê o clipboard a cada quadro.
+            pode_colar: cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .is_some(),
+        });
+        cx.notify();
+    }
+
+    /// Item escolhido no menu de contexto do terminal.
+    fn on_terminal_action(&mut self, pane: PaneId, action: TerminalAction, cx: &mut Context<Self>) {
+        self.overlay = None;
+
+        match action {
+            // Só a seleção da aba deste painel: copiar a de outro split seria outra coisa.
+            TerminalAction::Copiar => {
+                let aba = self.state.layout.pane(pane).and_then(|pane| pane.selected);
+                if aba.is_some_and(|aba| selecao_do_painel(self.selection, aba)) {
+                    self.copy_selection(cx);
+                }
+            }
+            TerminalAction::Colar => {
+                // Colar vai para o painel do card, não para o foco do momento do clique no item.
+                self.dispatch(Event::FocusPane(pane), cx);
+                self.paste_clipboard(cx);
+            }
+            TerminalAction::Close => {}
+        }
+
+        cx.notify();
+    }
+
     /// X do card de opções: colado à direita da sidebar.
     fn menu_left(&self) -> f32 {
         self.sidebar_width + 6.0
@@ -6763,7 +6852,32 @@ impl Root {
         if !mouse_do_app {
             pane = pane.cursor_text();
         }
+        // Botão direito: menu de contexto no ponteiro (`02` §3.4). Shift fura, como fura o
+        // arrasto e a roda — quem precisa do clique direito no app da aba tem essa válvula.
+        let contexto = cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+            this.dispatch(Event::FocusPane(pane_id), cx);
+
+            if event.modifiers.shift {
+                let mods = gpui::Modifiers {
+                    shift: false,
+                    ..event.modifiers
+                };
+                if this.forward_mouse(
+                    pane_id,
+                    ghostty_vt::mouse::Action::Press,
+                    Some(ghostty_vt::mouse::Button::Right),
+                    event.position,
+                    mods,
+                ) {
+                    return;
+                }
+            }
+
+            this.abrir_menu_do_terminal(pane_id, event.position, window, cx);
+        });
+
         pane.on_mouse_down(gpui::MouseButton::Left, focus)
+            .on_mouse_down(gpui::MouseButton::Right, contexto)
             .on_mouse_move(drag)
             .on_mouse_up(
                 gpui::MouseButton::Left,
@@ -6989,6 +7103,21 @@ fn ancora(top: f32, window: &Window) -> f32 {
     top.min(limite).max(8.0)
 }
 
+/// Esquerda em que o card abre: a do ponteiro, sem estourar a janela pela direita.
+fn ancora_left(left: f32, window: &Window) -> f32 {
+    let limite = f32::from(window.viewport_size().width) - theme::MENU_WIDTH - 8.0;
+
+    left.min(limite).max(8.0)
+}
+
+/// A seleção é desta aba e cobre mais de uma célula: é o que o "copiar" do terminal copia.
+///
+/// Seleção de outro painel não vale — copiar o que está marcado em outro split não é "copiar o
+/// que eu vejo marcado aqui".
+fn selecao_do_painel(selection: Option<Selection>, tab: TabId) -> bool {
+    selection.is_some_and(|selection| selection.tab == tab && selection.anchor != selection.end)
+}
+
 /// Hora relativa curta para a lista de notificações.
 fn hora_relativa(quando: Instant) -> String {
     let segundos = quando.elapsed().as_secs();
@@ -7123,6 +7252,29 @@ mod tests {
             Some("cargo build cargo test".to_owned())
         );
         assert_eq!(super::Root::normalizar_colagem("   "), None);
+    }
+
+    #[test]
+    fn copiar_so_vale_para_a_selecao_da_aba_do_painel() {
+        let aba = TabId::from_raw(7);
+        let selecao = super::Selection {
+            tab: aba,
+            anchor: (1, 2),
+            end: (3, 4),
+        };
+
+        assert!(super::selecao_do_painel(Some(selecao), aba));
+        // Seleção de outro split não é "o que eu vejo marcado aqui".
+        assert!(!super::selecao_do_painel(Some(selecao), TabId::from_raw(8)));
+        assert!(!super::selecao_do_painel(None, aba));
+        // Clique sem arrasto não seleciona nada para copiar.
+        assert!(!super::selecao_do_painel(
+            Some(super::Selection {
+                end: (1, 2),
+                ..selecao
+            }),
+            aba
+        ));
     }
 
     #[test]

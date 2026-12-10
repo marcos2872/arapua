@@ -105,10 +105,19 @@ pub fn menu(
     let palette = *palette;
     let on_action = Rc::new(on_action);
 
-    let item_about = item(&palette, "about", IconName::Info, "Sobre", None, None, {
-        let on_action = on_action.clone();
-        move |_: &ClickEvent, window, cx| on_action(MenuAction::About, window, cx)
-    });
+    let item_about = item(
+        &palette,
+        "about",
+        IconName::Info,
+        "Sobre",
+        None,
+        None,
+        true,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::About, window, cx)
+        },
+    );
 
     let item_settings = item(
         &palette,
@@ -118,6 +127,7 @@ pub fn menu(
         // O atalho vem do mapa: pode ter sido trocado em Configurações.
         Some(keymap::label(shortcuts, Shortcut::OpenSettings).into()),
         None,
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::Settings, window, cx)
@@ -136,6 +146,7 @@ pub fn menu(
         sidebar_label,
         sidebar_visible.then(|| "✓".into()),
         None,
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::ToggleSidebar, window, cx)
@@ -149,6 +160,7 @@ pub fn menu(
         "paleta de comandos",
         Some(keymap::label(shortcuts, Shortcut::Palette).into()),
         None,
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::Palette, window, cx)
@@ -162,6 +174,7 @@ pub fn menu(
         "notificações",
         Some(keymap::label(shortcuts, Shortcut::InspectorNotifications).into()),
         None,
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::Notificacoes, window, cx)
@@ -204,6 +217,7 @@ pub fn menu_da_linha(
         if pinned { "desafixar" } else { "fixar" },
         None,
         pinned.then_some(palette.accent),
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(LinhaAction::Fixar, window, cx)
@@ -221,6 +235,7 @@ pub fn menu_da_linha(
         if archived { "desarquivar" } else { "arquivar" },
         None,
         None,
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(LinhaAction::Arquivar, window, cx)
@@ -234,6 +249,7 @@ pub fn menu_da_linha(
         "copiar caminho",
         None,
         None,
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(LinhaAction::CopiarCaminho, window, cx)
@@ -247,6 +263,7 @@ pub fn menu_da_linha(
         "apagar",
         None,
         Some(palette.danger),
+        true,
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(LinhaAction::Apagar, window, cx)
@@ -267,6 +284,77 @@ pub fn menu_da_linha(
             item_copy.into_any_element(),
             divider(&palette).into_any_element(),
             item_delete.into_any_element(),
+        ],
+    ))
+}
+
+/// O que o card de contexto do terminal pede ao app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalAction {
+    /// Copia a seleção da aba do painel.
+    Copiar,
+    /// Cola o clipboard no painel.
+    Colar,
+    /// Fecha o card sem escolher nada.
+    Close,
+}
+
+/// Card de contexto do terminal, no ponteiro (`02` §3.4).
+///
+/// Item sem contexto fica desabilitado em vez de sumir: copiar sem seleção da aba e colar com o
+/// clipboard vazio não fariam nada.
+pub fn menu_do_terminal(
+    palette: &Palette,
+    shortcuts: &Shortcuts,
+    left: f32,
+    top: f32,
+    pode_copiar: bool,
+    pode_colar: bool,
+    on_action: impl Fn(TerminalAction, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let palette = *palette;
+    let on_action = Rc::new(on_action);
+
+    let item_copy = item(
+        &palette,
+        "terminal-copiar",
+        IconName::Copy,
+        "copiar",
+        Some(keymap::label(shortcuts, Shortcut::CopySelection).into()),
+        None,
+        pode_copiar,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(TerminalAction::Copiar, window, cx)
+        },
+    );
+
+    let item_paste = item(
+        &palette,
+        "terminal-colar",
+        IconName::Clipboard,
+        "colar",
+        Some(keymap::label(shortcuts, Shortcut::PasteClipboard).into()),
+        None,
+        pode_colar,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(TerminalAction::Colar, window, cx)
+        },
+    );
+
+    backdrop("terminal-backdrop", {
+        let on_action = on_action.clone();
+        move |_: &ClickEvent, window, cx| on_action(TerminalAction::Close, window, cx)
+    })
+    .child(card(
+        &palette,
+        left,
+        top,
+        [
+            item_copy.into_any_element(),
+            divider(&palette).into_any_element(),
+            item_paste.into_any_element(),
         ],
     ))
 }
@@ -293,6 +381,7 @@ pub fn menu_do_repo(
                 "nova worktree",
                 None,
                 None,
+                true,
                 {
                     let on_action = on_action.clone();
                     move |_: &ClickEvent, window, cx| {
@@ -313,6 +402,7 @@ pub fn menu_do_repo(
             "remover repositório",
             None,
             Some(palette.danger),
+            true,
             {
                 let on_action = on_action.clone();
                 move |_: &ClickEvent, window, cx| on_action(RepoAction::Remover, window, cx)
@@ -394,6 +484,7 @@ pub fn menu_de_contas(
                 conta.login.clone(),
                 pista,
                 None,
+                true,
                 {
                     let on_action = on_action.clone();
                     move |_: &ClickEvent, window, cx| {
@@ -415,6 +506,7 @@ pub fn menu_de_contas(
                 "seguir a conta ativa do gh",
                 None,
                 None,
+                true,
                 {
                     let on_action = on_action.clone();
                     move |_: &ClickEvent, window, cx| on_action(ContaAction::UsarAtiva, window, cx)
@@ -523,6 +615,7 @@ pub fn menu_de_scripts(
                     rotulo,
                     rodando.then(|| "rodando".into()),
                     Some(script.cor),
+                    true,
                     {
                         let on_action = on_action.clone();
                         move |_: &ClickEvent, window, cx| on_action(acao.clone(), window, cx)
@@ -542,6 +635,7 @@ pub fn menu_de_scripts(
             "adicionar comando…",
             None,
             None,
+            true,
             {
                 let on_action = on_action.clone();
                 move |_: &ClickEvent, window, cx| on_action(ScriptMenuAction::Adicionar, window, cx)
@@ -557,6 +651,7 @@ pub fn menu_de_scripts(
             "gerenciar scripts…",
             None,
             None,
+            true,
             {
                 let on_action = on_action.clone();
                 move |_: &ClickEvent, window, cx| on_action(ScriptMenuAction::Gerenciar, window, cx)
@@ -598,6 +693,10 @@ fn divider(palette: &Palette) -> Div {
 }
 
 /// Uma linha do menu: ícone, rótulo e, opcionalmente, um atalho ou marca à direita.
+///
+/// Os parâmetros são os primitivos da linha na ordem em que aparecem na tela; um struct só daria
+/// nomes a eles.
+#[allow(clippy::too_many_arguments)]
 fn item(
     palette: &Palette,
     key: impl Into<gpui::SharedString>,
@@ -605,11 +704,13 @@ fn item(
     label: impl Into<gpui::SharedString>,
     hint: Option<gpui::SharedString>,
     color: Option<u32>,
+    habilitado: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     // A cor do item vence para pintar a ação destrutiva; sem ela, o texto do menu.
     let estado = match color {
-        Some(cor) if cor == palette.danger => EstadoDaLinha::Perigo,
+        Some(cor) if cor == palette.danger && habilitado => EstadoDaLinha::Perigo,
+        _ if !habilitado => EstadoDaLinha::Desabilitada,
         _ => EstadoDaLinha::Normal,
     };
 

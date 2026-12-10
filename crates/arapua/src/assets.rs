@@ -32,6 +32,7 @@ const CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.svg");
 const CHEVRON_RIGHT: &[u8] = include_bytes!("../assets/icons/chevron-right.svg");
 const ELLIPSIS: &[u8] = include_bytes!("../assets/icons/ellipsis.svg");
 const COPY: &[u8] = include_bytes!("../assets/icons/copy.svg");
+const CLIPBOARD: &[u8] = include_bytes!("../assets/icons/clipboard.svg");
 const EXTERNAL_LINK: &[u8] = include_bytes!("../assets/icons/external-link.svg");
 const AGENT_CLAUDE: &[u8] = include_bytes!("../assets/icons/agent-claude.svg");
 const AGENT_CODEX: &[u8] = include_bytes!("../assets/icons/agent-codex.svg");
@@ -63,6 +64,7 @@ impl AssetSource for Assets {
             "icons/chevron-right.svg" => CHEVRON_RIGHT,
             "icons/ellipsis.svg" => ELLIPSIS,
             "icons/copy.svg" => COPY,
+            "icons/clipboard.svg" => CLIPBOARD,
             "icons/external-link.svg" => EXTERNAL_LINK,
             "icons/agent-claude.svg" => AGENT_CLAUDE,
             "icons/agent-codex.svg" => AGENT_CODEX,

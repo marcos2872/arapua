@@ -257,7 +257,31 @@ Cada card é dispensável e o "dispensado em" é persistido.
 - Window mode: o painel sai para uma janela própria; na árvore aparece um placeholder
   com botão de "trazer de volta". Não persiste entre execuções.
 
-### 3.4 Barra de busca (Find)
+### 3.4 Mouse
+
+- Arrastar sobre a grade seleciona; `Ctrl+Shift+C` / `Ctrl+Shift+V` copiam e colam (o `Ctrl+C`
+  também copia quando há seleção; sem seleção continua sendo `SIGINT`).
+- Com TUI pedindo mouse (`?1000h`…, como `lazygit` e `htop`), o clique e a roda vão para o app da
+  aba e o ponteiro sobre a grade é a seta; **Shift fura** — shift+arrastar e shift+roda voltam a
+  ser seleção e histórico locais.
+- **Botão direito abre o card de contexto no ponteiro**:
+
+  ```
+  ┌───────────────────────────────────┐
+  │ ⧉  copiar             Ctrl+Shift+C │  ← desabilitado sem seleção desta aba
+  ├───────────────────────────────────┤
+  │ ▤  colar              Ctrl+Shift+V │  ← desabilitado sem texto no clipboard
+  └───────────────────────────────────┘
+  ```
+
+  O painel clicado recebe o foco (a seleção não é limpa: copiar é o motivo do clique), "copiar"
+  só habilita quando a seleção é da aba **desse** painel, e "colar" só quando há texto no
+  clipboard — item sem contexto fica apagado, não escondido. Item desabilitado é exatamente o que
+  não faria nada. `Esc` e o clique fora fecham sem escrever nada na PTY; nenhum atalho muda.
+- Com TUI pedindo mouse o card ganha do app (como no Ghostty); **Shift+botão direito** continua
+  indo para o app da aba, a mesma válvula do arrasto e da roda.
+
+### 3.5 Barra de busca (Find)
 
 Sobreposta no topo do painel de terminal; campo de busca + navegação anterior/próximo +
 contagem + botão fechar; `⌘F`, `⌘G`, `⇧⌘G`, `⌘E` (usar seleção).
