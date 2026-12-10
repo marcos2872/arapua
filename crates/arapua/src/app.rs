@@ -4993,6 +4993,7 @@ impl Root {
             notificacoes_ui::popover(
                 palette,
                 self.sidebar_width,
+                theme::STATUS_BAR_HEIGHT + 8.0,
                 &itens,
                 nao_lidas,
                 {

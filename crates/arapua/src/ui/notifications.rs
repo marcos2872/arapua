@@ -79,6 +79,7 @@ pub fn ponto(
 pub fn popover(
     palette: &Palette,
     left: f32,
+    bottom: f32,
     itens: &[Item],
     nao_lidas: usize,
     on_abrir: impl Fn(u64, &mut Window, &mut App) + 'static,
@@ -99,9 +100,9 @@ pub fn popover(
     let mut cartao = modal::card(
         &palette,
         320.0,
-        Ancoragem::Ponto {
+        Ancoragem::Inferior {
             left: left + 12.0,
-            top: theme::TITLE_BAR_HEIGHT + 8.0,
+            bottom,
         },
     )
     .gap(px(theme::SPACE_XS))

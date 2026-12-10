@@ -134,8 +134,10 @@ Subtítulo (nome da pasta, só quando difere do título)
   (amarelo), terminou o turno (verde), erro (vermelho), ocioso (cinza). A cor da marca é só a
   presença: a não lida entra na dica da marca.
 - A marca é o **alvo do popover**: o clique alterna o popover com as notificações daquela
-  worktree. As não lidas da worktree — com ou sem agente (sino, `OSC 9`, status de programa) —
-  ganham um **ponto agregado com contagem** ao lado das marcas, também clicável.
+  worktree. Ele abre **ancorado na base da janela**, à direita da sidebar, para não cobrir o
+  prompt da aba enquanto você lê. As não lidas da worktree — com ou sem agente (sino, `OSC 9`,
+  status de programa) — ganham um **ponto agregado com contagem** ao lado das marcas, também
+  clicável.
 - **Badge com a inicial** quando o agente não tem SVG (`IconName::do_agente`).
 - Entrar na superfície (trocar de aba, focar o painel) marca as notificações dela como lidas.
 - **Não existem**: tint/cor por linha, título customizado, pontos de script na linha,
