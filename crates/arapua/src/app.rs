@@ -50,7 +50,7 @@ use crate::{
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
-        kit::icon_button::icon_button_with_hint,
+        kit::{button::Variante, icon_button::icon_button_with_hint},
         menu::{
             ContaAction, ContaNoMenu, LinhaAction, MenuAction, RepoAction, ScriptMenuAction,
             ScriptNoMenu, TerminalAction, menu, menu_da_linha, menu_de_contas, menu_de_scripts,
@@ -4973,11 +4973,13 @@ impl Root {
                 let id = *id;
                 let message =
                     format!("O diretório de {name} será removido do disco. Não dá para desfazer.");
+                let mut props = DialogProps::new("apagar worktree", &message, "Apagar");
+                props.confirmacao = Variante::Danger;
 
                 Some(
                     dialog(
                         palette,
-                        DialogProps::new("apagar worktree", &message, "Apagar"),
+                        props,
                         cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
                     )
@@ -5042,10 +5044,13 @@ impl Root {
                     format!("{name} sai da lista do arapua. A pasta no disco não muda.")
                 };
 
+                let mut props = DialogProps::new("remover repositório", &message, "Remover");
+                props.confirmacao = Variante::Danger;
+
                 Some(
                     dialog(
                         palette,
-                        DialogProps::new("remover repositório", &message, "Remover"),
+                        props,
                         cx.listener(move |this, _, _, cx| this.confirm_remove_repository(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
                     )

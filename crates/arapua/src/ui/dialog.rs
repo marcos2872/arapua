@@ -23,6 +23,8 @@ pub struct DialogProps {
     pub message: SharedString,
     /// Rótulo do botão de confirmar.
     pub confirm_label: SharedString,
+    /// Papel da confirmação: ações destrutivas usam a variante de perigo.
+    pub confirmacao: Variante,
     /// Corpo extra (lista de escolha), desenhado entre a mensagem e os botões.
     pub body: Option<AnyElement>,
 }
@@ -34,6 +36,7 @@ impl DialogProps {
             title: title.to_owned().into(),
             message: message.to_owned().into(),
             confirm_label: confirm_label.to_owned().into(),
+            confirmacao: Variante::Primary,
             body: None,
         }
     }
@@ -72,7 +75,7 @@ pub fn dialog(
                         &palette,
                         "dialog-confirm",
                         props.confirm_label,
-                        Variante::Primary,
+                        props.confirmacao,
                     )
                     .on_click(on_confirm)
                     .render()
