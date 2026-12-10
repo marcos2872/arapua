@@ -4,9 +4,11 @@ Este documento assume o objetivo declarado: **reimplementar do zero, sem reusar 
 Swift**. Ele não tenta "traduzir" o app; ele separa o que é *produto* (copiar conceito),
 o que é *processo externo* (reaproveitar binário) e o que é *plataforma* (substituir).
 
-A stack de destino é **Rust + GPUI**, com **`libghostty` completo** como terminal (o
-levantamento que embasou a escolha já está incorporado a este documento). A versão original deste documento recomendava GTK4/libadwaita;
-esta versão substitui aquela decisão e mantém o resto (riscos, fases, matriz de paridade).
+A stack de destino é **Rust + GPUI**, com o **núcleo VT do Ghostty** (`libghostty-vt`, pela crate
+`ghostty-vt`) e o grid desenhado no GPUI — a opção B da tabela abaixo, que é o que o código faz. A
+versão original deste documento recomendava GTK4/libadwaita e depois a opção A (superfície completa
+do `libghostty` embutida); as duas foram descartadas na prática, e o que decidiu está em
+[terminal-fidelidade.md](terminal-fidelidade.md).
 
 ---
 
@@ -17,20 +19,19 @@ No Linux, com UI em GPUI, os caminhos avaliados foram:
 
 | Caminho | Como fica | Prós | Contras |
 |---|---|---|---|
-| **A. Embutir `libghostty` completo numa janela GPUI** (escolhido) | App novo em Rust/GPUI; a superfície do Ghostty (emulador + renderer + config + keybinds + temas) é composta dentro da janela GPUI, e o arapua cuida de abas/splits/sidebar | Usa o emulador maduro e o que é mais difícil de escrever (render de grid, IME, seleção, escape sequences); Ghostty já faz exatamente isso no seu apprt Linux, então há precedente | Acoplamento a uma API externa em evolução; ponte de input/IME/foco entre GPUI e Ghostty; composição de GPU compartilhada |
-| **B. Só o núcleo VT (`libghostty-vt`) + render no GPUI** | O arapua desenha o grid no pipeline do GPUI; usa o parser/estado do Ghostty | Mais controle visual; padrão de terminais GPUI do ecossistema (termy, tty7, shellwing, Shepherd) | Mais código nosso (grid, cursor, seleção, scrollback, ligaduras, IME) e mais chance de divergência visual |
+| **A. Embutir `libghostty` completo numa janela GPUI** | App novo em Rust/GPUI; a superfície do Ghostty (emulador + renderer + config + keybinds + temas) é composta dentro da janela GPUI, e o arapua cuida de abas/splits/sidebar | Usa o emulador maduro e o que é mais difícil de escrever (render de grid, IME, seleção, escape sequences); Ghostty já faz exatamente isso no seu apprt Linux, então há precedente | Acoplamento a uma API externa em evolução; ponte de input/IME/foco entre GPUI e Ghostty; composição de GPU compartilhada (o apprt do Ghostty é GTK) |
+| **B. Só o núcleo VT (`ghostty-vt`) + render no GPUI** (escolhido) | O arapua desenha o grid no pipeline do GPUI; usa o parser/estado do Ghostty pela crate `ghostty-vt` | Uma janela só, um pipeline só; o que é difícil (escape sequence, grade, reflow, imagens) continua no Ghostty; padrão dos terminais GPUI do ecossistema | Mais código nosso de desenho (métrica, moldura e bloco, imagens, cache de linha) e mais chance de divergência visual |
 | **C. Partir do apprt GTK do Ghostty** | Fork do app GTK e adicionar camadas de produto | Reaproveita tudo de terminal | A UI seria GTK, não GPUI → descartado pela stack escolhida |
 | **D. Emulador próprio ou widget de terceiros** | VTE ou similar | Simples | Perde performance e fidelidade de escape sequences; não é "um terminal muito bom" |
 
-**Decisão:** A. B fica como plano de contingência documentado (se a API de superfície do
-`libghostty` se mostrar impraticável para embutir num app GPUI, o núcleo VT já é a mesma
-base e a Fase 0 continua válida com outro renderizador).
-
-> Verificação necessária antes da fase 0: como compor a superfície do `libghostty` dentro de
-> uma janela GPUI — superfície de GPU compartilhada, janela-filha nativa (X11/Wayland subsurface)
-> ou textura intermediária — e como encaminhar input, foco e IME nos dois sentidos. A
-> implementação de referência embute essa API numa camada própria (`GhosttyKit`), o que mostra
-> que ela é suficiente, mas muda com frequência: **fixe uma versão**.
+**Decisão: B.** A opção A exigiria compor o apprt (GTK) do Ghostty com a janela GPUI ou
+compartilhar superfície de GPU entre os dois — nenhum dos dois se pagou. Com B, o
+`ghostty-vt` 0.9 (com o `libghostty-vt` compilado no `build.rs`, o que exige **Zig 0.17.x**)
+entrega grade, reflow, cursor, paleta, imagens do kitty gráfico, selection e o key encoder; a
+crate `terminal` só converte o snapshot em desenho e devolve à PTY o que o app pediu. A
+contrapartida conhecida são os detalhes de desenho que passaram a ser nossos — moldura e bloco
+desenhados em `ui/box_draw.rs`, métrica medida na fonte, cache de linha — e as pendências de
+fidelidade listadas em `terminal-fidelidade.md` (OSC 8 e IME ainda abertos).
 
 ---
 
@@ -40,9 +41,9 @@ base e a Fase 0 continua válida com outro renderizador).
 |---|---|---|
 | Janela / app | SwiftUI `App`, `NSWindow` | `gpui_platform::application()` + `App::open_window` (GPUI) |
 | Criação do projeto | Xcode + SwiftPM | Cargo workspace próprio (`crates/arapua`), com `gpui` 0.2 do crates.io; `create-gpui-app` fica de lado por depender do git do monorepo do Zed |
-| Layout 3 colunas | `NavigationSplitView` | `div().flex()` do GPUI + `Resizable`/`Sidebar` do `gpui-component` |
-| Lista da sidebar | `List(.sidebar)` + seções | Lista virtualizada do `gpui-component` com **snapshot por linha** (`Entity` própria, `cx.notify()` só na linha que mudou) |
-| Toolbar | `NSToolbar` | `h_flex` + `Button`/`IconButton`/`DropdownMenu` do `gpui-component` |
+| Layout 3 colunas | `NavigationSplitView` | `div().flex()` do GPUI (sidebar de largura arrastável, workspace, inspetor à direita) |
+| Lista da sidebar | `List(.sidebar)` + seções | `div()` por linha, sem virtualização; o desenho do terminal é que tem cache por linha (`ui/terminal_view::CacheDeLinhas`) |
+| Toolbar | `NSToolbar` | `div()` + `ui/kit` (botão, `icon_button`, chip) e `ui/menu` (cards ancorados) |
 | Menus do app | `CommandMenu`/`CommandGroup` (NSMenu) | Menus declarativos em GPUI/DropdownMenu, reconstruídos a partir do estado; menu global do sistema via D-Bus é **melhor esforço** |
 | Ícone na bandeja | `MenuBarExtra` | **StatusNotifierItem** (crate `ksni` ou D-Bus direto). No GNOME puro exige extensão AppIndicator — trate como "melhor esforço" |
 | Abrir editor/arquivo | `NSWorkspace` + LaunchServices | `xdg-open` + leitura de **desktop entries** (`/usr/share/applications`, `~/.local/share/applications`) + CLIs conhecidos |
@@ -50,18 +51,17 @@ base e a Fase 0 continua válida com outro renderizador).
 | Segredos (licença) | Keychain | libsecret (`org.freedesktop.secrets`, via `oo7`/zbus) ou arquivo com `0600` |
 | Updater | Sparkle + appcast | empacotamento da distro (Flatpak/AppImage/.deb); sem updater próprio na v1 |
 | Hotkey global | Carbon `RegisterEventHotKey` | portal `GlobalShortcuts` (Wayland, via `ashpd`) / `XGrabKey` (X11, via `x11rb`); sempre com fallback via keybinding do compositor |
-| Log | `os.Logger` | `tracing` por subsistema (`tracing-subscriber`); journald (`tracing-journald`) ou stderr JSON |
 | Crash/analytics | Sentry/PostHog SDKs | mesmos serviços têm SDK Rust/Linux (fora da v1) |
-| Ícones | SF Symbols | SVGs embutidos (assets GPUI, rasterizados com `resvg`) + marcas próprias (agentes, forges, git) |
+| Ícones | SF Symbols | SVGs embutidos (`include_bytes!` em `assets.rs`, rasterizados com `resvg` pelo GPUI) + marcas próprias (agentes, GitHub) |
 | Tipografia escalável | Dynamic Type + fator próprio | `font-kit` para as fontes do sistema + fator próprio de 1.0/1.15/1.30 |
-| Cores de sistema | `NSColor` semânticas | tokens de tema do app (base `gpui-component`) seguindo claro/escuro do sistema (`org.freedesktop.portal.Settings`); **nunca** hex fixo fora dos temas do terminal |
+| Cores de sistema | `NSColor` semânticas | `theme::Palette` escura/clara, `sistema` seguindo `WindowAppearance` do GPUI; **nunca** hex fixo fora de `theme.rs` |
 | Acessibilidade | `NSAccessibility` | AT-SPI2 via `accesskit` (o GPUI já expõe nós de acessibilidade) |
 | Drag & drop de abas | `NSPasteboard` + `UTType` privado | drag interno do GPUI com payload tipado — não passa pelo clipboard do sistema, então não vaza para outro app |
-| Watcher de arquivos | `DispatchSource`/FSEvents | `notify` (inotify) com debounce |
-| Processos | `Process` | `tokio::process` com login shell |
+| Processos | `Process` | `std::process::Command` (`git`, `zmx`, `gh`), sempre em thread própria quando é I/O que trava |
+| Log | `os.Logger` | fila em memória com teto (`crates/arapua/src/log.rs`), lida pela aba `dev` das Configurações e pelo stderr |
 | Render de UI | Core Animation / Metal | GPUI (Blade: Vulkan/GL/Metal) |
-| Emulador/render de terminal | `libghostty` embutido numa view | `libghostty` completo embutido atrás de `ghostty.rs` (ver §1) |
-| Estado assíncrono | Swift Concurrency + relógio injetado | `tokio` + **relógio injetável** (trait `Clock`) para testar debounces |
+| Emulador/render de terminal | `libghostty` embutido numa view | `ghostty-vt` (núcleo VT) atrás de `crates/terminal`, grid desenhado no GPUI (ver §1) |
+| Estado assíncrono | Swift Concurrency + relógio injetado | `Instant` + instantes de vencimento guardados no `Root` (debounce à mão; os testes usam tempo injetado só nas funções puras) |
 | Estado observável | TCA (`@ObservableState`, reducers, effects) | store unidirecional próprio: `State` imutável + `Event` + `update()` puro + commands (`enum Command`) executados por um executor |
 
 ### 2.1 Sobre "não reusar código": o que ainda assim vale reaproveitar
@@ -104,26 +104,21 @@ no arapua, `core-state` (estado + `update`), `ui-*` (entities GPUI) e `clients` 
 ## 4. Componentes a construir (ordem de dependência)
 
 ```
-core-state ─┬─ ghostty (camada do libghostty: superfície, input, IME, temas)
-            ├─ sessions (zmx)
-            ├─ git-repo (git + worktrees)
-            ├─ layout (split tree, tabs)
-            └─ persistence (config + state + layouts)
-                        │
-        ┌───────────────┴───────────────┐
-   ui-sidebar                      ui-detail (tabs/splits)
-   ui-inspectors                   ui-palette
-   ui-settings                     ui-menus/tray
-                        │
-                 agent-presence (OSC + hooks)
-                        │
-                 cli + socket + deeplinks
-                        │
-                 forge (gh/glab)
+crates/
+├── core-state ── State, Event, Command, update() puro (layout, repositórios, presença,
+│                 notificações, paleta, scripts) — sem I/O, sem GPUI
+├── terminal ──── PTY (portable-pty) + emulador (ghostty-vt) + input
+├── sessions ──── zmx (argv, socket, leitor passivo) + scanner de OSC
+├── git-repo ──── repositórios e worktrees via binário git
+├── persistence ─ caminhos XDG, leitura tolerante, state.json, routes.json, scripts, agentes,
+│                 github, recência da paleta
+├── control ───── socket de controle, protocolo do CLI, deeplinks, política
+└── arapua ────── binário: boot, Root (composição, telas, terminais), ui/*
 ```
 
-Cada nó deve ser testável **sem** a UI: o teste de "criar worktree" não abre janela.
-As crates de UI dependem de `gpui` + `gpui-component`; nenhuma outra camada conhece GPUI.
+Cada nó é testável **sem** a UI: o teste de "criar worktree" não abre janela, e o teste de
+teclado do terminal não precisa de display. Só `crates/arapua` depende de `gpui`; nenhuma outra
+camada o conhece.
 
 ---
 
@@ -148,6 +143,9 @@ As crates de UI dependem de `gpui` + `gpui-component`; nenhuma outra camada conh
 ---
 
 ## 6. Fases (com critério de aceite)
+
+> A numeração abaixo é a do **porte** (o que construir primeiro, risco na frente). O checklist
+> vivo de tarefas usa outra escala — `tasks.md` fases 1 a 7 — e é ele que diz o que está feito.
 
 ### Fase 0 — Terminal de pé (risco máximo primeiro)
 
@@ -194,17 +192,19 @@ clicar leva à superfície.
 
 Command palette, inspetores (arquivos, notificações, git), scripts (setup/archive/delete/
 run/…), janela de ajustes, atalhos customizáveis.
-**Aceite:** paridade com `02` § 9 nos atalhos principais; scripts rodando com as env vars.
+**Aceite:** os atalhos de `02` §9.2 funcionando; scripts rodando com as env vars.
 
-### Fase 7 — Forges
+### Fase 7 — Conforto (entregue)
 
-`gh`/`glab`, PR por branch, checks, ações de merge.
-**Aceite:** PR, checks e merge aparecem e funcionam.
+Command palette, inspetor de git e de notificações, scripts e a janela de Ajustes.
+**Aceite:** paridade dos atalhos principais (`02` §9.2) e script rodando com as
+`ARAPUA_SCRIPT_*`. Plano: [fase-7-plano.md](fase-7-plano.md).
 
-### Fase 8 — Polimento
+### Fora do escopo
 
-Hibernação, window mode, hotkey global, menu bar/tray, acessibilidade, i18n, empacotamento
-(Flatpak? AUR? .deb+AppImage), updater.
+Hibernação (entregue na fase 4, não no polimento), window mode, hotkey global, menu bar/tray,
+acessibilidade (AT-SPI), i18n, empacotamento e updater. Forges (`gh`/`glab`, PR e merge) também
+ficaram de fora: a fase 8 foi descartada.
 
 ---
 
@@ -221,10 +221,9 @@ Hibernação, window mode, hotkey global, menu bar/tray, acessibilidade, i18n, e
 | Agentes | detecção por OSC 7501 | hooks instaláveis, badges, notificações ricas, liveness | 11 agentes, pastas custom, grade de capacidades |
 | Notificações | in-app + badge | sistema, som, retenção, mute, jump-to-unread, carrinho OSC 9 × notify rico | mover notificado ao topo |
 | CLI/deeplinks | `open`, `worktree`, `tab`, `pane` | resto do catálogo, query, ACK adiado | `settings` por seção |
-| PR/forge | — | GitHub (estado + checks + merge) | GitLab, merge queue, copiar logs |
 | Ajustes | tema/aparência, worktrees | todas as seções + atalhos | por repositório |
 | Arquivos | árvore + abrir | stage/unstage, descartar, mover com conflito, paginação por pasta | cópia de caminho, criar arquivo/pasta |
-| Extras | — | file explorer, command palette | tray, hotkey global, updates |
+| Extras | — | command palette | file explorer, tray, hotkey global, updates |
 
 ---
 
@@ -251,15 +250,12 @@ Hibernação, window mode, hotkey global, menu bar/tray, acessibilidade, i18n, e
       chega e `⇧⌘U`-equivalente me leva até ela.
 - [ ] `arapua tab new --input "make test"` dentro do terminal cria a aba naquele worktree.
 - [ ] `arapua://worktree/<id>/archive` de fora do app arquiva o worktree.
-- [ ] O PR da branch aparece no inspetor com checks e botão de merge.
 - [ ] Clico em "Run" e o script roda com `ARAPUA_WORKTREE_PATH` apontando certo.
 - [ ] Alterno o tema claro/escuro e o terminal + cromagem acompanham.
 - [ ] Fecho a aba com um processo rodando e o app pergunta antes.
 - [ ] Toda ação que tem atalho mostra o atalho no tooltip e no menu.
 - [ ] Deixo uma aba hibernar (ou forço com pressão de memória) e ela ainda muda título e
       gera notificação enquanto está dormindo.
-- [ ] No inspetor de arquivos, faço stage, descarto alteração e movo um arquivo para uma
-      pasta que já tem outro de mesmo nome (recebo a escolha de conflito).
 - [ ] O título da janela mostra `repo · aba` e é o que aparece no seletor do sistema.
 - [ ] Rodo um hook de agente por SSH (sem `ARAPUA_SOCKET_PATH`) e o badge aparece sem `pid`.
 

@@ -54,42 +54,41 @@ mesma pasta, já normalizados para o nome e a stack do arapua:
 | `02-interface-e-aparencia.md` | Layout da janela, sidebar linha a linha, tab strip, inspetores, palette, cores, atalhos, acessibilidade | FR de UI, FR-048 |
 | `03-funcionalidades.md` | Catálogo funcional com as regras de comportamento | §4 (todos os FR) |
 | `04-dados-persistencia-e-ambientes.md` | Arquivos, esquemas, env vars, migrações, robustez | FR-044, FR-045 |
-| `05-integracoes-e-protocolos.md` | git/`wt`, `zmx`, `libghostty`, hooks/OSC, forges, SSH, CLI, deeplinks | FR-025…FR-037, FR-041…FR-043 |
+| `05-integracoes-e-protocolos.md` | git/`wt`, `zmx`, `libghostty`, hooks/OSC, GitHub (conta), SSH, CLI, deeplinks | FR-025…FR-034, FR-041…FR-043 |
 | `06-porte-e-stack.md` | Matriz de substituição para a stack do arapua, componentes, riscos, fases, matriz de paridade, o que não copiar | §3 (prioridades), §8 (fora de escopo), §9 (riscos) |
 
 ---
 
 ## 2. Stack de desenvolvimento
 
-O documento de referência `06-porte-e-stack.md` já está normalizado para a stack escolhida:
-UI em Rust + GPUI (ecossistema do `lib.txt`) e terminal com o **`libghostty` completo**
-embutido. Nada nesta spec depende de GTK/libadwaita.
+O documento de referência `06-porte-e-stack.md` está normalizado para a stack **que o código usa**
+(é o que está no `Cargo.toml` da raiz e de cada crate):
 
 | Necessidade | Escolha | Origem |
 |---|---|---|
-| Linguagem / runtime | Rust (edição 2021+, toolchain estável) | `06-porte-e-stack.md` §2 |
-| Framework de UI | **GPUI** (`gpui` 0.2.x + `gpui_platform`, Apache-2.0) — híbrido immediate/retained, GPU | `06-porte-e-stack.md` §2 |
-| Componentes | `gpui-component` (longbridge) como base; `guise`/`gpuicn`/`adabraka-ui` só se houver lacuna real | `06-porte-e-stack.md` §2 (componentes) |
-| Núcleo de terminal | **`libghostty` completo** (emulador + renderer + config + keybinds + temas), atrás da camada `ghostty.rs`; o arapua embute a superfície do Ghostty em vez de escrever um emulador | `06-porte-e-stack.md` §1 |
+| Linguagem / runtime | Rust estável, edição 2024, `rust-version = 1.90` | `Cargo.toml` |
+| Framework de UI | **GPUI** (`gpui` 0.2.x, Apache-2.0) — híbrido immediate/retained, GPU | `06-porte-e-stack.md` §2 |
+| Componentes | kit próprio em `crates/arapua/src/ui/kit/` (botão, campo, modal, lista, chip, seção, segmentado, stepper). **`gpui-component` não entrou** | `componentizacao-ui.md` |
+| Núcleo de terminal | **`ghostty-vt` 0.9** (núcleo VT do Ghostty, com o `libghostty-vt` compilado no `build.rs` — exige Zig 0.17.x) atrás de `crates/terminal`; o grid é desenhado no GPUI | `06-porte-e-stack.md` §1, `terminal-fidelidade.md` |
+| PTY | `portable-pty` (crate própria nossa por cima) | `crates/terminal/src/pty.rs` |
 | Persistência de sessão | `zmx` (processo externo, um por superfície) | `05-integracoes-e-protocolos.md` §2 |
-| Assíncrono | `tokio` (I/O fora da thread de UI; estado sempre na thread de UI) | `06-porte-e-stack.md` §3 (contrato) |
-| Modelo de estado | store unidirecional próprio: `State` + `enum Event` + `update()` puro + `enum Command` executado por executor injetável | `06-porte-e-stack.md` §3 |
-| git / forges | binários `git`, `gh`, `glab` (dependências de sistema) | `05-integracoes-e-protocolos.md` §1, §5 |
-| Estrutura do projeto | Cargo workspace próprio, `gpui` 0.2 do crates.io (o template `create-gpui-app` depende do git do monorepo do Zed) | `docs/dev.md`, `Cargo.toml` |
-| DX | `gpui-devtools` para inspeção de elementos/layout durante o desenvolvimento | `06-porte-e-stack.md` §2 (componentes) |
+| Assíncrono | threads + canais (`std::thread`, `mpsc`) e o laço de 8 ms da UI; **sem `tokio`** | `06-porte-e-stack.md` §2 |
+| Modelo de estado | store unidirecional próprio: `State` + `enum Event` + `update()` puro + `enum Command` executado pelo `Root` | `06-porte-e-stack.md` §3 |
+| git / GitHub | binários `git`, `gh` (dependências de sistema) | `05-integracoes-e-protocolos.md` §1, §5 |
+| Estrutura do projeto | Cargo workspace próprio com sete crates (ver `plan.md`), `gpui` 0.2 do crates.io (o template `create-gpui-app` depende do git do monorepo do Zed) | `docs/dev.md`, `Cargo.toml` |
+| JSON | `serde`/`serde_json` nos arquivos de estado; `config.json` tem parser à mão | `04-dados-persistencia-e-ambientes.md` §1 |
 
-Consequências arquiteturais que vêm da troca:
+Consequências arquiteturais que vêm da escolha:
 
-- **Sem GTK**: não há `GtkListView`, `GMenu`, `GSubprocess` nem CSS do libadwaita. Listas viram
-  listas GPUI com snapshots por linha; menus viram menus GPUI (declarativos); processos via
-  `std::process`/`tokio::process`; temas via tokens do app.
-- **Terminal é camada nativa, não surface GPUI**: a superfície do `libghostty` é composta dentro da
-  janela GPUI (imagem/handle de GPU), com o arapua dirigindo input, foco, IME, resize e ciclo de
-  vida. O ganho é usar o emulador maduro em vez de escrever grid/scrollback; o custo é o
-  acoplamento a uma API externa e a ponte de input/IME entre GPUI e Ghostty (risco nº 1 do `06`).
-- **Isolamento obrigatório**: `libghostty` (API em evolução, ver `06-porte-e-stack.md` §5 riscos
-  1–2) fica atrás de **uma única camada** (`ghostty.rs`) com interface própria do app — nenhum
-  widget, lista ou store conhece tipos do Ghostty.
+- **Sem GTK**: não há `GtkListView`, `GMenu`, `GSubprocess` nem CSS do libadwaita. Listas e menus
+  são `div()` do GPUI; processos são `std::process::Command` numa thread quando o I/O trava.
+- **Terminal é nucleo VT + desenho nosso**: o `ghostty-vt` interpreta a escape sequence e mantém a
+  grade; a crate `terminal` converte o snapshot e o `ui/terminal_view` desenha no GPUI (moldura e
+  bloco em `ui/box_draw.rs`). O que é difícil continua no Ghostty; o custo é o detalhe de desenho
+  ser nosso (métrica, imagens, cache de linha) e as pendências de `terminal-fidelidade.md`.
+- **Isolamento obrigatório**: tipos do `ghostty-vt` só aparecem na fronteira de `crates/terminal`
+  (o evento de mouse e os mods de teclado) — nenhum widget, lista ou store os conhece.
+- **`unsafe` proibido no workspace** (`unsafe_code = "forbid"`): o FFI mora na crate externa.
 
 ---
 
@@ -102,12 +101,13 @@ testável e demonstrável sozinha.
 
 Como pessoa desenvolvedora, abro o arapua e tenho um terminal nativo, rápido e correto: digito,
 seleciono, copio/colo, redimensiono a janela, mudo o tema, e consigo rodar `vim`, `htop`, `less` e
-um agente de código com acentuação e CJK corretos.
+um agente de código com acentuação correta (CJK depende do IME do sistema, que ainda não existe no
+app).
 
 **Por que P1**: sem superfície de terminal sólida não existe produto — é o risco máximo.
 
 **Teste independente**: abrir o app, rodar os 4 programas acima, alternar tema claro/escuro,
-redimensionar sem artefato, digitar texto composto (acentos, dead keys, CJK).
+redimensionar sem artefato, digitar texto com acento e dead key em pt-BR.
 
 **Cenários de aceite**:
 
@@ -122,20 +122,20 @@ redimensionar sem artefato, digitar texto composto (acentos, dead keys, CJK).
 
 ### História 2 — Abas e splits (Prioridade: P1)
 
-Como pessoa desenvolvedora, divido o painel em até 4 direções, abro várias abas por painel, movo
-abas entre painéis arrastando, foco por direção e dou zoom num painel.
+Como pessoa desenvolvedora, divido o painel à direita e abaixo, abro várias abas por painel, movo
+o foco por direção e dou zoom num painel.
 
 **Por que P1**: é o "leak de produto" da Fase 1 do `06`; sem isso o app não passa de um emulador.
 
-**Teste independente**: criar 2 splits, 3 abas num deles, mover uma aba para o outro painel,
-focar com atalho de direção, fechar painel.
+**Teste independente**: criar 2 splits, 3 abas num deles, focar com atalho de direção, fechar aba
+e fechar painel (fechando a última aba dele).
 
 **Cenários de aceite**:
 
 1. **Dado** um painel, **quando** peço split à direita, **então** nasce um painel novo com uma aba
    nova e o foco vai para ela.
-2. **Dado** 3 abas, **quando** arrasto a segunda para a borda do painel, **então** ela vira um
-   split novo, na posição indicada pela borda.
+2. **Dado** 3 abas num painel, **quando** fecho a aba selecionada, **então** a vizinha assume e o
+   layout não se reorganiza à toa. (Arrastar aba entre painéis não existe.)
 3. **Dado** um painel focado, **quando** peço zoom e repito, **então** maximiza e depois restaura a
    geometria anterior (razões preservadas).
 
@@ -144,8 +144,8 @@ focar com atalho de direção, fechar painel.
 ### História 3 — Repositórios e worktrees na sidebar (Prioridade: P2)
 
 Adiciono repositórios (git ou pasta comum), vejo as worktrees com seus estados, crio uma worktree
-com prompt (nome, base ref, upstream, destino, pin), seleciono, arquivo, deleto — com scripts
-bloqueantes rodando antes e a sidebar refletindo cada mudança.
+pelo diálogo (nome e base) ou no modo rápido, seleciono, arquivo, deleto — e a sidebar reflete cada
+mudança.
 
 **Por que P2**: é o coração do produto depois do terminal, mas depende dele para ter valor.
 
@@ -156,8 +156,8 @@ encontrar a sidebar idêntica.
 
 1. **Dado** um repositório git, **quando** crio uma worktree com nome já existente, **então** o app
    recusa antes de tocar no disco, com mensagem específica.
-2. **Dado** uma worktree com `archive` script configurado, **quando** arquivo, **então** o app abre
-   a aba `Archive Script`, espera o exit code e só então esconde a linha.
+2. **Dado** uma worktree listada, **quando** arquivo, **então** a linha vai para a seção arquivadas
+   com a data e o layout dela continua no disco (script bloqueante não existe).
 3. **Dado** uma pasta comum (sem git), **quando** adiciono, **então** ela aparece com um worktree
    sintético e as ações de git ficam ausentes (não desabilitadas com erro).
 
@@ -228,41 +228,22 @@ notificação e jump-to-unread; repetir por SSH.
 
 ### História 7 — Conforto: palette, inspetores, scripts, ajustes (Prioridade: P4)
 
-Uso a command palette para tudo, vejo o inspetor de arquivos com stage/unstage/discard de verdade,
-rodo scripts com as env vars certas e ajusto o app numa janela de Ajustes.
+Uso a command palette para tudo, vejo o inspetor de git (branch, ahead/behind, diffs) e o de
+notificações, rodo scripts com as env vars certas e ajusto o app numa janela de Ajustes.
 
 **Por que P4**: paridade real; o produto funciona sem, mas não encanta.
 
-**Teste independente**: abrir palette e executar 10 ações distintas; no inspetor fazer stage,
-descartar e mover com conflito; rodar `run` e conferir `ARAPUA_WORKTREE_PATH`.
+**Teste independente**: abrir palette e executar 10 ações distintas; conferir branch e diffs no
+inspetor de git; rodar um script e conferir `ARAPUA_WORKTREE_PATH`.
 
 **Cenários de aceite**:
 
 1. **Dado** a palette aberta, **quando** busco pelo atalho (`Ctrl+D`), **então** o item de split
    aparece; itens sem contexto ficam desabilitados, não ocultos.
-2. **Dado** uma pasta com arquivo homônimo, **quando** movo um arquivo para lá, **então** recebo a
-   escolha de conflito (substituir, manter ambos, cancelar) e a operação é atômica.
+2. **Dado** uma worktree com alterações, **quando** abro o inspetor de git, **então** vejo branch,
+   ahead/behind e `+N/−N` do índice e da árvore, lidos sem travar a janela.
 3. **Dado** um script `run` já rodando, **quando** peço para rodar de novo, **então** o app foca a
    aba existente em vez de duplicar.
-
----
-
-### História 8 — Forges: PR no inspetor (Prioridade: P5)
-
-Vejo o PR da branch do worktree com título, estado, checks e veredito de prontidão, e executo
-ações (abrir, marcar pronto, merge, re-executar checks).
-
-**Por que P5**: alto valor, baixo risco; último da fila.
-
-**Teste independente**: com `gh` autenticado, selecionar worktree com PR e ver os dados; executar
-merge.
-
-**Cenários de aceite**:
-
-1. **Dado** um PR com conflito, **quando** o inspetor carrega, **então** o veredito é "conflito",
-   com precedência sobre checks e review.
-2. **Dado** `gh` ausente, **quando** abro o inspetor, **então** o app mostra o remédio de instalação
-   e não quebra a sidebar.
 
 ---
 
@@ -304,76 +285,76 @@ merge.
 
 ### Terminal e sessões
 
-- **FR-001**: O sistema DEVE renderizar superfície de terminal nativa acelerada por GPU usando o
-  **`libghostty` completo** atrás da camada `ghostty.rs`, com grid, cursor, scrollback, seleção,
-  copy/paste, busca e zoom de fonte.
-- **FR-002**: O sistema DEVE implementar IME e texto composto corretamente (acentos, dead keys, CJK,
-  ditado) na superfície — requisito de aceite da Fase 0.
-- **FR-003**: Cada superfície DEVE ser uma sessão do daemon `zmx` identificada por UUID, reatada ao
-  reabrir com o cwd salvo; sessão ausente DEVE ser criada, daemon ausente DEVE degradar para sessão
-  não persistente com aviso.
+- **FR-001**: O sistema DEVE renderizar a grade do terminal acelerada por GPU, com o **núcleo VT do
+  Ghostty** (`ghostty-vt`) interpretando a escape sequence e o desenho no GPUI: grid, cursor,
+  scrollback, seleção (ancorada no texto), copy/paste e zoom de fonte. **Busca (find) e IME não
+  existem** (`terminal-fidelidade.md`).
+- **FR-002**: Texto composto DEVE funcionar no que o encoder do `ghostty-vt` cobre — acento e tecla
+  morta viram o caractere do layout. **IME de composição (CJK, ditado) não está implementado**
+  (`terminal-fidelidade.md` item 12).
+- **FR-003**: Cada aba DEVE ser uma sessão do daemon `zmx` chamada `app-<id da aba>`, reatada ao
+  reabrir com o cwd salvo (`OSC 7`) e o comando de retomada do agente (`OSC 3008`); sessão ausente
+  DEVE ser criada, daemon ausente DEVE degradar para sessão não persistente com aviso na barra.
 - **FR-004**: O sistema DEVE suportar três estados de superfície (viva, hibernada, sem sessão) e,
   no estado hibernado, manter **cliente passivo** no socket da sessão para extrair título, sino,
   notificação, presença e fim de comando do stream sem renderizar.
-- **FR-005**: A hibernação DEVE ocorrer após 5 minutos de aba oculta, preservando vivas as abas dos
-  3 worktrees selecionados mais recentemente, com reavaliação a cada mudança de visibilidade e
-  timer re-armado quando a elegibilidade muda.
-- **FR-006**: O sistema DEVE aplicar o tema claro/escuro do app ao terminal (com opção de respeitar
-  a config do Ghostty) e seguir o fundo reportado por `OSC 11` na cromagem da janela.
-- **FR-007**: A política de clipboard DEVE ser: `OSC 52` lido sempre, escrito só com aprovação;
-  `OSC 5522` (Kitty) negado enquanto não houver prompt de confirmação; escrita com superfície
-  destruída descartada.
+- **FR-005**: A hibernação DEVE ocorrer após 5 minutos de aba oculta (`ARAPUA_HIBERNATE_MS` encurta
+  para testar), preservando vivas as abas dos 3 worktrees selecionados mais recentemente.
+- **FR-006**: O sistema DEVE aplicar o tema claro/escuro do app ao terminal (a paleta de 16 cores
+  vem de `terminal_theme`, não da config do Ghostty). **A cromagem da janela não segue `OSC 11`**:
+  não existe tint de janela.
+- **FR-007**: A política de clipboard é: `OSC 52` escrito pela aba vai para o clipboard do sistema;
+  o arapua **não lê** o clipboard por OSC e `OSC 5522` (Kitty) não é tratado.
 
 ### Layout, abas e painéis
 
 - **FR-008**: Um worktree DEVE ter exatamente um layout, modelado como árvore binária de splits
-  (direção + razão 0.1–0.9), com uma lista de abas e uma aba selecionada **por painel**.
-- **FR-009**: O sistema DEVE permitir nova aba (herdando o cwd da superfície focada), renomear
-  inline, fechar (respeitando `confirmCloseTab`: `busy`/`always`/`never`) e reordenar por arraste.
-- **FR-010**: O sistema DEVE permitir split à direita/abaixo (esquerda/acima desligados por padrão),
-  foco por direção pela geometria, redimensionar, zoom e equalizar.
-- **FR-011**: Arrastar aba DEVE permitir mover para outro painel, criar split na borda solta ou
-  split de largura total, sem vazar o payload para outro app.
-- **FR-012**: O título de aba DEVE seguir a precedência `custom` > título reportado pelo programa >
-  `"<prefixo> N"`, e o título reportado DEVE ser aplicado ao layout no máximo uma vez por mudança.
-- **FR-013**: Window mode DEVE destacar um painel para janela própria (não persistido; ao reabrir
-  volta para a árvore).
+  (direção + razão presa em 0.1–0.9), com uma lista de abas e uma aba selecionada **por painel**.
+- **FR-009**: O sistema DEVE permitir nova aba (herdando o cwd da superfície focada) e fechar a aba.
+  **Renomear inline, reordenar por arraste e `confirmCloseTab` não existem**: fechar aba é imediato.
+- **FR-010**: O sistema DEVE permitir split à direita e abaixo, foco por direção, redimensionar por
+  atalho e zoom. **Equalizar e split para a esquerda/acima não existem.**
+- **FR-011**: **Não existe** arrastar aba entre painéis nem drop em borda; a árvore só muda por
+  atalho (`Ctrl+Alt+R`/`Ctrl+Alt+B`) e por fechar a última aba de um split.
+- **FR-012**: O título de aba segue `custom` > título reportado pelo programa (`OSC 2`) >
+  `"<prefixo> N"`, e o título reportado é aplicado ao layout uma vez por mudança.
+- **FR-013**: **Window mode não existe**: o painel só ocupa tudo pelo zoom da árvore.
 
 ### Repositórios e worktrees
 
-- **FR-014**: O sistema DEVE aceitar repositórios git, pastas comuns e repositórios remotos, com ID
-  derivado do local (path absoluto, ou `<user@host:porta><caminho>`), expondo `localRootURL`
-  separado de `rootURL`.
-- **FR-015**: Adicionar repositório DEVE ser idempotente (reabrir o mesmo caminho apenas seleciona),
-  persistir a raiz mesmo quando a carga falha, e suportar N caminhos num único diálogo.
-- **FR-016**: O sistema DEVE criar worktrees em dois modos (rápido com nome `<adjetivo>-<animal>`;
-  com prompt de nome/base ref/upstream/fetch/destino/pin), com pré-voo de caminho e branch,
-  limpeza em falha parcial, progresso por estágios na sidebar e cancelamento.
-- **FR-017**: A criação DEVE respeitar a precedência de diretório base (global → override do repo →
-  `~/.arapua/repos/<repo>/<branch>`), barras no nome da branch criando subpastas.
-- **FR-018**: A cópia de arquivos ignorados/não rastreados DEVE poder ser filtrada por
-  `arapuaignore` em três camadas (global, base do repo, commitada na base ref), com a semântica
-  "tudo ou nada" descrita nos casos de borda.
-- **FR-019**: O ciclo de vida de worktree DEVE cobrir pin/unpin, arquivar/desarquivar (com script
-  bloqueante e data), deletar (com script bloqueante e remoção opcional da branch), auto-delete de
-  arquivados após N dias, ação em PR merged (nada/arquivar/deletar, global + override por repo),
-  renomear branch e aparência customizada (título + cor).
-- **FR-020**: A sidebar DEVE ter as seções de repositório, linhas de worktree/pasta, pin, arquivar,
-  hoisting de Active por severidade (11 níveis do `01` §8), nesting por branch quando ligado, e
-  seleção múltipla restrita a um tipo (git **ou** pasta).
-- **FR-021**: O histórico de seleção DEVE permitir voltar/avançar e ajustar-se quando um item é
-  removido.
+- **FR-014**: O sistema DEVE aceitar repositórios git e pastas comuns, sempre **locais**: o id é do
+  processo e o caminho é a identidade. **Repositório remoto (SSH) não existe.**
+- **FR-015**: Adicionar repositório DEVE ser idempotente (reabrir o mesmo caminho apenas relê as
+  worktrees) e a lista é a de `routes.json`.
+- **FR-016**: O sistema DEVE criar worktree em dois caminhos: rápido (nome `<adjetivo>-<animal>`,
+  base = branch padrão) e pelo diálogo, que escolhe **nome e base** entre as branches locais e
+  remotas. **Pré-voo de caminho, limpeza em falha parcial, progresso por estágios e cancelamento
+  não existem**; o destino é sempre o padrão.
+- **FR-017**: A criação DEVE usar `~/.arapua/repos/<repo>/<branch>`, com barras no nome da branch
+  criando subpastas. **Não há precedência configurável de diretório base nem override por repo.**
+- **FR-018**: **Não existe** cópia de arquivos ignorados/não rastreados nem `arapuaignore`.
+- **FR-019**: O ciclo de vida cobre pin/unpin, arquivar/desarquivar (com data), deletar (com
+  confirmação), reabrir a sessão e a conta do GitHub do projeto. **Não existem**: script bloqueante
+  no arquivar/deletar, auto-delete por dias, ação em PR merged, renomear branch, título/cor por
+  worktree.
+- **FR-020**: A sidebar tem repositórios (colapsáveis, lembrados por caminho), seções fixadas /
+  ativas / arquivadas, hoisting de Active por presença de agente e notificação, e badges por agente.
+  **Nesting por branch, troca de ordenação e seleção múltipla não existem.**
+- **FR-021**: **Não existe** histórico de seleção (voltar/avançar). O que existe é a lista das 3
+  worktrees recentes, usada pela hibernação.
 
 ### Scripts
 
-- **FR-022**: O sistema DEVE suportar os tipos `setup`, `archive`, `delete`, `open-file`,
-  `run`/`test`/`deploy`/`lint`/`format` e `custom` (repo ou global), com título, ícone e cor por
-  tipo, e escopo `repo + globais` com colisão de ID resolvida a favor do repo.
-- **FR-023**: Cada script DEVE rodar em aba própria com as variáveis `ARAPUA_WORKTREE_PATH`,
-  `ARAPUA_ROOT_PATH`, `ARAPUA_SCRIPT_ID`, `ARAPUA_SCRIPT_KIND`, `ARAPUA_SCRIPT_SCOPE`,
-  `ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_FILE_PATH`, `ARAPUA_EXIT`.
-- **FR-024**: Scripts bloqueantes DEVEM abrir aba esperando exit code e abortar a operação em caso
-  de falha; um `run` já em execução DEVE ser focado, não duplicado.
+- **FR-022**: O sistema DEVE suportar os tipos `setup`, `run`, `test`, `lint`, `format`, `deploy` e
+  `custom` (repo ou global), com cor por tipo, e escopo `repo + globais` com colisão de id resolvida
+  a favor do repo. **`archive`, `delete` e `open-file` não existem** (dependeriam do inspetor de
+  arquivos e da operação com espera).
+- **FR-023**: Cada script DEVE rodar em aba própria com `ARAPUA_SCRIPT_ID`, `ARAPUA_SCRIPT_KIND`,
+  `ARAPUA_SCRIPT_SCOPE`, `ARAPUA_SCRIPT_NAME` e as `ARAPUA_*` da sessão
+  (`ARAPUA_WORKTREE_PATH`, `ARAPUA_ROOT_PATH`, `ARAPUA_TAB_ID`, `ARAPUA_SOCKET_PATH`…).
+  **`ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_FILE_PATH` e `ARAPUA_EXIT` não existem.**
+- **FR-024**: Um script já em execução DEVE ser focado, não duplicado; parar mata a PTY e fecha a
+  aba. **Script bloqueante (aba esperando exit code) não existe.**
 
 ### Agentes
 
@@ -382,9 +363,10 @@ merge.
 - **FR-026**: Os quatro estados de atenção (`busy`, `awaitingInput`, `idle`, `error`, mais
   `compacting` transiente) DEVEM ser modelados por (superfície, agente), com `error` pegajoso até
   novo turno/`sessionStart`/foco explícito.
-- **FR-027**: O sistema DEVE instalar hooks/extensões **idempotentes e podáveis** por agente
-  (Claude, Codex, Copilot, Grok, Hermes, Kimi, Kiro, Antigravity, OpenCode, Pi, Oh My Pi),
-  removendo só o que escreveu e preservando hooks de terceiros.
+- **FR-027**: O sistema DEVE instalar hooks/extensões **idempotentes e podáveis** por agente —
+  **quatro**: Claude e Codex (JSON de hooks, podável pelo marcador `arapua-managed-hook`),
+  OpenCode e Pi (módulo/extensão nossa) —, removendo só o que escreveu e preservando hooks de
+  terceiros. Os outros agentes do produto de referência não têm instalador.
 - **FR-028**: O hook DEVE escrever a sequência no tty do processo pai (nunca em stdout), com gate
   `ARAPUA_SURFACE_ID`, `--pid` apenas em host local, e payload sanitizado/truncado pelo app.
 - **FR-029**: Um sweep de liveness DEVE remover registros de agentes mortos, poupando eventos sem
@@ -395,72 +377,63 @@ merge.
 ### Notificações
 
 - **FR-031**: O sistema DEVE aceitar as quatro fontes (BEL, `OSC 9`, notify rico via OSC 3008,
-  presença awaiting/erro), sanitizar título (200 escalares) e corpo (1000), e tratar `OSC 9` em
-  formato ConEmu como não-notificação.
+  presença aguardando/erro), sanitizar título (200 escalares) e corpo (1000), e tratar `OSC 9` em
+  formato ConEmu como não-notificação. As notificações são **in-app** (memória do processo): não há
+  notificação de sistema nem som.
 - **FR-032**: O carrinho `OSC 9` × notify rico DEVE segurar o `OSC 9` por 0,5 s e, após um notify
   rico, suprimir `OSC 9` da mesma superfície por mais 0,5 s, com relógio injetável.
-- **FR-033**: Notificação de superfície focada e visível DEVE ser silenciada (sem badge, sem som);
-  retenção por worktree configurável (100/200/500/1000/ilimitado, padrão 200).
+- **FR-033**: Notificação de superfície focada e visível DEVE ser silenciada (sem badge, sem
+  entrada); retenção por worktree configurável (100/200/500/1000/ilimitado, padrão 200).
 - **FR-034**: `jumpToLatestUnread` DEVE selecionar worktree/aba/superfície da não lida mais recente
   e avisar quando a superfície não existe mais.
 
-### Forges
-
-- **FR-035**: O sistema DEVE detectar `gh`/`glab` autenticado, permitir desligar por forge e
-  sobrescrever por repositório (`forgeID`, incluindo `none`), e carregar PR/MR por branch (número,
-  título, estado, autor, base←head, checks, decisão de review, fila de merge, linhas do diff,
-  conflitos).
-- **FR-036**: O veredito de prontidão para merge DEVE ter precedência fixa: conflito > review
-  "mudanças solicitadas" > checks falhando > bloqueio do forge > mergeável > "verificando".
-- **FR-037**: Ações do forge (abrir, marcar pronto, merge com estratégia, fechar, copiar URL/logs,
-  re-executar checks) DEVEM ser gated por **capacidade** carregada previamente, nunca por pergunta
-  ao CLI no clique; o vocabulário (PR/MR, `#`/`!`, Checks/Pipelines) vem de um objeto, e a UI não
-  ramifica por forge.
-
 ### Explorador de arquivos
 
-- **FR-038**: O inspetor DEVE enumerar por demanda em blocos (teto por pasta + "carregar mais"),
-  pastas antes de arquivos, ordenação natural, links resolvidos; mostrar tudo exceto `.git`.
-- **FR-039**: Operações DEVEM ser atômicas (rename/replace via nome temporário com restauração em
-  falha; exclusão para a lixeira) e stage/unstage/discard DEVEM usar git real por caminho, com
-  estado vindo de `status --porcelain` recarregado por evento, não por polling.
+**Fora do escopo**: não há inspetor de arquivos (lazygit e superfile cobrem o uso). Os dois FRs
+que o descreviam foram retirados junto com a fase 8 — a numeração seguinte não desceu, para não
+reescrever as referências espalhadas pelo `specs/` (FR-038 e FR-039 não existem).
 
 ### Command palette, CLI e deeplinks
 
 - **FR-040**: A palette DEVE buscar fuzzy sobre título, subtítulo e atalho, ordenar por recência
   persistida, executar todo o catálogo (incluindo comandos do Ghostty) e desabilitar (não ocultar)
   itens sem contexto.
-- **FR-041**: O CLI `arapua` DEVE cobrir `open`, `worktree`, `tab`, `pane`, `repo`, `settings`,
-  `socket`, aceitando alvo por ID ou contexto de sessão (`ARAPUA_WORKTREE_ID`, `ARAPUA_TAB_ID`,
-  `ARAPUA_SURFACE_ID`), com `--background`, `--timeout` (padrão 180 s, `0` = infinito, espera
-  sempre +5 s) e saída para scripts (IDs em stdout, listas em TSV).
+- **FR-041**: O CLI `arapua` cobre `open`, `socket`, `tab` (`list|new|focus|close|rename|send`),
+  `pane` (`list|focus|split|close`), `surface`, `agent` e `help`, aceitando alvo por id ou pelo
+  contexto da sessão (`ARAPUA_WORKTREE_ID`, `ARAPUA_TAB_ID`, `ARAPUA_SURFACE_ID`), com
+  `--timeout` e saída em texto/TSV para scripts. **`worktree`, `repo` e `settings` não existem
+  ainda.**
 - **FR-042**: Deeplinks `arapua://` DEVEM espelhar os comandos do CLI, com `automatedActionPolicy`
   (`cliOnly`/`never`/`always`) exigindo confirmação em diálogo (com timeout) quando não autorizado.
-- **FR-043**: O app DEVE instalar o binário do CLI e uma skill (`arapua-cli`, `arapua-deeplinks`)
-  nos agentes que suportam skills, para que eles saibam criar abas/splits.
+- **FR-043**: O app é **um binário só** (janela e CLI), então não há binário a instalar; a
+  integração com os agentes é o hook de presença (`arapua agents install`). **Não há skill
+  (`arapua-cli`/`arapua-deeplinks`) instalada nos agentes.**
 
 ### Persistência, ajustes e plataforma
 
 - **FR-044**: A configuração DEVE viver em `$XDG_CONFIG_HOME/arapua/` (`config.json`,
-  `routes.json`, `repos.json`, `agents.json`, `arapuaignore`, `config.ghostty`), a curadoria de UI
-  num único `$XDG_STATE_HOME/arapua/state.json`, e a config por repositório em
-  `<repo>/arapua.json`.
+  `routes.json`, `agents.json`, `github.json`, `palette.json`, `scripts.json`) e os scripts do
+  repositório em `<repo>/.arapua/scripts.json`; o estado de UI e os layouts ficam num único
+  `$XDG_STATE_HOME/arapua/state.json`. `repos.json`, `arapua.json` (config por repositório) e
+  `arapuaignore` **não existem** — a cópia de arquivos na criação de worktree também não.
 - **FR-045**: A decodificação DEVE ser tolerante campo a campo (campo inválido derruba o campo, não
   o arquivo) e artefatos irrecuperáveis DEVEM ser preservados ao lado (`*.corrupt`), nunca apagados.
-- **FR-046**: Todo I/O externo DEVE ter timeout (`zmx` 5 s; git/redes com timeout; SSH com
-  `ConnectTimeout`) e todo debounce/timeout DEVE usar relógio injetável (nada de sleep real em
-  teste).
-- **FR-047**: A janela de Ajustes DEVE cobrir as seções `general`, `terminal`, `notifications`,
-  `worktrees`, `developer`, `shortcuts`, `updates`, `forges`, `scripts`, `repo <id>`,
-  `repo <id>/scripts`, alcançáveis por CLI/deeplink (exceto `terminal`).
-- **FR-048**: Todos os atalhos do `02` §9 DEVEM existir com equivalente Linux (⌘→Ctrl, ⌥→Alt),
-  customizáveis, com gravação que recusa conflito com o sistema e com o atalho exibido em tooltip
-  e menu; deve existir atalho global opcional para mostrar/ocultar a janela (portal
-  `GlobalShortcuts` no Wayland, `XGrabKey` no X11, com fallback documentado).
-- **FR-049**: O app DEVE abrir arquivos/worktrees em editores externos por uma lista curada de
-  8–12 editores + comando custom (desktop entries + CLIs conhecidos), nunca um catálogo de ~40.
-- **FR-050**: A interface DEVE ter rótulos de acessibilidade em linhas e badges, respeitar "reduzir
-  movimento" e manter contraste nos badges de "aguardando" (AT-SPI2 quando possível).
+- **FR-046**: Todo I/O externo que pode travar DEVE ter timeout (`zmx` 5 s; `git` nos comandos
+  que a UI espera) e todo debounce/timeout DEVE ser testável sem sleep real — o vencimento entra
+  por parâmetro (`Event::LiberarPendentes { agora }`, `proxima_gravacao`).
+- **FR-047**: A janela de Ajustes DEVE cobrir as seções `geral`, `atalhos`, `terminal`,
+  `notificações`, `agentes`, `scripts` e `dev` (as chaves de cada uma em `04` §1.5). As seções
+  `worktrees`, `updates` e `forges` **não existem**: dependiam de features que não entraram, e
+  forge saiu com a fase 8.
+- **FR-048**: Os atalhos do app DEVEM ser todos `Ctrl+Alt+…` (o backend Wayland não reporta
+  `Shift` no chord e assim não se rouba `Ctrl+T`/`Ctrl+D` do shell), customizáveis em
+  Configurações → atalhos, com recusa de conflito e o atalho exibido em menu e tooltip (`02`
+  §9.2). Atalho **global** de mostrar/ocultar a janela **não existe** (fora do escopo).
+- **FR-049**: O app DEVE abrir a pasta/worktree no gerenciador de arquivos configurado
+  (`file_manager` no `config.json`, com `xdg-open` como padrão) — não há catálogo de editores.
+- **FR-050**: A interface DEVE manter contraste nos badges de "aguardando" e nos estados da linha
+  (as cores saem de `theme::Palette`, nunca hex solto). Rótulos AT-SPI2 e "reduzir movimento" **não
+  foram implementados**.
 
 ---
 
@@ -478,7 +451,6 @@ merge.
 - **Script**: `id`, `kind`, `scope` (repo/global), nome, ícone, cor, corpo, flag bloqueante.
 - **AgentPresence**: registro por (superfície, agente) com estado de atenção, `pid`, timestamps.
 - **Notification**: origem, título/corpo sanitizados, estado lido/não lido, worktree, superfície.
-- **PullRequest/ForgeState**: PR/MR da branch, checks, decisão de review, mergeabilidade, fila.
 - **Settings/Persistence**: `GlobalSettings` (config.json), `RepositorySettings` (arapua.json),
   estado de UI (`state.json`), layouts persistidos v2.
 
@@ -500,22 +472,24 @@ merge.
 
 ## 7. Critérios de sucesso
 
-- **SC-001**: Uma pessoa cria uma worktree com o atalho, ela aparece com progresso e abre terminal
-  com o setup script — em menos de 10 s num repo médio com fetch desligado.
+- **SC-001**: Uma pessoa cria uma worktree (`+` do repositório ou `Ctrl+Alt+N`), ela aparece na
+  sidebar e abre terminal com o setup script — em menos de 10 s num repo médio com fetch desligado.
 - **SC-002**: Fechar e reabrir o app restaura layout, títulos, cwd, zoom e agentes com **100% de
   igualdade** em 20 ciclos automatizados (propriedade: persistiu → restaurou → igual).
 - **SC-003**: Uma aba hibernada continua atualizando título e gerando notificação em **100%** dos
   testes de leitura passiva (incluindo frames partidos).
 - **SC-004**: O badge de agente muda em ≤ 1 s do evento real, em uso local e por SSH.
-- **SC-005**: A sidebar mantém 60 fps com 200 worktrees e badges piscando (snapshots por linha,
-  sem re-render global).
+- **SC-005**: 60 fps no uso normal, com a sidebar de dezenas de worktrees e o terminal rolando
+  (`docs/desempenho.md`: os números de referência saem de `make quadro` e `make bench`). A sidebar
+  não é virtualizada: quem teria linha virtual são as listas grandes, e não é o caso hoje.
 - **SC-006**: `arapua tab new --input "..."` dentro de uma aba cria a aba no worktree correto em
   ≥ 99% das execuções, e o UUID sai em stdout de forma parseável.
 - **SC-007**: Todo comando do CLI responde dentro do `--timeout` declarado, com resposta de timeout
   do app (não do próprio CLI) quando estoura.
-- **SC-008**: Os 14 itens do checklist do `06` §9 passam manualmente num build de release.
-- **SC-009**: Nenhum dado do usuário é destruído em falha: operações de arquivo atômicas, lote com
-  alerta consolidado, `.corrupt` preservado — verificado por teste de injeção de falha.
+- **SC-008**: Os itens aplicáveis do checklist do `06` §9 passam manualmente num build de release
+  (os de forge e de inspetor de arquivos saíram com eles).
+- **SC-009**: Nenhum dado do usuário é destruído em falha: escrita atômica dos JSON de estado e
+  `*.corrupt` preservado na leitura tolerante — verificado por teste (`persistence`).
 
 ---
 
@@ -525,33 +499,37 @@ Do `06` §7 (P2) e §8:
 
 - Gate de licença / monetização (5 worktrees grátis) — decisão de produto independente; o fluxo
   permit→criação→confirmação existe, o gate **não**.
-- GitLab, merge queue, cópia de logs de CI.
+- **Forges** (`gh`/`glab`, PR/MR com checks, veredito de prontidão e ações de merge) e o inspetor de
+  PR: a fase 8 foi descartada. O que existe de GitHub é a **conta por projeto** (`07`), que é env
+  para a PTY, não leitura de PR.
+- Inspetor de arquivos (`03` §8, FR-038/FR-039): fora — lazygit e superfile cobrem.
 - SSH remoto (beta) e persistência remota de sessão.
 - Updater próprio, analytics/crash reporting, hotkey global como requisito bloqueante, bandeja
   como requisito bloqueante.
 - Window mode persistido, split de largura total, histórico rico de seleção por atalho numérico.
 - Catálogo de ~40 editores, i18n, docking em janela separada.
 - Migrações de schema do original (não há legado a migrar).
+- IME (composição de texto) e OSC 8 (hyperlink por célula) seguem abertos no terminal
+  (`terminal-fidelidade.md`).
 
 ---
 
 ## 9. Riscos herdados (do `06-porte-e-stack.md` §5) e a mitigação por stack
 
-| # | Risco | Mitigação |
+| # | Risco | Como está no código |
 |---|---|---|
-| 1 | IME/texto composto entre GPUI e a superfície do Ghostty | Fase 0 dedicada; testar CJK, acentos, dead keys, ditado; comparar com o apprt do próprio Ghostty |
-| 2 | API `libghostty` instável | Fixar versão/vendorizar; isolar em `ghostty.rs` |
-| 3 | Restauração inconsistente | Um único caminho de hidratação + testes de propriedade |
-| 4 | Performance da sidebar | Snapshots por linha, diff por lista, throttle por frame |
-| 5 | Hotkey global no Wayland | Feature opcional, fallback do compositor |
-| 6 | Bandeja no GNOME | Melhor esforço; atalho/CLI como caminho principal |
-| 7 | `zmx` no host remoto | Detectar e degradar para sessão não persistente |
-| 8 | Enumerar editores | Lista curada + campo de comando custom |
-| 9 | Cromagem seguindo o fundo do terminal | Sinal interno de "tint da janela" dirigido por `OSC 11` |
-| 10 | Paridade do hook de agente | Hook escreve no tty do pai; teste de fumaça por agente, inclusive SSH |
-| 11 | Leitura passiva de sessão dormente | Implementar junto da Fase 3; teste `watched == dormant` e frames partidos |
-| 12 | Timing do carrinho de notificação | Relógio virtual nos testes |
-| 13 | Escopo explodindo | Matriz de paridade do `06` §7 e cortes do §8 |
+| 1 | IME/texto composto na grade | **Aberto**: o encoder do `ghostty-vt` cobre acento e tecla morta, mas não há IME de composição (`terminal-fidelidade.md` item 12) |
+| 2 | API do emulador instável | Fixada na crate `ghostty-vt` 0.9 e isolada em `crates/terminal`; atualizar é subir a versão no `Cargo.toml` |
+| 3 | Restauração inconsistente | Um caminho só (`persisted` por caminho de worktree) e `bootId` para descartar presença de outro boot; testes em `persistence`/`core-state` |
+| 4 | Performance da sidebar/quadro | Perfil `dev` com dependências otimizadas, reflow só depois do tamanho assentar, cache de linha e `ARAPUA_PROFILE`/`make quadro` para medir |
+| 5–6 | Hotkey global e bandeja | Fora do escopo: nada no código |
+| 7 | `zmx` ausente (host remoto) | `sessions::disponivel()` — sem o binário a aba abre sem persistir e a barra avisa |
+| 8 | Enumerar editores | Fora do escopo: o `file_manager` é um comando só (padrão `xdg-open`) |
+| 9 | Cromagem seguindo o fundo do terminal | Fora do escopo |
+| 10 | Paridade do hook de agente | Hook escreve no tty do pai; instaladores idempotentes com marcador, retomada por `OSC 3008` |
+| 11 | Leitura passiva de sessão dormente | `sessions::passivo` + varredura de OSC, usados pela aba viva e pela dormente; testes em `sessions` |
+| 12 | Timing do carrinho de notificação | `Event::LiberarPendentes { agora }` — o tempo entra no evento, então o teste é determinístico |
+| 13 | Escopo explodindo | Fase 8 (forges) descartada e o inspetor de arquivos fora (§8 acima) |
 
 ---
 
@@ -560,18 +538,19 @@ Do `06` §7 (P2) e §8:
 **Suposições adotadas**:
 
 - O produto é alvo **Linux desktop** (X11 + Wayland), com Rust estável; sem suporte macOS na v1.
-- `git`, `gh`/`glab` e `zmx` são dependências de sistema (não são reimplementados).
-- A base é um Cargo workspace (`make dev`/`make watch`), com crates separadas por camada
-  (`core-state`, `ghostty`, `sessions`, `git-repo`, `layout`, `persistence`, `ui-*`, `agent-presence`,
-  `control`), cada nó testável sem abrir janela.
+- `git`, `gh` e `zmx` são dependências de sistema (não são reimplementados).
+- A base é um Cargo workspace (`make dev`/`make watch`) com sete crates — `arapua`, `core-state`,
+  `terminal`, `sessions`, `git-repo`, `persistence` e `control` — e cada nó é testável sem abrir
+  janela.
 - O material de referência (`00-…` a `06-…`) é o documento de comportamento; esta spec é o
   contrato de produto e de prioridade.
 
-**Pontos a esclarecer antes do plano**:
+**Pontos que ficaram decididos no código** (antes eram perguntas):
 
-1. **Estado de UI**: `state.json` único (recomendado no `04` §1.4) ou integração com GSettings?
-2. **Mapeamento final de atalhos**: a tabela do `02` §9 usa ⌘/⌥/⌃ do macOS; a conversão para
-   Ctrl/Alt/Shift no Linux precisa de uma tabela canônica (colisões reais: `⌘W` × `⌃W`).
-3. **Licença do produto**: código aberto (o que remove FR de gate) ou comercial?
-4. **Empacotamento prioritário**: Flatpak primeiro, AppImage primeiro, ou pacote distro?
-5. **v1 inclui SSH remoto?** Esta spec o deixa fora; a criação de worktree via SSH também sai?
+1. **Estado de UI**: `state.json` único em `$XDG_STATE_HOME/arapua`, sem GSettings.
+2. **Atalhos**: todos `Ctrl+Alt+…` (o backend Wayland não reporta `Shift` no chord), customizáveis
+   em Configurações → atalhos, com o atalho exibido em menu e tooltip (`02` §9.2).
+3. **Licença**: `MIT OR Apache-2.0` (o gate de licença não existe).
+4. **Empacotamento**: `make release` instala binário, `.desktop` e ícone em `~/.local/share`; pacote
+   de distro/Flatpak não é decisão desta versão.
+5. **SSH remoto**: fora da v1 — o repositório é sempre um caminho local.

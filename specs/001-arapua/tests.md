@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (134 testes, `crates/core-state/src/`)
+## core-state (135 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -83,7 +83,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Id do script vem do nome (sem acento, sem espaço, teto de 32) e colisão ganha sufixo | `script::tests::{id_vem_do_nome_sem_acento_e_sem_espaco, id_repetido_ganha_sufixo}` |
 | Script novo do modal: id derivado, comando vazio recusado, nome vazio vira o id | `script::tests::novo_confere_nome_e_comando` |
 
-## git-repo (14 testes, `crates/git-repo/src/lib.rs`)
+## git-repo (14 testes, `crates/git-repo/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -214,7 +214,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Conta do GitHub por projeto: o parse do `gh auth status` (login e ativa), sem conta e inválido; identidade com email do perfil e cair no `noreply`; sem `id` não inventa email | `github::tests::{contas_de_json_le_login_e_ativa, contas_de_json_sem_conta_fica_vazio, contas_de_json_invalido_e_erro, identidade_usa_o_email_do_perfil_quando_existe, identidade_sem_email_cai_no_noreply_da_conta, identidade_sem_id_nao_inventa_email}` |
 | `GH_TOKEN` e `GIT_AUTHOR_*`/`GIT_COMMITTER_*` da conta escolhida entram no ambiente da sessão; sem identidade só o token | `ambiente_leva_a_conta_do_github_do_projeto`, `sem_identidade_so_o_token_entra` |
 
-## persistence (59 testes, `crates/persistence/src/`)
+## persistence (60 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
