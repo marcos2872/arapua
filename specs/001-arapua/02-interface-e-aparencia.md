@@ -162,8 +162,8 @@ alternativa.
 - `⋯` da linha: fixar/desafixar, arquivar/desarquivar, copiar caminho, apagar (vermelho).
 - A marca do agente (até 3 por linha) abre o popover de notificações da worktree; o ponto
   agregado aparece quando há qualquer não lida, inclusive a de agente.
-- **Não existem**: seleção múltipla, ↑↓ dentro da sidebar (o ciclo é `Ctrl+Alt+↑/↓`, sem foco
-  na lista), slots `Ctrl+1…Ctrl+9`, drag-and-drop de
+- **Não existem**: seleção múltipla, ↑↓ dentro da sidebar (o ciclo é `Ctrl+Alt+↑/↓`: ↑ anterior,
+  ↓ próxima, sem foco na lista), slots `Ctrl+1…Ctrl+9`, drag-and-drop de
   reordenação, linha em criação com menu próprio, conexão remota e "editar conexão".
 
 ## 3. Painel de terminal
@@ -500,7 +500,7 @@ e de uma vez, e grava em `shortcut.<nome>` no `config.json`.
 | `Ctrl+Alt+B` | `split_down` | dividir abaixo |
 | `Ctrl+Alt+PageDown` / `Ctrl+Alt+PageUp` | `next_tab` / `previous_tab` | próxima / aba anterior |
 | `Ctrl+Alt+→` / `Ctrl+Alt+←` | `next_pane` / `previous_pane` | próximo / painel anterior |
-| `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | `next_worktree` / `previous_worktree` | próxima / worktree anterior (não arquivada) |
+| `Ctrl+Alt+↓` / `Ctrl+Alt+↑` | `next_worktree` / `previous_worktree` | próxima / worktree anterior (não arquivada) |
 | `Ctrl+Alt+]` / `Ctrl+Alt+[` | `grow_width` / `shrink_width` | alargar / estreitar painel |
 | `Ctrl+Alt+=` / `Ctrl+Alt+-` | `grow_height` / `shrink_height` | aumentar / diminuir altura |
 | `Ctrl+Alt+I` / `Ctrl+Alt+O` | `zoom_in` / `zoom_out` | fonte do terminal |

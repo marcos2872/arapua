@@ -182,8 +182,9 @@ impl Shortcut {
             Self::PreviousTab => "ctrl-alt-pageup",
             Self::NextPane => "ctrl-alt-right",
             Self::PreviousPane => "ctrl-alt-left",
-            Self::NextWorktree => "ctrl-alt-up",
-            Self::PreviousWorktree => "ctrl-alt-down",
+            // Setas seguem a lista: ↑ sobe (anterior), ↓ desce (próxima).
+            Self::NextWorktree => "ctrl-alt-down",
+            Self::PreviousWorktree => "ctrl-alt-up",
             Self::GrowWidth => "ctrl-alt-]",
             Self::ShrinkWidth => "ctrl-alt-[",
             Self::GrowHeight => "ctrl-alt-=",
@@ -415,13 +416,14 @@ mod tests {
         let shortcuts = Shortcuts::default();
         assert_eq!(
             resolve(&parse("ctrl-alt-up").expect("chord"), &shortcuts),
-            Some(Shortcut::NextWorktree)
+            Some(Shortcut::PreviousWorktree)
         );
         assert_eq!(
             resolve(&parse("ctrl-alt-down").expect("chord"), &shortcuts),
-            Some(Shortcut::PreviousWorktree)
+            Some(Shortcut::NextWorktree)
         );
-        assert_eq!(label(&shortcuts, Shortcut::NextWorktree), "Ctrl+Alt+↑");
+        assert_eq!(label(&shortcuts, Shortcut::NextWorktree), "Ctrl+Alt+↓");
+        assert_eq!(label(&shortcuts, Shortcut::PreviousWorktree), "Ctrl+Alt+↑");
     }
 
     #[test]
