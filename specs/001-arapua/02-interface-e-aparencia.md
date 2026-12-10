@@ -160,7 +160,8 @@ alternativa.
 - `⋯` da linha: fixar/desafixar, arquivar/desarquivar, copiar caminho, apagar (vermelho).
 - A marca do agente (até 3 por linha) abre o popover de notificações da worktree; o ponto
   agregado aparece quando há qualquer não lida, inclusive a de agente.
-- **Não existem**: seleção múltipla, navegação por setas, slots `Ctrl+1…Ctrl+9`, drag-and-drop de
+- **Não existem**: seleção múltipla, ↑↓ dentro da sidebar (o ciclo é `Ctrl+Alt+↑/↓`, sem foco
+  na lista), slots `Ctrl+1…Ctrl+9`, drag-and-drop de
   reordenação, linha em criação com menu próprio, conexão remota e "editar conexão".
 
 ## 3. Painel de terminal
@@ -339,7 +340,7 @@ os grupos organizam a lista sem ocultar opções.
 | scripts | arquivo global + lista | os comandos **globais** com `editar`, `remover` e `adicionar` (os do repositório se gerenciam no botão `Run`) |
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+` verde / `-` vermelho sintéticos), um por paleta: `xterm` / `tomorrow` / `solarized-dark` (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+Alt+I` / `Ctrl+Alt+O` |
-| atalhos | tabela dos 23 atalhos | captura da combinação, recusa de conflito (com o dono), reset por linha e geral |
+| atalhos | tabela dos 25 atalhos | captura da combinação, recusa de conflito (com o dono), reset por linha e geral |
 | notificações | as cinco chaves de `03` §6.2 | segmentados: badges de agente, notificação in-app, silenciar a superfície ativa, notify rico, retenção |
 | agentes | integração por agente | estado (instalado/desatualizado/ausente) e botão de instalar/remover |
 | agentes | `resumeSessions` | reabre o agente com o comando do `OSC 3008` |
@@ -481,7 +482,7 @@ histórico, slots `⌃1…⌃9`, abrir PR, menu bar do sistema).
 | `⌥⌘G` / `⌥⌘F` / `⌥⌘N` | Inspetor de PR / arquivos / notificações |
 | `⌘F` / `⌘G` / `⇧⌘G` / `⌘E` | Buscar / próximo / anterior / usar seleção |
 
-### 9.2 O que existe (`keymap::Shortcut::ALL`, 23 atalhos)
+### 9.2 O que existe (`keymap::Shortcut::ALL`, 25 atalhos)
 
 Todo atalho é `Ctrl+Alt+…` — três teclas. Assim não depende de `Shift` (o backend Wayland não o
 reporta no chord com segurança) e não rouba do shell `Ctrl+T`, `Ctrl+D`, `Ctrl+W` ou `Ctrl+-`.
@@ -497,6 +498,7 @@ e de uma vez, e grava em `shortcut.<nome>` no `config.json`.
 | `Ctrl+Alt+B` | `split_down` | dividir abaixo |
 | `Ctrl+Alt+PageDown` / `Ctrl+Alt+PageUp` | `next_tab` / `previous_tab` | próxima / aba anterior |
 | `Ctrl+Alt+→` / `Ctrl+Alt+←` | `next_pane` / `previous_pane` | próximo / painel anterior |
+| `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | `next_worktree` / `previous_worktree` | próxima / worktree anterior (não arquivada) |
 | `Ctrl+Alt+]` / `Ctrl+Alt+[` | `grow_width` / `shrink_width` | alargar / estreitar painel |
 | `Ctrl+Alt+=` / `Ctrl+Alt+-` | `grow_height` / `shrink_height` | aumentar / diminuir altura |
 | `Ctrl+Alt+I` / `Ctrl+Alt+O` | `zoom_in` / `zoom_out` | fonte do terminal |

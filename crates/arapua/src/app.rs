@@ -36,9 +36,10 @@ use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
         CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
-        JumpToLatestUnread, NewTab, NextPane, NextTab, OpenSettings, Palette as PaletteAction_,
-        PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth,
-        SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
+        JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings,
+        Palette as PaletteAction_, PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab,
+        PreviousWorktree, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ToggleSidebar, ZoomIn,
+        ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
@@ -3024,6 +3025,40 @@ impl Root {
         self.dispatch(Event::CycleFocus(Direction::Previous), cx);
     }
 
+    fn on_next_worktree(&mut self, _: &NextWorktree, _: &mut Window, cx: &mut Context<Self>) {
+        self.ciclar_worktree(1, cx);
+    }
+
+    fn on_previous_worktree(
+        &mut self,
+        _: &PreviousWorktree,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ciclar_worktree(-1, cx);
+    }
+
+    /// Percorre as worktrees não arquivadas na ordem da sidebar (`Ctrl+Alt+↑/↓`).
+    fn ciclar_worktree(&mut self, passo: isize, cx: &mut Context<Self>) {
+        let ids: Vec<WorktreeId> = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter().filter(|worktree| !worktree.archived))
+            .map(|worktree| worktree.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let atual = self
+            .state
+            .selected_worktree
+            .and_then(|id| ids.iter().position(|outro| *outro == id));
+        if let Some(indice) = indice_do_ciclo(atual, ids.len(), passo) {
+            self.dispatch(Event::SelectWorktree(ids[indice]), cx);
+        }
+    }
+
     fn on_jump_to_latest_unread(
         &mut self,
         _: &JumpToLatestUnread,
@@ -4524,6 +4559,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_previous_tab))
             .on_action(cx.listener(Self::on_next_pane))
             .on_action(cx.listener(Self::on_previous_pane))
+            .on_action(cx.listener(Self::on_next_worktree))
+            .on_action(cx.listener(Self::on_previous_worktree))
             .on_action(cx.listener(Self::on_grow_width))
             .on_action(cx.listener(Self::on_shrink_width))
             .on_action(cx.listener(Self::on_grow_height))
@@ -7224,6 +7261,14 @@ fn repositories_from_env() -> Vec<std::path::PathBuf> {
 }
 
 /// Contexto de mentira para desenhar a barra com worktree/branch antes da integração com o git:
+/// Índice do próximo item num ciclo, com volta; lista vazia não tem índice.
+fn indice_do_ciclo(atual: Option<usize>, total: usize, passo: isize) -> Option<usize> {
+    (total > 0).then(|| match atual {
+        Some(atual) => (atual as isize + passo).rem_euclid(total as isize) as usize,
+        None => 0,
+    })
+}
+
 /// `ARAPUA_UI_DEMO=1 make dev`.
 fn demo_context() -> Option<WorktreeContext> {
     std::env::var_os("ARAPUA_UI_DEMO").map(|_| WorktreeContext::new("main", "main"))
@@ -7237,12 +7282,20 @@ pub fn assets() -> Assets {
 #[cfg(test)]
 mod tests {
     use super::{
-        SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, proxima_gravacao, repassar_mouse,
-        tamanho_do_painel,
+        SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, indice_do_ciclo, proxima_gravacao,
+        repassar_mouse, tamanho_do_painel,
     };
     use crate::ui::terminal_view::CellMetrics;
     use core_state::{State, TabId};
     use std::collections::HashMap;
+
+    #[test]
+    fn ciclo_de_worktrees_da_volta_e_escolhe_a_primeira_sem_selecao() {
+        assert_eq!(indice_do_ciclo(Some(0), 3, -1), Some(2));
+        assert_eq!(indice_do_ciclo(Some(2), 3, 1), Some(0));
+        assert_eq!(indice_do_ciclo(None, 3, 1), Some(0));
+        assert_eq!(indice_do_ciclo(None, 0, 1), None);
+    }
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }
