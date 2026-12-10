@@ -16,9 +16,10 @@ use ghostty_vt::{
         CellIterator, ImageIterator, ImageLayer as RenderLayer, ImagePlacement as RenderPlacement,
         RowIterator, Snapshot,
     },
-    screen::CellWide,
+    screen::{CellWide, Screen as Tela, TrackedGridRef},
+    selection::{FormatOptions, Selection},
     style::RgbColor,
-    terminal::{Mode, ModeKind},
+    terminal::{Mode, ModeKind, Point, PointCoordinate, PointSpace},
 };
 
 use crate::anyhow_like::Result;
@@ -287,6 +288,9 @@ pub struct Grid {
     pub cursor: Option<Cursor>,
     /// Imagens do app (kitty gráfico) visíveis na viewport.
     pub images: Vec<ImagePlacement>,
+    /// Seleção ativa na viewport, inclusive nas duas pontas:
+    /// `(linha do início, coluna do início, linha do fim, coluna do fim)`.
+    pub selection: Option<(u16, u16, u16, u16)>,
 }
 
 /// Emulador de terminal com a tela atual.
@@ -318,6 +322,21 @@ pub struct Screen {
     /// Pixels das imagens do app, por `(id, geração)`. O emulador invalida a imagem a cada
     /// `vt_write`, então sem esta cópia os pixels seriam relidos dezenas de vezes por segundo.
     imagens: HashMap<(u32, u64), Arc<[u8]>>,
+    /// Seleção de texto, presa ao conteúdo (não à viewport).
+    selecao: Option<Selecao>,
+}
+
+/// Seleção de texto presa ao conteúdo.
+///
+/// As pontas são referências rastreadas do emulador: rolar, reflow do resize e poda do histórico
+/// movem a referência junto com a célula. Guardar linha/coluna da viewport deixava o destaque
+/// parado enquanto o texto passava por ele.
+struct Selecao {
+    inicio: TrackedGridRef,
+    fim: TrackedGridRef,
+    /// Tela em que a seleção nasceu: trocar de tela (`vim`, `less`) abandona a seleção, como no
+    /// Ghostty — a referência aponta para células da tela anterior.
+    tela: Tela,
 }
 
 impl std::fmt::Debug for Screen {
@@ -327,6 +346,19 @@ impl std::fmt::Debug for Screen {
             .field("rows", &self.rows)
             .finish_non_exhaustive()
     }
+}
+
+/// Ponto da viewport a partir da célula que a UI entregou (linha, coluna, base zero).
+fn ponto_da_viewport(linha: u16, coluna: u16) -> Point {
+    Point::Viewport(PointCoordinate {
+        x: coluna,
+        y: u32::from(linha),
+    })
+}
+
+/// Ponto em coordenadas de tela (com o histórico): não muda quando a viewport rola.
+fn ponto_absoluto(referencia: &TrackedGridRef) -> Option<PointCoordinate> {
+    referencia.point(PointSpace::Screen).ok().flatten()
 }
 
 /// Aplica as 16 cores ANSI no emulador, preservando 16–255.
@@ -384,6 +416,7 @@ impl Screen {
             assinaturas: vec![None; usize::from(rows)],
             wraps: vec![false; usize::from(rows)],
             imagens: HashMap::new(),
+            selecao: None,
         })
     }
 
@@ -523,6 +556,154 @@ impl Screen {
 
         self.pending_output.extend(bytes);
         true
+    }
+
+    /// Começa uma seleção na célula `(linha, coluna)` da viewport.
+    pub fn selecionar_de(&mut self, linha: u16, coluna: u16) {
+        let ponto = ponto_da_viewport(linha, coluna);
+        let (Ok(inicio), Ok(fim)) = (
+            self.terminal.track_grid_ref(ponto),
+            self.terminal.track_grid_ref(ponto),
+        ) else {
+            return;
+        };
+
+        self.selecao = Some(Selecao {
+            inicio,
+            fim,
+            tela: self
+                .terminal
+                .active_screen()
+                .unwrap_or(ghostty_vt::screen::Screen::Primary),
+        });
+    }
+
+    /// Move a ponta da seleção para a célula da viewport (o início fica ancorado no texto).
+    pub fn selecionar_ate(&mut self, linha: u16, coluna: u16) {
+        let Some(selecao) = &mut self.selecao else {
+            return;
+        };
+        selecao
+            .fim
+            .set(&mut self.terminal, ponto_da_viewport(linha, coluna))
+            .ok();
+    }
+
+    /// Abandona a seleção.
+    pub fn limpar_selecao(&mut self) {
+        self.selecao = None;
+    }
+
+    /// Há uma seleção de mais de uma célula na tela atual.
+    pub fn tem_selecao(&mut self) -> bool {
+        if !self.selecao_viva() {
+            return false;
+        }
+        let Some(selecao) = &self.selecao else {
+            return false;
+        };
+        let (Some(inicio), Some(fim)) = (
+            ponto_absoluto(&selecao.inicio),
+            ponto_absoluto(&selecao.fim),
+        ) else {
+            return false;
+        };
+
+        // Clique sem arrasto seleciona uma célula só: não é o que `Ctrl+C`/`copiar` copiam.
+        inicio != fim
+    }
+
+    /// Texto da seleção, do jeito que o Ghostty copia: sem espaços à direita e com as linhas
+    /// quebradas por largura remontadas.
+    ///
+    /// Sai do emulador, não do snapshot da viewport: cobre o que já rolou para fora da tela.
+    pub fn selecao_texto(&mut self) -> Option<String> {
+        if !self.selecao_viva() {
+            return None;
+        }
+        let selecao = self.selecao.as_ref()?;
+        let inicio = selecao.inicio.snapshot(&self.terminal).ok().flatten()?;
+        let fim = selecao.fim.snapshot(&self.terminal).ok().flatten()?;
+        let faixa = Selection::new(inicio, fim, false);
+        let bytes = self
+            .terminal
+            .format_selection_alloc(
+                FormatOptions::new()
+                    .with_selection(&faixa)
+                    .with_unwrap(true)
+                    .with_trim(true),
+            )
+            .ok()??;
+
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Descarta a seleção que não vale mais: referência perdida na poda do histórico ou de uma
+    /// tela que não é mais a ativa. `false` = não há seleção.
+    fn selecao_viva(&mut self) -> bool {
+        let viva = self.selecao.as_ref().is_some_and(|selecao| {
+            self.terminal.active_screen().ok() == Some(selecao.tela)
+                && selecao.inicio.has_value()
+                && selecao.fim.has_value()
+        });
+
+        if !viva {
+            self.selecao = None;
+        }
+
+        viva
+    }
+
+    /// Faixa da seleção na viewport, cortada nas bordas: rolar até a seleção sair da tela deixa
+    /// a parte visível marcada (como no Ghostty), não esconde tudo.
+    fn selecao_na_viewport(&mut self) -> Option<(u16, u16, u16, u16)> {
+        if !self.selecao_viva() {
+            return None;
+        }
+        let selecao = self.selecao.as_ref()?;
+        let (a, b) = (
+            ponto_absoluto(&selecao.inicio)?,
+            ponto_absoluto(&selecao.fim)?,
+        );
+        let topo = self.topo_da_viewport()?;
+        let (a, b) = if (a.y, a.x) <= (b.y, b.x) {
+            (a, b)
+        } else {
+            (b, a)
+        };
+
+        let linha = |ponto: PointCoordinate| i64::from(ponto.y) - i64::from(topo);
+        let ultima = i64::from(self.rows) - 1;
+        let (mut inicio, mut fim) = (linha(a), linha(b));
+        if fim < 0 || inicio > ultima {
+            return None;
+        }
+
+        let (mut coluna_inicio, mut coluna_fim) = (a.x, b.x);
+        if inicio < 0 {
+            inicio = 0;
+            coluna_inicio = 0;
+        }
+        if fim > ultima {
+            fim = ultima;
+            coluna_fim = self.cols.saturating_sub(1);
+        }
+
+        Some((inicio as u16, coluna_inicio, fim as u16, coluna_fim))
+    }
+
+    /// Linha absoluta (com o histórico) da primeira linha da viewport.
+    fn topo_da_viewport(&self) -> Option<u32> {
+        let referencia = self
+            .terminal
+            .grid_ref(Point::Viewport(PointCoordinate { x: 0, y: 0 }))
+            .ok()?;
+
+        self.terminal
+            .point_from_grid_ref(&referencia, PointSpace::Screen)
+            .ok()
+            .flatten()
+            .map(|ponto| ponto.y)
     }
 
     /// Desloca a viewport no histórico (positivo desce, negativo sobe).
@@ -740,6 +921,7 @@ impl Screen {
             wraps: self.wraps.clone(),
             cursor,
             images,
+            selection: self.selecao_na_viewport(),
         }
     }
 }
@@ -1357,6 +1539,94 @@ mod tests {
 
         assert_ne!(historico, fim);
         assert_eq!(voltou, fim);
+    }
+
+    #[test]
+    fn selecao_segue_o_texto_ao_rolar() {
+        let mut screen = Screen::new(20, 3).expect("tela");
+        for linha in 0..12 {
+            screen.feed(format!("linha{linha}\r\n").as_bytes());
+        }
+
+        // Sobe no histórico e seleciona a segunda linha da tela.
+        screen.scroll(-5);
+        let tela = text_of(&screen.grid());
+        screen.selecionar_de(1, 0);
+        screen.selecionar_ate(1, 5);
+        let antes = screen.grid().selection.expect("destaque na tela");
+        let texto = screen.selecao_texto().expect("texto da seleção");
+
+        // Desce um passo: o texto selecionado sobe uma linha e o destaque vai com ele.
+        screen.scroll(1);
+        let depois = screen.grid().selection.expect("destaque ainda na tela");
+
+        assert_eq!(antes.0, 1);
+        assert_eq!(depois.0, 0, "o destaque ficou parado na tela");
+        assert_eq!(depois.2, antes.2 - 1);
+        assert_eq!(depois.1, antes.1);
+        assert_eq!(depois.3, antes.3);
+        // O texto copiado é o mesmo de antes de rolar (a seleção está presa nele).
+        assert_eq!(screen.selecao_texto().as_deref(), Some(texto.as_str()));
+        assert_eq!(texto, tela[1].chars().take(6).collect::<String>());
+    }
+
+    #[test]
+    fn copiar_alcanca_o_que_saiu_da_tela() {
+        let mut screen = Screen::new(20, 3).expect("tela");
+        for linha in 0..12 {
+            screen.feed(format!("linha{linha}\r\n").as_bytes());
+        }
+
+        let fim = text_of(&screen.grid());
+        screen.selecionar_de(2, 0);
+        screen.selecionar_ate(2, 5);
+        let texto = screen.selecao_texto().expect("texto");
+
+        // Rola até a seleção sair da tela: o destaque some, o texto copiado não.
+        screen.scroll(-6);
+        assert_eq!(screen.grid().selection, None);
+        assert!(screen.tem_selecao());
+        assert_eq!(screen.selecao_texto().as_deref(), Some(texto.as_str()));
+        assert_eq!(texto, fim[2].chars().take(6).collect::<String>());
+    }
+
+    #[test]
+    fn selecao_que_encosta_na_borda_e_cortada() {
+        let mut screen = Screen::new(20, 3).expect("tela");
+        for linha in 0..12 {
+            screen.feed(format!("linha{linha}\r\n").as_bytes());
+        }
+
+        // Duas linhas da tela (a do topo e a do meio) e depois rola para a primeira sair.
+        screen.scroll(-4);
+        screen.selecionar_de(0, 0);
+        screen.selecionar_ate(1, 5);
+        screen.scroll(1);
+
+        let cortada = screen.grid().selection.expect("destaque na tela");
+        assert_eq!(cortada.0, 0, "o início fora da tela é cortado no topo");
+        assert_eq!(cortada.1, 0);
+        assert_eq!(cortada.2, 0);
+        assert_eq!(cortada.3, 5);
+    }
+
+    #[test]
+    fn clique_sem_arrasto_nao_e_selecao_e_limpar_apaga() {
+        let mut screen = Screen::new(20, 3).expect("tela");
+        screen.feed(b"um\r\ndois\r\ntres");
+
+        screen.selecionar_de(1, 0);
+        assert!(!screen.tem_selecao(), "uma célula só não é seleção");
+        assert_eq!(screen.grid().selection, Some((1, 0, 1, 0)));
+
+        screen.selecionar_ate(2, 3);
+        assert!(screen.tem_selecao());
+        assert_eq!(screen.selecao_texto().as_deref(), Some("dois\ntres"));
+
+        screen.limpar_selecao();
+        assert!(!screen.tem_selecao());
+        assert_eq!(screen.grid().selection, None);
+        assert_eq!(screen.selecao_texto(), None);
     }
 
     #[test]

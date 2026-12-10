@@ -177,6 +177,31 @@ impl Terminal {
         true
     }
 
+    /// Começa uma seleção na célula da viewport.
+    pub fn selecionar_de(&mut self, linha: u16, coluna: u16) {
+        self.screen.selecionar_de(linha, coluna);
+    }
+
+    /// Move a ponta da seleção.
+    pub fn selecionar_ate(&mut self, linha: u16, coluna: u16) {
+        self.screen.selecionar_ate(linha, coluna);
+    }
+
+    /// Abandona a seleção.
+    pub fn limpar_selecao(&mut self) {
+        self.screen.limpar_selecao();
+    }
+
+    /// Há uma seleção de mais de uma célula.
+    pub fn tem_selecao(&mut self) -> bool {
+        self.screen.tem_selecao()
+    }
+
+    /// Texto da seleção, mesmo o que já rolou para fora da viewport.
+    pub fn selecao_texto(&mut self) -> Option<String> {
+        self.screen.selecao_texto()
+    }
+
     /// Desloca a viewport no histórico.
     pub fn scroll(&mut self, delta: isize) {
         self.screen.scroll(delta);

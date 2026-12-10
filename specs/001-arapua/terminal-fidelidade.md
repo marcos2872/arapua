@@ -54,7 +54,13 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 5. **Scrollback**: histórico no `Screen` (limite configurável), viewport deslocável sem mexer na
    grade viva; ao digitar, volta ao fim.
 6. **Seleção/cópia**: seleção linear por célula (linha/coluna), cópia em texto puro preservando
-   quebras; colar envia os bytes ao shell.
+   quebras; colar envia os bytes ao shell. A seleção é **ancorada no texto**, não na viewport: as
+   pontas são referências rastreadas do emulador (`TrackedGridRef`), então rolar, reflow do resize
+   e poda do histórico levam o destaque junto com o conteúdo, e o texto copiado é o que estava
+   marcado mesmo que ele tenha saído da tela (antes o destaque ficava parado enquanto o texto
+   passava por ele, e copiar pegava o que estivesse embaixo). O texto sai de
+   `format_selection_alloc` (plain, `unwrap` e `trim`), não do snapshot da viewport. Trocar de tela
+   (`vim`, `less`) ou perder a referência na poda abandona a seleção.
 7. **Mouse/OSC**: traduzir eventos de mouse para sequências xterm quando o app pedir. A grade
    trabalha em célula (0-based) e o encoder quer pixel da superfície: a posição vai no centro da
    célula em pixels, clampada na última (fora da grade o evento é descartado). A célula vai em

@@ -124,7 +124,6 @@ pub fn terminal_view(
     cell: CellMetrics,
     focused: bool,
     blink_on: bool,
-    selection: Option<(u16, u16, u16, u16)>,
     images: Rc<RefCell<TerminalImages>>,
     desenhos: Rc<RefCell<CacheDeLinhas>>,
     tab: u64,
@@ -148,8 +147,8 @@ pub fn terminal_view(
                 move |bounds, window, _| {
                     let inicio = std::time::Instant::now();
                     let pintado = prepaint(
-                        &palette, bounds, &grid, font_size, cell, focused, blink_on, selection,
-                        &images, &desenhos, tab, window,
+                        &palette, bounds, &grid, font_size, cell, focused, blink_on, &images,
+                        &desenhos, tab, window,
                     );
                     medida::somar(&medida::PREPAINT_NS, inicio);
                     pintado
@@ -628,7 +627,6 @@ fn prepaint(
     cell: CellMetrics,
     focused: bool,
     blink_on: bool,
-    selection: Option<(u16, u16, u16, u16)>,
     images: &Rc<RefCell<TerminalImages>>,
     desenhos: &Rc<RefCell<CacheDeLinhas>>,
     tab: u64,
@@ -666,7 +664,8 @@ fn prepaint(
         cursor: grid
             .cursor
             .filter(|cursor| focused && !(cursor.blinking && !blink_on)),
-        selecao: selection,
+        // A seleção vem no snapshot da grade, já presa ao texto pelo emulador.
+        selecao: grid.selection,
         blink_on,
     };
 
