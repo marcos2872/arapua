@@ -27,6 +27,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Selecionar worktree inexistente é no-op | `selecionar_worktree_inexistente_nao_muda_nada` |
 | Buckets: pin vence arquivado, agrupamento | `pin_e_arquivar_movem_a_linha_de_bucket` |
 | Colapsar a seção do projeto esconde a lista sem mexer nas worktrees | `colapsar_esconde_a_secao_sem_mexer_nas_worktrees` |
+| Colapso lembrado abre só os caminhos gravados (os outros entram colapsados) e ignora caminho que sumiu | `restaurar_colapso_abre_so_os_caminhos_lembrados` |
 | Criar worktree: comando com a branch pedida; nome vazio recusado | `criar_worktree_emite_comando_com_a_branch_pedida`, `criar_worktree_sem_nome_e_recusado` |
 | Pasta sem git não cria worktree (com mensagem) | `pasta_nao_cria_worktree_e_explica_o_motivo` |
 | Apagar worktree emite comando com branch | `apagar_worktree_emite_comando_com_branch` |
@@ -220,7 +221,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Escrita atômica cria diretório, não deixa `.tmp` e preserva symlink | `arquivo::tests::{escrita_cria_o_diretorio_e_troca_o_conteudo, escrita_preserva_symlink_de_dotfiles, escrita_json_ida_e_volta}` |
 | `state.json`: ida e volta, registro ruim descartado, campo desconhecido ignorado, futura só lê | `estado::tests::{ida_e_volta_completa, registro_que_nao_decodifica_e_descartado_sem_derrubar_o_arquivo, campo_desconhecido_e_ignorado, versao_mais_nova_nao_pode_ser_regravada, arquivo_corrompido_avisa_e_preserva_os_bytes, arquivo_ausente_vem_como_padrao_grauavel}` |
 | `state.json`: `bootId` é aditivo (arquivo sem ele continua legível) | `estado::tests::arquivo_sem_boot_id_continua_legivel` |
-| `routes.json`: ida e volta, chave ausente/desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
+| `routes.json`: ida e volta (com e sem `expanded`, que ausente lê como tudo colapsado), chave desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_expanded_ausente_le_como_tudo_colapsado, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
 
 | `github.json`: ida e volta com login por raiz de repositório, arquivo ausente/corrompido, chave ausente, definir e voltar a herdar | `github::tests::{carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, chave_ausente_fica_vazia, definir_grava_e_none_remove}` |
 | `agents.json`: ida e volta, instalar é idempotente, remover tira o agente, registro ruim descartado | `agentes::tests::agents_json_ida_e_volta_e_registro_ruim_descartado` |

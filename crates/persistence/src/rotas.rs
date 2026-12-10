@@ -10,6 +10,10 @@ pub struct Rotas {
     /// Caminhos locais.
     #[serde(default)]
     pub local: Vec<PathBuf>,
+    /// Os que estavam descolapsados na sidebar: só estes abrem no boot, o resto entra colapsado.
+    /// Arquivo antigo (sem a chave) decodifica como "tudo colapsado".
+    #[serde(default)]
+    pub expanded: Vec<PathBuf>,
 }
 
 impl Rotas {
@@ -97,6 +101,7 @@ mod tests {
         let caminho = dir.path().join("routes.json");
         let rotas = Rotas {
             local: vec![PathBuf::from("/home/ana/api")],
+            expanded: vec![PathBuf::from("/home/ana/api")],
         };
 
         rotas.salvar_em(&caminho).expect("gravar");
@@ -136,6 +141,7 @@ mod tests {
     fn ida_e_volta_do_json() {
         let rotas = Rotas {
             local: vec![PathBuf::from("/home/ana/api"), PathBuf::from("/tmp/notas")],
+            expanded: vec![PathBuf::from("/tmp/notas")],
         };
         let texto = serde_json::to_string(&rotas).expect("serializar");
 
@@ -147,6 +153,14 @@ mod tests {
         let rotas: Rotas = serde_json::from_str("{}").expect("ler");
 
         assert!(rotas.local.is_empty());
+    }
+
+    #[test]
+    fn chave_expanded_ausente_le_como_tudo_colapsado() {
+        let rotas: Rotas = serde_json::from_str(r#"{"local":["/tmp/a"]}"#).expect("ler");
+
+        assert_eq!(rotas.local, vec![PathBuf::from("/tmp/a")]);
+        assert!(rotas.expanded.is_empty());
     }
 
     #[test]

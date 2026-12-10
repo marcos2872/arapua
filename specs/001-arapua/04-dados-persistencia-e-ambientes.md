@@ -25,7 +25,7 @@ Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
 | Arquivo | Conteúdo | Escrito por |
 |---|---|---|
 | `config.json` | `GlobalSettings` **cru** (sem wrapper) | o app |
-| `routes.json` | `{ "local": ["/path/..."], "remote": ["user@host:22/srv/x"] }` | o app |
+| `routes.json` | `{ "local": ["/path/..."], "remote": ["user@host:22/srv/x"], "expanded": ["/path/..."] }` — `expanded` são os repositórios **descolapsados** na sidebar | o app (lista na hora; colapso com debounce de 5 s e flush na saída) |
 | `repos.json` | `{ "<repo-id>": RepositorySettings }` — fallback para repos sem `arapua.json` (notadamente remotos) | o app |
 | `agents.json` | `{ "agents": [ { "agent": "claude", "path": null }, … ] }` — integrações instaladas (padrão ou pasta custom) | o app |
 | `scripts.json` | `{ "scripts": [ { "id": "run", "nome": "build", "tipo": "run", "comando": "cargo build" }, … ] }` — scripts **globais** (`03` §4.1) | usuário (o app só cria o exemplo) |
@@ -97,7 +97,7 @@ Persistido no suite de preferências do app. Chaves (agrupadas por natureza):
 ```
 sidebarGroupPinnedRows         sidebarGroupActiveRows
 sidebarNestWorktreesByBranch   sidebarSectionSort
-sidebarCollapsedRepositoryIDs  worktreeRowHideSubtitleOnMatch
+worktreeRowHideSubtitleOnMatch
 repositoryOrderIDs             worktreeOrderByRepository
 archivedWorktreeIDs            archivedWorktreeDates
 lastFocusedWorktreeID
@@ -107,6 +107,11 @@ fileExplorerBetaOnboardingDismissedAt
 layoutModesOnboardingDismissedAt
 lastCloneLocationPath
 ```
+
+O colapso dos projetos da sidebar **não** está nesta lista: o padrão é colapsado e o que se grava
+é o conjunto dos que ficaram **abertos**, em `routes.json` (`expanded`, §1.1). Guardar os
+colapsados (`sidebarCollapsedRepositoryIDs`) faria a chave nascer cheia no padrão de fábrica (tudo
+colapsado = todos os ids) e crescer com repositório fechado.
 
 > No Linux, o equivalente natural é um `state.json` único em
 > `$XDG_STATE_HOME/arapua/` (ou dconf). Recomendação: **um arquivo JSON único**, para

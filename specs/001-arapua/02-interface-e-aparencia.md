@@ -119,8 +119,13 @@ badge de script).
  ┆  linha
 ```
 
-- Chevron expande/colapsa a seção; o cabeçalho inteiro é o alvo do clique. O estado é de
-  sessão (como fixar/arquivar), ainda não persistido.
+- Chevron expande/colapsa a seção; o cabeçalho inteiro é o alvo do clique. **O padrão é
+  colapsado** e o app lembra só o que ficou aberto: na próxima abertura os projetos que estavam
+  descolapsados voltam abertos e o resto recolhe. O conjunto gravado é o dos abertos, por caminho,
+  em `routes.json` (`expanded`, `04` §1.1); a gravação espera 5 s parada (mesmo timer da largura da
+  sidebar) e fechar o app antes disso grava também — um clique por engano no chevron não vira o
+  estado da próxima abertura. Repositório aberto pelo `+` (ou por `ARAPUA_REPO`) entra
+  descolapsado, e vários podem ficar abertos ao mesmo tempo (não é acordeão).
 - O nome usa a cor de texto cheia e as linhas ficam indentadas sob uma guia vertical: é o
   que separa dois projetos vizinhos na lista (sem isso, com muitos repositórios, tudo vira
   a mesma lista cinza). Um divisor fino fecha o grupo.
