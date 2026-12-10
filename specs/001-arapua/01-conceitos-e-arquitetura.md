@@ -190,36 +190,32 @@ Base do produto. Por **(aba, agente)** — `Tab.agents`, gravado no `state.json`
 | `Erro` | o turno morreu | só `Trabalhando` (novo turno), `session_start` ou foco explícito limpam; **pegajoso** |
 | `Compactando` | compactando contexto (transiente) | próximo evento ou `session_start` |
 
-A urgência (`agente::urgencia`) ordena o badge e a seção `ativas`: `Erro` > `Aguardando` >
+A urgência (`agente::urgencia`) ordena o badge de cada agente: `Erro` > `Aguardando` >
 `Concluido` > `Compactando` > `Trabalhando` > `Ocioso`.
 
 Detalhes que mudam comportamento na UI:
 
-- Só `Erro`, `Aguardando` e `Concluido` contam como "precisa de você" (seção `ativas`), junto com
-  notificação não lida.
+- Só `Erro`, `Aguardando` e `Concluido` contam como "precisa de você"; o que precisa de você
+  aparece na própria linha (marca do agente + ponto de não lidas), sem duplicar a worktree.
 - Um agente **ocioso** com badge visível ainda mantém a linha na seção do repositório.
 - Todos os registros têm PIDs; um *sweep* periódico de liveness remove agentes mortos
   (para não deixar badge fantasma após crash).
 - O estado é persistido no quit e restaurado após verificação de liveness fora da
   thread de UI.
 
-## 8. Classificação da sidebar (hoisting)
+## 8. Classificação da sidebar
 
-A seção **ativas** é derivada, não manual, e a linha aparece **nas duas**: nela e na seção do
-repositório (`02` §2.1). O sinal é só um (`Root::pede_atencao`, `03` §6.3):
-
-```
-agente precisa de você  (Erro | Aguardando | Concluido)
-ou notificação não lida
-```
+A worktree aparece **uma vez**, na seção do seu repositório. O que pede atenção — agente em
+`Erro`/`Aguardando`/`Concluido` ou notificação não lida — aparece na própria linha: marca por
+agente e ponto agregado com contagem (`02` §2.3). Não há seção derivada `ativas`, nem `hoisting`
+por presença ou notificação: duplicar a linha duplicava alvo de clique e badge.
 
 O badge é **um por agente**: `agente::resumo` agrupa por (agente, origem) e fica com o estado mais
 urgente. A ordem dentro de cada seção é a de entrada (worktree principal primeiro); arquivadas vão
 para o próprio grupo, e **pin vence arquivado** (`Worktree::bucket`).
 
-**Pinned** contém tudo o que foi fixado (classificado ou não). **Active** descarta o que não
-classifica. Ordenação por "prioritize unread", severidade composta de 11 níveis e separação por
-branch **não existem**.
+**Pinned** contém tudo o que foi fixado. Ordenação por "prioritize unread", severidade composta
+de 11 níveis e separação por branch **não existem**.
 
 ## 9. Convenções transversais que geram comportamento visível
 
@@ -241,7 +237,6 @@ branch **não existem**.
 | **pane** | folha da árvore de splits; dono de uma lista de abas |
 | **tab** | uma aba dentro de um painel |
 | **surface** | instância de terminal = uma sessão |
-| **ativas** | seção do topo com as linhas que pedem você (agente ou notificação) |
 | **pinned** | fixado pelo usuário |
 | **archived** | arquivado (fora do fluxo normal) |
 | **retomada** | comando que reabre a conversa do agente (`pi --session …`), vindo do `OSC 3008` |

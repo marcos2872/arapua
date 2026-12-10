@@ -24,7 +24,7 @@ Um **terminal nativo de desktop** que organiza o trabalho de vários agentes de 
 (Claude Code, Codex, Copilot, OpenCode, Pi…) rodando **em paralelo**, cada um no seu
 próprio *git worktree*. A janela é um centro de comando:
 
-- uma **sidebar** com repositórios, worktrees, pinned, ativos, arquivados;
+- uma **sidebar** com repositórios, worktrees, pinned e arquivados;
 - um **painel de detalhe** com o terminal real (abas, splits, zoom);
 - dois **inspetores** (git e notificações) — arquivos e PR não entraram;
 - um **command palette** que alcança praticamente toda ação;

@@ -11,9 +11,9 @@ use gpui::{App, KeyBinding, Keystroke};
 
 use crate::actions::{
     CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
-    JumpToLatestUnread, NewTab, NextPane, NextTab, OpenSettings, Palette, PaletteWorktree,
-    PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
-    ToggleSidebar, ZoomIn, ZoomOut,
+    JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings, Palette,
+    PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, PreviousWorktree, ShrinkHeight,
+    ShrinkWidth, SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
 };
 
 /// Identificador do contexto de teclado da janela principal.
@@ -38,6 +38,10 @@ pub enum Shortcut {
     NextPane,
     /// Painel anterior.
     PreviousPane,
+    /// Próxima worktree não arquivada.
+    NextWorktree,
+    /// Worktree anterior não arquivada.
+    PreviousWorktree,
     /// Alarga o painel.
     GrowWidth,
     /// Estreita o painel.
@@ -72,7 +76,7 @@ pub enum Shortcut {
 
 impl Shortcut {
     /// Todos os atalhos, na ordem da tela de Configurações.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::NewTab,
         Self::CloseTab,
         Self::SplitRight,
@@ -81,6 +85,8 @@ impl Shortcut {
         Self::PreviousTab,
         Self::NextPane,
         Self::PreviousPane,
+        Self::NextWorktree,
+        Self::PreviousWorktree,
         Self::GrowWidth,
         Self::ShrinkWidth,
         Self::GrowHeight,
@@ -110,6 +116,8 @@ impl Shortcut {
             Self::PreviousTab => "previous_tab",
             Self::NextPane => "next_pane",
             Self::PreviousPane => "previous_pane",
+            Self::NextWorktree => "next_worktree",
+            Self::PreviousWorktree => "previous_worktree",
             Self::GrowWidth => "grow_width",
             Self::ShrinkWidth => "shrink_width",
             Self::GrowHeight => "grow_height",
@@ -140,6 +148,8 @@ impl Shortcut {
             Self::PreviousTab => "aba anterior",
             Self::NextPane => "próximo painel",
             Self::PreviousPane => "painel anterior",
+            Self::NextWorktree => "próxima worktree",
+            Self::PreviousWorktree => "worktree anterior",
             Self::GrowWidth => "alargar painel",
             Self::ShrinkWidth => "estreitar painel",
             Self::GrowHeight => "aumentar altura",
@@ -172,6 +182,9 @@ impl Shortcut {
             Self::PreviousTab => "ctrl-alt-pageup",
             Self::NextPane => "ctrl-alt-right",
             Self::PreviousPane => "ctrl-alt-left",
+            // Setas seguem a lista: ↑ sobe (anterior), ↓ desce (próxima).
+            Self::NextWorktree => "ctrl-alt-down",
+            Self::PreviousWorktree => "ctrl-alt-up",
             Self::GrowWidth => "ctrl-alt-]",
             Self::ShrinkWidth => "ctrl-alt-[",
             Self::GrowHeight => "ctrl-alt-=",
@@ -213,6 +226,8 @@ impl Shortcut {
             Self::PreviousTab => KeyBinding::new(chord, PreviousTab, context),
             Self::NextPane => KeyBinding::new(chord, NextPane, context),
             Self::PreviousPane => KeyBinding::new(chord, PreviousPane, context),
+            Self::NextWorktree => KeyBinding::new(chord, NextWorktree, context),
+            Self::PreviousWorktree => KeyBinding::new(chord, PreviousWorktree, context),
             Self::GrowWidth => KeyBinding::new(chord, GrowWidth, context),
             Self::ShrinkWidth => KeyBinding::new(chord, ShrinkWidth, context),
             Self::GrowHeight => KeyBinding::new(chord, GrowHeight, context),
@@ -394,6 +409,21 @@ mod tests {
             let keystroke = parse(shortcuts.chord(shortcut)).expect("chord válido");
             assert_eq!(resolve(&keystroke, &shortcuts), Some(shortcut));
         }
+    }
+
+    #[test]
+    fn ciclo_de_worktrees_tem_chord_proprio() {
+        let shortcuts = Shortcuts::default();
+        assert_eq!(
+            resolve(&parse("ctrl-alt-up").expect("chord"), &shortcuts),
+            Some(Shortcut::PreviousWorktree)
+        );
+        assert_eq!(
+            resolve(&parse("ctrl-alt-down").expect("chord"), &shortcuts),
+            Some(Shortcut::NextWorktree)
+        );
+        assert_eq!(label(&shortcuts, Shortcut::NextWorktree), "Ctrl+Alt+↓");
+        assert_eq!(label(&shortcuts, Shortcut::PreviousWorktree), "Ctrl+Alt+↑");
     }
 
     #[test]

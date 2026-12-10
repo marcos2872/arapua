@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (135 testes, `crates/core-state/src/`)
+## core-state (136 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -82,6 +82,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Marcar uma notificação como lida (linha do inspetor) | `event::tests::marcar_notificacao_lida_marca_uma_so` |
 | Id do script vem do nome (sem acento, sem espaço, teto de 32) e colisão ganha sufixo | `script::tests::{id_vem_do_nome_sem_acento_e_sem_espaco, id_repetido_ganha_sufixo}` |
 | Script novo do modal: id derivado, comando vazio recusado, nome vazio vira o id | `script::tests::novo_confere_nome_e_comando` |
+| Rótulo de rodar não repete o verbo quando o nome do script já começa com ele | `script::tests::rotulo_de_rodar_nao_repete_o_verbo` |
 
 ## git-repo (14 testes, `crates/git-repo/src/`)
 
@@ -157,7 +158,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 101 testes)
+## arapua (binário, 103 testes)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -171,6 +172,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Todo `IconName` tem asset embutido em `assets.rs` (ícone novo sem entrada não desenha nada) | `ui::icon::tests::todo_icone_tem_asset_embutido` |
 | Todo atalho padrão é um chord válido, sem repetição, com Ctrl e Alt, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::todo_padrao_tem_ctrl_e_alt`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
+| Ciclo de worktrees resolve `Ctrl+Alt+↓` como próxima e `Ctrl+Alt+↑` como anterior, com setas no rótulo | `keymap::tests::ciclo_de_worktrees_tem_chord_proprio` |
+| Ciclo de worktrees dá a volta e escolhe a primeira sem seleção | `app::tests::ciclo_de_worktrees_da_volta_e_escolhe_a_primeira_sem_selecao` |
 | Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
 | Atalho trocado sobrevive ao arquivo; atalho ilegível ou repetido fica no padrão | `settings::tests::atalho_trocado_sobrevive_ao_arquivo`, `settings::tests::atalho_que_nao_se_le_fica_no_padrao`, `settings::tests::atalho_repetido_no_arquivo_mantem_o_primeiro`, `settings::tests::configuracao_sem_atalhos_usa_os_padroes` |
 | Área do painel vira células com a métrica da fonte | `app::tests::grid_size_converte_pixels_em_celulas`, `app::tests::grid_size_acompanha_a_metrica_medida` |

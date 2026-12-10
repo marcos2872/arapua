@@ -96,6 +96,7 @@ pub fn section_header(
 ) -> impl IntoElement {
     div()
         .id(ElementId::Name(format!("section-{id}").into()))
+        .group("section-header")
         .flex()
         .flex_row()
         .items_center()
@@ -237,6 +238,7 @@ pub fn row(
 
     div()
         .id(ElementId::Name(id.into()))
+        .group("worktree-row")
         .flex()
         .flex_col()
         .gap_1()

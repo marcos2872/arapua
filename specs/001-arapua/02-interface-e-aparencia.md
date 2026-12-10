@@ -13,7 +13,6 @@ Estrutura: **duas colunas fixas e o detalhe no meio**, com o inspetor opcional �
 │ SIDEBAR               │ barra de título: ☰ arapua [worktree] [branch] │ INSPETOR       │
 │ 180 … 260 … 520 px    │ ┌──────────────────────────────────────────┐ │ 240…320…720 px │
 │                       │ │ tab strip do painel                       │ │ (opcional)     │
-│  ativas               │ ├──────────────────────────────────────────┤ │                │
 │  ▾ repo A             │ │                                          │ │  git |         │
 │    main               │ │            grade do terminal             │ │  notificações  │
 │  ▸ repo B             │ │      (splits: cada painel com seu strip)  │ │                │
@@ -132,11 +131,13 @@ Subtítulo (nome da pasta, só quando difere do título)
 - **Ícone**: pasta ou glifo de branch. Não há glifo de PR (não há forge).
 - **Marcas (direita)**: até 3 marcas de agente, **uma por agente** (`agente::resumo` escolhe o
   estado mais urgente), com a cor do estado: trabalhando/compactando (azul), aguardando você
-  (amarelo), terminou o turno (verde), erro (vermelho), ocioso (cinza). A cor vira "não lida"
-  quando o agente tem notificação não lida.
+  (amarelo), terminou o turno (verde), erro (vermelho), ocioso (cinza). A cor da marca é só a
+  presença: a não lida entra na dica da marca.
 - A marca é o **alvo do popover**: o clique alterna o popover com as notificações daquela
-  worktree. Uma não lida **sem agente** (sino, `OSC 9`, status de programa) ganha um ponto
-  colorido, também clicável.
+  worktree. Ele abre **ancorado na base da janela**, à direita da sidebar, para não cobrir o
+  prompt da aba enquanto você lê. As não lidas da worktree — com ou sem agente (sino, `OSC 9`,
+  status de programa) — ganham um **ponto agregado com contagem** ao lado das marcas, também
+  clicável.
 - **Badge com a inicial** quando o agente não tem SVG (`IconName::do_agente`).
 - Entrar na superfície (trocar de aba, focar o painel) marca as notificações dela como lidas.
 - **Não existem**: tint/cor por linha, título customizado, pontos de script na linha,
@@ -159,10 +160,10 @@ alternativa.
 - `⋯` do header: `nova worktree` (só git) e `remover repositório` (vermelho). `+` do header: novo
   worktree naquele repositório.
 - `⋯` da linha: fixar/desafixar, arquivar/desarquivar, copiar caminho, apagar (vermelho).
-- A marca do agente (até 3 por linha) abre o popover de notificações da worktree; um ponto
-  colorido aparece quando há não lida **sem** agente (o sino e o `OSC 9` não têm marca para
-  colorir).
-- **Não existem**: seleção múltipla, navegação por setas, slots `Ctrl+1…Ctrl+9`, drag-and-drop de
+- A marca do agente (até 3 por linha) abre o popover de notificações da worktree; o ponto
+  agregado aparece quando há qualquer não lida, inclusive a de agente.
+- **Não existem**: seleção múltipla, ↑↓ dentro da sidebar (o ciclo é `Ctrl+Alt+↑/↓`: ↑ anterior,
+  ↓ próxima, sem foco na lista), slots `Ctrl+1…Ctrl+9`, drag-and-drop de
   reordenação, linha em criação com menu próprio, conexão remota e "editar conexão".
 
 ## 3. Painel de terminal
@@ -303,7 +304,7 @@ referência (menus macOS, menu bar extra) fica na história do documento.
 
 - O ☰ abre: Sobre, Configurações, paleta de comandos, inspetor de notificações e
   mostrar/ocultar sidebar.
-- As não lidas aparecem na marca da linha e no popover da worktree, não numa bandeja.
+- As não lidas aparecem no ponto agregado da linha e no popover da worktree, não numa bandeja.
 
 ## 7. Configurações
 
@@ -341,7 +342,7 @@ os grupos organizam a lista sem ocultar opções.
 | scripts | arquivo global + lista | os comandos **globais** com `editar`, `remover` e `adicionar` (os do repositório se gerenciam no botão `Run`) |
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+` verde / `-` vermelho sintéticos), um por paleta: `xterm` / `tomorrow` / `solarized-dark` (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+Alt+I` / `Ctrl+Alt+O` |
-| atalhos | tabela dos 23 atalhos | captura da combinação, recusa de conflito (com o dono), reset por linha e geral |
+| atalhos | tabela dos 25 atalhos | captura da combinação, recusa de conflito (com o dono), reset por linha e geral |
 | notificações | as cinco chaves de `03` §6.2 | segmentados: badges de agente, notificação in-app, silenciar a superfície ativa, notify rico, retenção |
 | agentes | integração por agente | estado (instalado/desatualizado/ausente) e botão de instalar/remover |
 | agentes | `resumeSessions` | reabre o agente com o comando do `OSC 3008` |
@@ -390,8 +391,9 @@ e arrasta o divisor sozinho — juntos medem o pior caso de redimensionamento se
 
 ### 7.2 Barra de status
 
-Uma linha de 24 px no rodapé: mensagem à esquerda (erro em primeiro lugar, senão o resumo
-`em desenvolvimento · N painel(is) · N worktree(s)`) e, **quando `dev → mostrar fps` está ligado**,
+Uma linha de 24 px no rodapé: mensagem à esquerda (erro em primeiro lugar, depois a confirmação
+temporária de criar/remover worktree por 4 s, senão o resumo `N painel(is) · N worktree(s)`) e,
+**quando `dev → mostrar fps` está ligado**,
 `64 fps · 15.5 ms` à direita, na cor do estado (verde ≥ 55 fps, âmbar ≥ 30, vermelho abaixo).
 
 ### 8.1 Regra de cor
@@ -482,7 +484,7 @@ histórico, slots `⌃1…⌃9`, abrir PR, menu bar do sistema).
 | `⌥⌘G` / `⌥⌘F` / `⌥⌘N` | Inspetor de PR / arquivos / notificações |
 | `⌘F` / `⌘G` / `⇧⌘G` / `⌘E` | Buscar / próximo / anterior / usar seleção |
 
-### 9.2 O que existe (`keymap::Shortcut::ALL`, 23 atalhos)
+### 9.2 O que existe (`keymap::Shortcut::ALL`, 25 atalhos)
 
 Todo atalho é `Ctrl+Alt+…` — três teclas. Assim não depende de `Shift` (o backend Wayland não o
 reporta no chord com segurança) e não rouba do shell `Ctrl+T`, `Ctrl+D`, `Ctrl+W` ou `Ctrl+-`.
@@ -498,6 +500,7 @@ e de uma vez, e grava em `shortcut.<nome>` no `config.json`.
 | `Ctrl+Alt+B` | `split_down` | dividir abaixo |
 | `Ctrl+Alt+PageDown` / `Ctrl+Alt+PageUp` | `next_tab` / `previous_tab` | próxima / aba anterior |
 | `Ctrl+Alt+→` / `Ctrl+Alt+←` | `next_pane` / `previous_pane` | próximo / painel anterior |
+| `Ctrl+Alt+↓` / `Ctrl+Alt+↑` | `next_worktree` / `previous_worktree` | próxima / worktree anterior (não arquivada) |
 | `Ctrl+Alt+]` / `Ctrl+Alt+[` | `grow_width` / `shrink_width` | alargar / estreitar painel |
 | `Ctrl+Alt+=` / `Ctrl+Alt+-` | `grow_height` / `shrink_height` | aumentar / diminuir altura |
 | `Ctrl+Alt+I` / `Ctrl+Alt+O` | `zoom_in` / `zoom_out` | fonte do terminal |

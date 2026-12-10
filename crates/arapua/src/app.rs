@@ -9,6 +9,7 @@ use core_state::{
     Restauracao, State, Tab, TabId, Worktree, WorktreeEntry, WorktreeId,
     agente::{self, Presenca, Sinal},
     notificacoes::Fonte,
+    script::rotulo_rodar,
     update,
 };
 use std::{
@@ -35,9 +36,10 @@ use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
         CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
-        JumpToLatestUnread, NewTab, NextPane, NextTab, OpenSettings, Palette as PaletteAction_,
-        PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, ShrinkHeight, ShrinkWidth,
-        SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
+        JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings,
+        Palette as PaletteAction_, PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab,
+        PreviousWorktree, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ToggleSidebar, ZoomIn,
+        ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
@@ -50,7 +52,7 @@ use crate::{
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
-        kit::icon_button::icon_button_with_hint,
+        kit::{button::Variante, icon_button::icon_button_with_hint},
         menu::{
             ContaAction, ContaNoMenu, LinhaAction, MenuAction, RepoAction, ScriptMenuAction,
             ScriptNoMenu, TerminalAction, menu, menu_da_linha, menu_de_contas, menu_de_scripts,
@@ -270,6 +272,8 @@ pub struct Root {
     /// Worktree recém-criada cujo `setup` ainda não rodou, e o prazo para esperar a lista de
     /// scripts chegar.
     setup_pendente: Option<(PathBuf, Instant)>,
+    /// Confirmação temporária na barra de status (mensagem e prazo).
+    status_sucesso: Option<(String, Instant)>,
     /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
     /// 3 s: rodá-lo aqui derrubaria um quadro).
     resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
@@ -641,6 +645,7 @@ impl Root {
             pedido_abrir_repositorio: false,
             pedido_menu_de_scripts: false,
             setup_pendente: None,
+            status_sucesso: None,
             resumo_thread: None,
             contas_gh: Vec::new(),
             sessoes_gh: HashMap::new(),
@@ -2407,7 +2412,13 @@ impl Root {
                 }
 
                 match git_repo::create_worktree(&root, &path, &branch, &base) {
-                    Ok(()) => vec![Event::ReloadWorktrees],
+                    Ok(()) => {
+                        self.status_sucesso = Some((
+                            format!("worktree {branch} criada"),
+                            Instant::now() + Duration::from_secs(4),
+                        ));
+                        vec![Event::ReloadWorktrees]
+                    }
                     Err(error) => vec![Event::WorktreeCreateFailed {
                         repository,
                         message: error.to_string(),
@@ -2456,7 +2467,17 @@ impl Root {
             }
             Command::RemoveWorktree { root, path, branch } => {
                 match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
-                    Ok(()) => vec![Event::ReloadWorktrees],
+                    Ok(()) => {
+                        let nome = path
+                            .file_name()
+                            .and_then(|nome| nome.to_str())
+                            .unwrap_or("worktree");
+                        self.status_sucesso = Some((
+                            format!("worktree {nome} removida"),
+                            Instant::now() + Duration::from_secs(4),
+                        ));
+                        vec![Event::ReloadWorktrees]
+                    }
                     Err(error) => vec![Event::WorktreeDeleteFailed(error.to_string())],
                 }
             }
@@ -3002,6 +3023,40 @@ impl Root {
 
     fn on_previous_pane(&mut self, _: &PreviousPane, _: &mut Window, cx: &mut Context<Self>) {
         self.dispatch(Event::CycleFocus(Direction::Previous), cx);
+    }
+
+    fn on_next_worktree(&mut self, _: &NextWorktree, _: &mut Window, cx: &mut Context<Self>) {
+        self.ciclar_worktree(1, cx);
+    }
+
+    fn on_previous_worktree(
+        &mut self,
+        _: &PreviousWorktree,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ciclar_worktree(-1, cx);
+    }
+
+    /// Percorre as worktrees não arquivadas na ordem da sidebar (`Ctrl+Alt+↑/↓`).
+    fn ciclar_worktree(&mut self, passo: isize, cx: &mut Context<Self>) {
+        let ids: Vec<WorktreeId> = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter().filter(|worktree| !worktree.archived))
+            .map(|worktree| worktree.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let atual = self
+            .state
+            .selected_worktree
+            .and_then(|id| ids.iter().position(|outro| *outro == id));
+        if let Some(indice) = indice_do_ciclo(atual, ids.len(), passo) {
+            self.dispatch(Event::SelectWorktree(ids[indice]), cx);
+        }
     }
 
     fn on_jump_to_latest_unread(
@@ -3850,7 +3905,7 @@ impl Root {
             let script = &efetivo.script;
             itens.push(item(
                 format!("script-{}", script.id),
-                format!("rodar {}", script.nome),
+                rotulo_rodar(&script.nome),
                 None,
                 None,
                 Categoria::Script,
@@ -4456,27 +4511,31 @@ impl Render for Root {
             },
             None => RunButtonState::Criar,
         };
-        props.actions = Some(
-            run_button(
-                &palette,
-                run_state,
-                true,
-                {
-                    let weak = cx.weak_entity();
-                    move |_, _, cx| {
-                        weak.update(cx, |root, cx| root.rodar_primario(cx)).ok();
-                    }
-                },
-                {
-                    let weak = cx.weak_entity();
-                    move |_, _, cx| {
-                        weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
-                            .ok();
-                    }
-                },
-            )
-            .into_any_element(),
-        );
+        // Sem projeto aberto não há escopo para rodar nada: o botão ficaria mentindo no empty
+        // state, onde a ação única é adicionar repositório.
+        if self.repo_selecionado().is_some() {
+            props.actions = Some(
+                run_button(
+                    &palette,
+                    run_state,
+                    true,
+                    {
+                        let weak = cx.weak_entity();
+                        move |_, _, cx| {
+                            weak.update(cx, |root, cx| root.rodar_primario(cx)).ok();
+                        }
+                    },
+                    {
+                        let weak = cx.weak_entity();
+                        move |_, _, cx| {
+                            weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
+                                .ok();
+                        }
+                    },
+                )
+                .into_any_element(),
+            );
+        }
 
         let overlay_element = self.overlay_element(window, cx);
 
@@ -4500,6 +4559,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_previous_tab))
             .on_action(cx.listener(Self::on_next_pane))
             .on_action(cx.listener(Self::on_previous_pane))
+            .on_action(cx.listener(Self::on_next_worktree))
+            .on_action(cx.listener(Self::on_previous_worktree))
             .on_action(cx.listener(Self::on_grow_width))
             .on_action(cx.listener(Self::on_shrink_width))
             .on_action(cx.listener(Self::on_grow_height))
@@ -4539,6 +4600,11 @@ impl Root {
     fn status_line(&self) -> SharedString {
         if let Some(error) = &self.state.last_error {
             return format!("erro: {error}").into();
+        }
+        if let Some((mensagem, ate)) = &self.status_sucesso
+            && Instant::now() < *ate
+        {
+            return mensagem.clone().into();
         }
 
         let panes = self.state.layout.panes().len();
@@ -4973,11 +5039,13 @@ impl Root {
                 let id = *id;
                 let message =
                     format!("O diretório de {name} será removido do disco. Não dá para desfazer.");
+                let mut props = DialogProps::new("apagar worktree", &message, "Apagar");
+                props.confirmacao = Variante::Danger;
 
                 Some(
                     dialog(
                         palette,
-                        DialogProps::new("apagar worktree", &message, "Apagar"),
+                        props,
                         cx.listener(move |this, _, _, cx| this.confirm_delete(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
                     )
@@ -5042,10 +5110,13 @@ impl Root {
                     format!("{name} sai da lista do arapua. A pasta no disco não muda.")
                 };
 
+                let mut props = DialogProps::new("remover repositório", &message, "Remover");
+                props.confirmacao = Variante::Danger;
+
                 Some(
                     dialog(
                         palette,
-                        DialogProps::new("remover repositório", &message, "Remover"),
+                        props,
                         cx.listener(move |this, _, _, cx| this.confirm_remove_repository(id, cx)),
                         cx.listener(|this, _, _, cx| this.close_dialog(cx)),
                     )
@@ -5676,7 +5747,20 @@ impl Root {
         let palette = *self.palette();
         let mut row = div().relative().flex().flex_row().flex_1().min_h(px(0.0));
 
-        if self.sidebar_visible {
+        // Com inspetor sobreposto a sidebar não cabe: escondê-la devolve largura ao terminal
+        // sem mudar a preferência do usuário (ela volta quando o painel fecha).
+        let largura_sidebar = if self.sidebar_visible {
+            self.sidebar_width + theme::DIVIDER
+        } else {
+            0.0
+        };
+        let largura_workspace = (self.ui_width - largura_sidebar).max(0.0);
+        let inspetor_sobreposto = self.inspector.is_some()
+            && largura_workspace
+                < theme::WORKSPACE_MIN_WIDTH + self.inspector_width + theme::DIVIDER;
+        let sidebar_visivel = self.sidebar_visible && !inspetor_sobreposto;
+
+        if sidebar_visivel {
             row = row.child(self.sidebar_element(cx)).child(
                 div()
                     .flex_none()
@@ -5775,15 +5859,6 @@ impl Root {
                 },
             );
 
-            let largura_sidebar = if self.sidebar_visible {
-                self.sidebar_width + theme::DIVIDER
-            } else {
-                0.0
-            };
-            let largura_workspace = (self.ui_width - largura_sidebar).max(0.0);
-            let inspetor_sobreposto = largura_workspace
-                < theme::WORKSPACE_MIN_WIDTH + self.inspector_width + theme::DIVIDER;
-
             if inspetor_sobreposto {
                 let largura = self
                     .inspector_width
@@ -5861,22 +5936,6 @@ impl Root {
             );
         }
 
-        // Seção `ativas`: o que pede você sobe para o topo, além de continuar na seção do
-        // repositório (`02` §2.1). Os ids de elemento levam o prefixo da seção, senão o clique
-        // cairia sempre na primeira cópia da linha (`AGENTS.md`).
-        let mut ativas: Vec<AnyElement> = Vec::new();
-        for repository in &self.state.repositories {
-            for worktree in &repository.worktrees {
-                if self.pede_atencao(worktree.id) {
-                    ativas.push(self.worktree_row(&palette, repository, worktree, "ativas-", cx));
-                }
-            }
-        }
-        if !ativas.is_empty() {
-            sections.push(sidebar::bucket_label(&palette, "ativas").into_any_element());
-            sections.push(sidebar::rows_group(&palette, ativas).into_any_element());
-        }
-
         for (indice, repository) in self.state.repositories.iter().enumerate() {
             let repo_id = repository.id;
 
@@ -5889,30 +5948,36 @@ impl Root {
             let mut header_actions: Vec<AnyElement> = Vec::new();
 
             header_actions.push(
-                icon_button_with_hint(
-                    &palette,
-                    gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
-                    IconName::Ellipsis,
-                    "Opções do repositório",
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_repo_menu(repo_id, window, cx);
-                    }),
-                )
-                .into_any_element(),
+                div()
+                    .invisible()
+                    .group_hover("section-header", |style| style.visible())
+                    .child(icon_button_with_hint(
+                        &palette,
+                        gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
+                        IconName::Ellipsis,
+                        "Opções do repositório",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_repo_menu(repo_id, window, cx);
+                        }),
+                    ))
+                    .into_any_element(),
             );
 
             if repository.kind == RepoKind::Git {
                 header_actions.push(
-                    icon_button_with_hint(
-                        &palette,
-                        gpui::ElementId::Name(
-                            format!("section-new-worktree-{}", repo_id.get()).into(),
-                        ),
-                        IconName::Plus,
-                        "Nova worktree",
-                        cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
-                    )
-                    .into_any_element(),
+                    div()
+                        .invisible()
+                        .group_hover("section-header", |style| style.visible())
+                        .child(icon_button_with_hint(
+                            &palette,
+                            gpui::ElementId::Name(
+                                format!("section-new-worktree-{}", repo_id.get()).into(),
+                            ),
+                            IconName::Plus,
+                            "Nova worktree",
+                            cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
+                        ))
+                        .into_any_element(),
                 );
             }
 
@@ -5955,7 +6020,7 @@ impl Root {
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    rows.push(self.worktree_row(&palette, repository, worktree, "", cx));
+                    rows.push(self.worktree_row(&palette, repository, worktree, cx));
                 }
             }
 
@@ -5974,34 +6039,18 @@ impl Root {
         .into_any_element()
     }
 
-    /// A worktree precisa de você: agente aguardando/erro ainda não visto, ou não lida.
-    fn pede_atencao(&self, id: WorktreeId) -> bool {
-        let agente = self.layout_da_worktree(id).is_some_and(|layout| {
-            layout
-                .panes()
-                .into_iter()
-                .flat_map(|pane| pane.tabs.iter())
-                .flat_map(|tab| tab.agents.iter())
-                .any(core_state::agente::Agente::precisa_de_atencao)
-        });
-
-        agente || self.state.notificacoes.nao_lidas(Some(id)) > 0
-    }
-
-    /// Linha de worktree com as marcas dos agentes. `prefixo` separa os ids da seção `ativas`
-    /// dos da seção do repositório: a mesma worktree aparece nas duas (`AGENTS.md`).
+    /// Linha de worktree com as marcas dos agentes e o ponto agregado de não lidas.
     fn worktree_row(
         &self,
         palette: &Palette,
         repository: &Repository,
         worktree: &Worktree,
-        prefixo: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = worktree.id;
         let archived = worktree.archived;
         let selected = self.state.selected_worktree == Some(id);
-        let chave = format!("{prefixo}{}", id.get());
+        let chave = id.get().to_string();
 
         let mut actions: Vec<AnyElement> = Vec::new();
 
@@ -6023,8 +6072,8 @@ impl Root {
                 })
                 .unwrap_or_default();
 
-            // A marca carrega o aviso da notificação (cor de não lida) e abre o popover dela:
-            // não existe ponto separado na linha (`02` §2.3).
+            // A marca mostra só a presença; a não lida entra na dica dela e no ponto agregado
+            // abaixo. O clique abre o popover da worktree (`02` §2.3).
             for agente in &agentes {
                 let nao_lidas = self.state.notificacoes.nao_lidas_do_agente(id, &agente.id);
                 actions.push(
@@ -6039,8 +6088,8 @@ impl Root {
             }
         }
 
-        // Não lida sem agente (sino, `OSC 9`, status de programa) não tem marca para colorir: o
-        // ponto é o único lugar que a mostra, e ele também é o alvo do popover de todas elas.
+        // Ponto agregado de todas as não lidas da worktree, com ou sem agente: é o sinal
+        // visível de que algo pede atenção, e também o alvo do popover.
         let nao_lidas = self.state.notificacoes.nao_lidas(Some(id));
         if nao_lidas > 0 {
             actions.push(
@@ -6058,10 +6107,16 @@ impl Root {
             );
         }
 
-        // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`: três ícones
-        // por linha faziam a lista de projetos virar uma grade de botões (`02` §2.3).
+        // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`, que só
+        // aparece com o mouse na linha ou nela selecionada (`02` §2.3).
+        let mut menu = div()
+            .invisible()
+            .group_hover("worktree-row", |style| style.visible());
+        if selected {
+            menu = menu.visible();
+        }
         actions.push(
-            icon_button_with_hint(
+            menu.child(icon_button_with_hint(
                 palette,
                 gpui::ElementId::Name(format!("worktree-menu-{chave}").into()),
                 IconName::Ellipsis,
@@ -6069,7 +6124,7 @@ impl Root {
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_linha_menu(id, window, cx);
                 }),
-            )
+            ))
             .into_any_element(),
         );
 
@@ -7210,6 +7265,14 @@ fn repositories_from_env() -> Vec<std::path::PathBuf> {
 }
 
 /// Contexto de mentira para desenhar a barra com worktree/branch antes da integração com o git:
+/// Índice do próximo item num ciclo, com volta; lista vazia não tem índice.
+fn indice_do_ciclo(atual: Option<usize>, total: usize, passo: isize) -> Option<usize> {
+    (total > 0).then(|| match atual {
+        Some(atual) => (atual as isize + passo).rem_euclid(total as isize) as usize,
+        None => 0,
+    })
+}
+
 /// `ARAPUA_UI_DEMO=1 make dev`.
 fn demo_context() -> Option<WorktreeContext> {
     std::env::var_os("ARAPUA_UI_DEMO").map(|_| WorktreeContext::new("main", "main"))
@@ -7223,12 +7286,20 @@ pub fn assets() -> Assets {
 #[cfg(test)]
 mod tests {
     use super::{
-        SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, proxima_gravacao, repassar_mouse,
-        tamanho_do_painel,
+        SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, indice_do_ciclo, proxima_gravacao,
+        repassar_mouse, tamanho_do_painel,
     };
     use crate::ui::terminal_view::CellMetrics;
     use core_state::{State, TabId};
     use std::collections::HashMap;
+
+    #[test]
+    fn ciclo_de_worktrees_da_volta_e_escolhe_a_primeira_sem_selecao() {
+        assert_eq!(indice_do_ciclo(Some(0), 3, -1), Some(2));
+        assert_eq!(indice_do_ciclo(Some(2), 3, 1), Some(0));
+        assert_eq!(indice_do_ciclo(None, 3, 1), Some(0));
+        assert_eq!(indice_do_ciclo(None, 0, 1), None);
+    }
 
     fn celula(width: f32, height: f32) -> CellMetrics {
         CellMetrics { width, height }

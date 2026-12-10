@@ -1,5 +1,5 @@
-//! Notificações: o ponto de não lida (só para notificação sem agente, que não tem marca para
-//! colorir) e o popover com a lista.
+//! Notificações: o ponto agregado de não lidas da worktree (com agente ou sem agente) e o
+//! popover com a lista.
 //!
 //! O popover é um cartão ancorado à esquerda com camada transparente atrás — mesmo desenho do menu
 //! (`ui::menu`): clicar fora fecha. `specs/001-arapua/02-interface-e-aparencia.md` §2.3.
@@ -40,7 +40,7 @@ pub struct Item {
     pub lida: bool,
 }
 
-/// Ponto de não lida: laranja com a contagem quando passa de uma.
+/// Ponto agregado de não lidas: laranja com a contagem quando passa de uma.
 pub fn ponto(
     palette: &Palette,
     chave: impl Into<SharedString>,
@@ -99,9 +99,9 @@ pub fn popover(
     let mut cartao = modal::card(
         &palette,
         320.0,
-        Ancoragem::Ponto {
+        Ancoragem::Inferior {
             left: left + 12.0,
-            top: theme::TITLE_BAR_HEIGHT + 8.0,
+            bottom: theme::STATUS_BAR_HEIGHT + 8.0,
         },
     )
     .gap(px(theme::SPACE_XS))

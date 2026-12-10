@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::{
-    keymap::{Shortcut, Shortcuts},
+    keymap::{self, Shortcut, Shortcuts},
     log::{Entry, Filter, Level},
     settings::RETENCAO_OPCOES,
     settings::{
@@ -389,7 +389,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 let chord = if capturing {
                     "gravando…".to_owned()
                 } else {
-                    props.shortcuts.chord(shortcut).to_owned()
+                    keymap::label(props.shortcuts, shortcut)
                 };
 
                 let edit = {
@@ -405,25 +405,25 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     }
                 };
 
-                let control = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(choice(
-                        palette,
-                        format!("atalho-{}", shortcut.name()),
-                        chord,
-                        capturing,
-                        edit,
-                    ))
-                    .child(choice(
+                let mut control = div().flex().flex_row().items_center().gap_1().child(choice(
+                    palette,
+                    format!("atalho-{}", shortcut.name()),
+                    chord,
+                    capturing,
+                    edit,
+                ));
+
+                // Só oferece reset quando há algo para desfazer: 23 chips "padrão" na tela
+                // competiam com os próprios atalhos.
+                if props.shortcuts.chord(shortcut) != shortcut.default_chord() {
+                    control = control.child(choice(
                         palette,
                         format!("atalho-padrao-{}", shortcut.name()),
                         "padrão",
                         false,
                         reset,
                     ));
+                }
 
                 column = column.child(row(
                     palette,
@@ -519,14 +519,15 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "caminho padrão",
                 field(
                     palette,
-                    props.default_path,
-                    props.editing_path,
-                    props.cursor,
-                    if props.editing_path {
-                        props.caret
-                    } else {
-                        usize::MAX
-                    },
+                    "settings-path",
+                    campo_de_texto(
+                        props.default_path,
+                        "vazio = home",
+                        palette,
+                        props.editing_path,
+                        props.cursor,
+                        props.caret,
+                    ),
                     focus,
                 )
                 .into_any_element(),
@@ -575,14 +576,15 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .child(escolha)
                     .child(field(
                         palette,
-                        props.file_manager,
-                        props.editing_manager,
-                        props.cursor,
-                        if props.editing_manager {
-                            props.caret
-                        } else {
-                            usize::MAX
-                        },
+                        "settings-manager",
+                        campo_de_texto(
+                            props.file_manager,
+                            "ex.: superfile, yazi",
+                            palette,
+                            props.editing_manager,
+                            props.cursor,
+                            props.caret,
+                        ),
                         {
                             let on_action = on_action.clone();
                             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1497,25 +1499,35 @@ fn stepper(
     )
 }
 
-/// Campo de texto do caminho: mono, com borda de destaque quando em edição.
-fn field(
+/// Campo de texto das duas opções de caminho: mono, com cursor quando em edição.
+fn campo_de_texto<'a>(
+    value: &'a str,
+    placeholder: &'a str,
     palette: &Palette,
-    value: &str,
     editing: bool,
     cursor: bool,
     caret: usize,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    let mut campo = CampoDoKit::new(value, "vazio = home")
+) -> CampoDoKit<'a> {
+    let campo = CampoDoKit::new(value, placeholder)
         .mono()
         .largura(360.0)
         .fundo(palette.surface);
 
     if editing {
-        campo = campo.caret(caret, cursor);
+        campo.caret(caret, cursor)
+    } else {
+        campo
     }
+}
 
-    kit_field(palette, "settings-path", campo, on_click)
+/// Campo de texto do caminho, com id próprio e borda de destaque quando em edição.
+fn field(
+    palette: &Palette,
+    id: &'static str,
+    campo: CampoDoKit<'_>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    kit_field(palette, id, campo, on_click)
 }
 
 #[cfg(test)]

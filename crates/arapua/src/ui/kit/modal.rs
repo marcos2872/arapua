@@ -63,6 +63,13 @@ pub enum Ancoragem {
         /// Distância do topo.
         top: f32,
     },
+    /// Colado embaixo, para o cartão crescer para cima sem cobrir o prompt da aba.
+    Inferior {
+        /// Distância da esquerda.
+        left: f32,
+        /// Distância da base.
+        bottom: f32,
+    },
 }
 
 /// Cartão da camada: fundo, borda, raio e o `occlude` que protege o clique.
@@ -80,6 +87,7 @@ pub fn card(palette: &Palette, largura: f32, ancoragem: Ancoragem) -> Div {
     match ancoragem {
         Ancoragem::Centro => cartao,
         Ancoragem::Ponto { left, top } => cartao.absolute().top(px(top)).left(px(left)),
+        Ancoragem::Inferior { left, bottom } => cartao.absolute().bottom(px(bottom)).left(px(left)),
     }
 }
 

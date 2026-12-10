@@ -270,6 +270,7 @@ fn notificacoes_elemento(
         linhas.push(
             div()
                 .id(ElementId::Name(format!("notificacao-{id}").into()))
+                .group("notificacao-linha")
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -327,6 +328,8 @@ fn notificacoes_elemento(
                 )
                 .child(
                     div()
+                        .invisible()
+                        .group_hover("notificacao-linha", |style| style.visible())
                         .flex()
                         .flex_row()
                         .gap(px(theme::SPACE_S))
@@ -381,24 +384,22 @@ fn notificacoes_elemento(
                 .px(px(4.0))
                 .children(linhas)
                 .into_any_element(),
-            {
+            if nao_lidas > 0 {
                 let on_action = on_action.clone();
                 div()
                     .id("inspetor-marcar-todas")
                     .px(px(theme::SPACE_S))
                     .py(px(theme::SPACE_S))
                     .text_xs()
-                    .text_color(rgb(if nao_lidas > 0 {
-                        palette.accent
-                    } else {
-                        palette.text_muted
-                    }))
+                    .text_color(rgb(palette.accent))
                     .cursor_pointer()
                     .on_click(move |_: &ClickEvent, window, cx| {
                         on_action(InspectorAction::MarcarTodas, window, cx);
                     })
                     .child(format!("marcar todas como lidas ({nao_lidas})"))
                     .into_any_element()
+            } else {
+                div().into_any_element()
             },
         ])
         .into_any_element()
@@ -468,11 +469,16 @@ fn git_elemento(
             );
         }
         if git.nao_rastreados > 0 {
+            let rotulo = if git.nao_rastreados == 1 {
+                "1 arquivo não rastreado".to_owned()
+            } else {
+                format!("{} arquivos não rastreados", git.nao_rastreados)
+            };
             linhas.push(
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child(format!("{} não rastreado(s)", git.nao_rastreados))
+                    .child(rotulo)
                     .into_any_element(),
             );
         }

@@ -24,6 +24,10 @@ actions!(
         NextPane,
         /// Painel anterior (Ctrl+Alt+←).
         PreviousPane,
+        /// Próxima worktree (Ctrl+Alt+↓).
+        NextWorktree,
+        /// Worktree anterior (Ctrl+Alt+↑).
+        PreviousWorktree,
         /// Engorda o painel na horizontal (Ctrl+Alt+]).
         GrowWidth,
         /// Encolhe o painel na horizontal (Ctrl+Alt+[).
