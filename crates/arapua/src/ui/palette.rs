@@ -59,13 +59,12 @@ pub fn palette(
         "palette-campo",
         Campo::new(consulta, "o que você quer fazer?")
             .caret(consulta.len(), cursor)
-            .fundo(palette.surface),
+            .fundo(palette.background),
         {
             let on_action = on_action.clone();
             move |_, window, cx| on_action(PaletteAction::Fechar, window, cx)
         },
     )
-    .border_0()
     .into_any_element();
 
     let mut lista: Vec<AnyElement> = Vec::new();
@@ -142,6 +141,15 @@ pub fn palette(
                             .gap(px(2.0))
                             .pt(px(4.0))
                             .children(lista),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .pt(px(theme::SPACE_XS))
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child("↑↓ navega · ↵ executa · Esc fecha"),
                     ),
             ),
     )
