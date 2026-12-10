@@ -337,8 +337,8 @@ inspetor de git; rodar um script e conferir `ARAPUA_WORKTREE_PATH`.
   confirmação), reabrir a sessão e a conta do GitHub do projeto. **Não existem**: script bloqueante
   no arquivar/deletar, auto-delete por dias, ação em PR merged, renomear branch, título/cor por
   worktree.
-- **FR-020**: A sidebar tem repositórios (colapsáveis, lembrados por caminho), seções fixadas /
-  ativas / arquivadas, hoisting de Active por presença de agente e notificação, e badges por agente.
+- **FR-020**: A sidebar tem repositórios (colapsáveis, lembrados por caminho), seções fixadas e
+  arquivadas e badges por agente; o que pede atenção aparece na própria linha, sem hoist duplicado.
   **Nesting por branch, troca de ordenação e seleção múltipla não existem.**
 - **FR-021**: **Não existe** histórico de seleção (voltar/avançar). O que existe é a lista das 3
   worktrees recentes, usada pela hibernação.

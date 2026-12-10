@@ -13,7 +13,6 @@ Estrutura: **duas colunas fixas e o detalhe no meio**, com o inspetor opcional �
 │ SIDEBAR               │ barra de título: ☰ arapua [worktree] [branch] │ INSPETOR       │
 │ 180 … 260 … 520 px    │ ┌──────────────────────────────────────────┐ │ 240…320…720 px │
 │                       │ │ tab strip do painel                       │ │ (opcional)     │
-│  ativas               │ ├──────────────────────────────────────────┤ │                │
 │  ▾ repo A             │ │                                          │ │  git |         │
 │    main               │ │            grade do terminal             │ │  notificações  │
 │  ▸ repo B             │ │      (splits: cada painel com seu strip)  │ │                │

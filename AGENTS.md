@@ -58,7 +58,7 @@ ARAPUA_UI_DEMO_DIALOG=1 ARAPUA_REPO=...   # abre o diálogo de apagar para inspe
 ARAPUA_UI_DEMO_RESIZE=1 make dev          # divide o painel e arrasta o divisor sozinho
 ARAPUA_PROFILE=1 make dev                 # tempo de cada quadro no stderr
 ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo|card-terminal|paleta|inspetor|notificacoes
-ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, `ativas`, popover)
+ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, ponto, popover)
 ARAPUA_UI_DEMO_SCRIPTS=1 make dev         # cria .arapua/scripts.json de exemplo no repo aberto
 ARAPUA_UI_DEMO_SCRIPT_ABERTA=1 make dev   # roda o script `run` sem teclado (aba + ARAPUA_SCRIPT_*)
 ```
@@ -235,7 +235,7 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   não há sweep, e o badge ficaria fantasma para sempre) e as notificações em `core-state::notificacoes` (memória do
   processo: quatro fontes, carrinho de 0,5 s entre `OSC 9` e notify rico, retenção por worktree,
   lido/não lido). `Root::sinal` é a única tradução `sessions::Evento` → `Event`, usada pela aba viva
-  e pela dormente. Badge, seção `ativas` e popover ficam em `ui/agent_badge` e `ui/notifications`.
+  e pela dormente. Badge e popover ficam em `ui/agent_badge` e `ui/notifications`.
   Duas regras de produto: **entrar na superfície marca as notificações dela como lidas** (foi o
   `SelectTab`/`SelectWorktree` que registrou, `update` é quem decide) e o badge é **um por agente**
   (`agente::resumo` escolhe o estado mais urgente), nunca um por aba.

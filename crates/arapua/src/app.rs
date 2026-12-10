@@ -5866,22 +5866,6 @@ impl Root {
             );
         }
 
-        // Seção `ativas`: o que pede você sobe para o topo, além de continuar na seção do
-        // repositório (`02` §2.1). Os ids de elemento levam o prefixo da seção, senão o clique
-        // cairia sempre na primeira cópia da linha (`AGENTS.md`).
-        let mut ativas: Vec<AnyElement> = Vec::new();
-        for repository in &self.state.repositories {
-            for worktree in &repository.worktrees {
-                if self.pede_atencao(worktree.id) {
-                    ativas.push(self.worktree_row(&palette, repository, worktree, "ativas-", cx));
-                }
-            }
-        }
-        if !ativas.is_empty() {
-            sections.push(sidebar::bucket_label(&palette, "ativas").into_any_element());
-            sections.push(sidebar::rows_group(&palette, ativas).into_any_element());
-        }
-
         for (indice, repository) in self.state.repositories.iter().enumerate() {
             let repo_id = repository.id;
 
@@ -5960,7 +5944,7 @@ impl Root {
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    rows.push(self.worktree_row(&palette, repository, worktree, "", cx));
+                    rows.push(self.worktree_row(&palette, repository, worktree, cx));
                 }
             }
 
@@ -5979,34 +5963,18 @@ impl Root {
         .into_any_element()
     }
 
-    /// A worktree precisa de você: agente aguardando/erro ainda não visto, ou não lida.
-    fn pede_atencao(&self, id: WorktreeId) -> bool {
-        let agente = self.layout_da_worktree(id).is_some_and(|layout| {
-            layout
-                .panes()
-                .into_iter()
-                .flat_map(|pane| pane.tabs.iter())
-                .flat_map(|tab| tab.agents.iter())
-                .any(core_state::agente::Agente::precisa_de_atencao)
-        });
-
-        agente || self.state.notificacoes.nao_lidas(Some(id)) > 0
-    }
-
-    /// Linha de worktree com as marcas dos agentes. `prefixo` separa os ids da seção `ativas`
-    /// dos da seção do repositório: a mesma worktree aparece nas duas (`AGENTS.md`).
+    /// Linha de worktree com as marcas dos agentes e o ponto agregado de não lidas.
     fn worktree_row(
         &self,
         palette: &Palette,
         repository: &Repository,
         worktree: &Worktree,
-        prefixo: &str,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = worktree.id;
         let archived = worktree.archived;
         let selected = self.state.selected_worktree == Some(id);
-        let chave = format!("{prefixo}{}", id.get());
+        let chave = id.get().to_string();
 
         let mut actions: Vec<AnyElement> = Vec::new();
 
