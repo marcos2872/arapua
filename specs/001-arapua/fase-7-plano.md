@@ -12,7 +12,7 @@ Entrega num PR só, com os commits por assunto listados em §8.
 |---|---|
 | Formato da entrega | **Um PR só**, com commits por assunto (como a fase 6) |
 | Inspetor de arquivos (`03` §8, FR-038/FR-039) | **Fora**: lazygit e superfile já cobrem o uso |
-| Inspetor de git/PR (`03` §7) | **Só a parte local** (branch, ahead/behind, +N/−N, conflitos). PR/checks/merge é a fase 8 (T701/T702) |
+| Inspetor de git/PR (`03` §7) | **Só a parte local** (branch, ahead/behind, +N/−N, conflitos). PR/checks/merge foi descartado (a fase 8 não aconteceu) |
 | Onde ficam os scripts | `.arapua/scripts.json` **na raiz do repositório** (versionável) + global em `$XDG_CONFIG_HOME/arapua/scripts.json`; repo sobrepõe global em colisão de id |
 
 ## 1. O que a fase entrega
@@ -35,7 +35,7 @@ Entrega num PR só, com os commits por assunto listados em §8.
 | Recência | `$XDG_CONFIG_HOME/arapua/palette.json` (`{"recent": ["id", …]}`, teto 40) | É uso, não preferência: gravar no `config.json` reescreveria o arquivo do usuário a cada comando executado. Escrita com debounce de 2 s + flush no `Drop` (mesmo padrão da largura da sidebar) |
 | Atalho da palette | `Ctrl+Alt+P`; `Ctrl+Alt+K` abre já filtrado por worktree | `02` §5 pede `⇧⌘P` e `⌘P`; o backend Wayland não reporta `Shift` no chord (`AGENTS.md`), e `Ctrl+P`/`Ctrl+K` são do shell/readline |
 | Item sem contexto | desabilitado, **não oculto** | FR-040 explícito. O `Enter` em item desabilitado é no-op, sem fechar a palette |
-| Itens do catálogo | só o que existe hoje | Listar "abrir PR"/"merge" (fase 8) seria anúncio, não comando. Quando a fase 8 chegar, cada item novo é uma linha no catálogo |
+| Itens do catálogo | só o que existe hoje | Listar "abrir PR"/"merge" seria anúncio, não comando — e a fase 8 foi descartada |
 | Tipos de script | `setup`, `run`, `test`, `lint`, `format`, `deploy`, `custom` | FR-022 menos `archive`/`delete`/`open-file`: os três pressupõem operação bloqueante ou o explorador de arquivos, que ficaram de fora (§9) |
 | Formato do `scripts.json` | `serde_json` com `serde` (como `agents.json`), não o parser manual do `config.json` | É lista de objetos com campos; o parser manual existe para poucas chaves de preferência e não escala para isso |
 | Raiz dos scripts | **raiz do repositório**, não da worktree | `03` §4.1 diz "scripts do repositório". Um arquivo por trabalho faria o `setup` de uma worktree nova não existir (o `git worktree add` traz só o que está commitado) |
@@ -253,7 +253,7 @@ usuário (`05` §2.1). `encerrada` alimenta o "rodar de novo foca/recria" e o í
 | `app.rs` | `Overlay::Paleta { consulta, selecao, trabalho: bool }`; catálogo `Root::itens_da_paleta`; `on_key_down` da palette no `overlay_key`; inspetor na composição (`sidebar \| workspace \| inspetor`); `scripts_por_aba`; ticks do resumo; `Ctrl+Alt+H/N/G/P/K` |
 | `settings.rs` | `inspector: InspectorPref` (ida e volta + default) |
 | `keymap.rs` | `Palette`, `PaletteWorktree`, `InspectorNotifications`, `InspectorGit`, `ToggleSidebar` |
-| `main.rs`, `control` | inalterados (CLI de script fica para a fase 8, §11) |
+| `main.rs`, `control` | inalterados (o CLI de script não entrou) |
 
 ### 4.6 Teclado da palette
 
@@ -392,14 +392,14 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 | Spec | Aqui | Por quê |
 |---|---|---|
 | Inspetor de arquivos (`02` §4.2, `03` §8, FR-038/FR-039) | fora | lazygit e superfile já resolvem; construir árvore com drag-and-drop não serve ao fluxo de agentes |
-| Inspetor de PR (`03` §7, FR-035…FR-037) | fora (fase 8) | depende de `gh`/`glab` autenticado (T701) |
+| Inspetor de PR (`03` §7) | fora | a fase 8 (forges) foi descartada |
 | Tipos `archive`, `delete`, `open-file` e scripts bloqueantes (FR-024 parte) | fora | pressupõem arquivar/deletar com espera por código de saída e o explorador de arquivos |
 | `ARAPUA_FILE_PATH`, `ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_EXIT` | fora | consequência dos tipos acima |
 | `⇧⌘P` / `⌘P` da palette | `Ctrl+Alt+P` / `Ctrl+Alt+K` | Wayland não reporta `Shift` no chord; `Ctrl+P`/`Ctrl+K` são do shell |
 | Comandos do Ghostty como item da palette (`02` §5) | fora | não há Ghostty embutido: os "comandos do terminal" somos nós |
-| CLI `arapua worktree script …` (`03` §10.1) | fora | o subcomando `worktree` ainda não existe no CLI (fase 5 entregou `tab`/`pane`); entra com a fase 8 |
-| Seções `worktrees`, `updates`, `forges`, `repo <id>` dos Ajustes (FR-047) | fora | dependem de features que não existem (forges) ou de tela que não foi pedida |
-| Itens "abrir PR", "merge", "copiar logs de CI" | fora | catálogo só lista o que executa (fase 8 traz os itens) |
+| CLI `arapua worktree script …` (`03` §10.1) | fora | o subcomando `worktree` não existe no CLI (a fase 5 entregou `tab`/`pane`) |
+| Seções `worktrees`, `updates`, `repo <id>` dos Ajustes (FR-047) | fora | dependem de features que não existem ou de tela que não foi pedida |
+| Itens "abrir PR", "merge", "copiar logs de CI" | fora | catálogo só lista o que executa |
 
 ## 10. Riscos e mitigação
 
@@ -419,9 +419,9 @@ a seção de scripts (cor por tipo) e a aba `build` imprimindo as `ARAPUA_SCRIPT
 
 ## 11. Fora desta fase
 
-- Inspetor de arquivos completo e o de PR/checks/merge (fase 8, T701/T702).
+- Inspetor de arquivos completo e o de PR/checks/merge (descartados: lazygit/superfile e a fase 8 que não aconteceu).
 - Scripts bloqueantes (`archive`/`delete`), `open-file`, `ARAPUA_EXIT` e o resto da FR-024.
-- CLI `arapua worktree script list|run` e deeplinks de script (fase 8, junto do subcomando `worktree`).
+- CLI `arapua worktree script list|run` e deeplinks de script (não entraram).
 - Painel de arquivos arrastável, acessibilidade por rótulo em cada linha do inspetor, animação de
   abertura (`02` §10).
 - Seções `worktrees`/`updates`/`forges` dos Ajustes e o card de atualização de agentes.

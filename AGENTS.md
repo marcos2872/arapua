@@ -35,15 +35,15 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 467):
+Testes individualizados (`make test` roda os 473):
 
 ```sh
 cargo test -p control               # socket, protocolo, deeplinks, CLI, política, trava (52)
-cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (134)
+cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (135)
 cargo test -p git-repo              # worktrees com git real (14)
-cargo test -p persistence           # XDG, leitura tolerante, state.json, agents.json, hooks (59)
+cargo test -p persistence           # XDG, leitura tolerante, state.json, routes.json, hooks (60)
 cargo test -p sessions              # zmx, frames do socket, OSC (38)
-cargo test -p terminal              # PTY, grade, paleta, teclado, scanner (69)
+cargo test -p terminal              # PTY, grade, paleta, teclado, seleção, scanner (73)
 cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (101)
 ```
 
@@ -185,7 +185,7 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   por vez (`notificações` | `git`), chave `inspector` guardando qual estava aberto. O resumo do git (`git-repo::resumo`, uma chamada de
   `git status --porcelain=v2` + dois `diff --numstat`) é lido **numa thread** a cada 3 s com o painel
   aberto — `git` na thread de UI derrubaria um quadro. Painel de arquivos não existe (lazygit e
-  superfile cobrem); PR/checks é a fase 8.
+  superfile cobrem) e o de PR/checks também não: a fase 8 (forges) foi descartada.
 - **Botão de rodar comando** (`ui/run_button.rs`, na barra de título): esquerdo roda o primário
   **do repositório** (`Root::comando_do_botao`: primeiro `run` local, senão o primeiro local; sem
   nenhum, abre o modal — global nunca roda pelo esquerdo, senão o rótulo "criar comando" mentiria),

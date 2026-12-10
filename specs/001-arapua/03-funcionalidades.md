@@ -11,212 +11,150 @@ Onde há número, ele é o padrão do produto.
 
 | Entrada | Comportamento |
 |---|---|
-| Abrir repositório ou pasta (`⇧⌘O`, seletor de diretório, múltipla escolha) | aceita N caminhos; cada um é classificado em git ou pasta; pastas inexistentes/ inválidas entram como falha com mensagem |
-| Adicionar repositório remoto (`⇧⌘K`) | formulário `user@host[:porta]` + caminho remoto; valida conectividade antes de adicionar; depois de adicionado, dá para **editar a conexão** (servidor/porta/usuário/caminho) sem remover o repositório |
-| Clonar repositório | URL remota + pasta de destino (lembra o último destino); o resultado entra como repositório-pasta/git |
-| Deeplink `repo/open` / CLI `repo open` | idem, por caminho absoluto |
-| Deeplink `repo/worktree-new` / CLI `repo worktree-new` | cria worktree num repo existente |
+| `+` do cabeçalho `worktrees` | abre o seletor do portal (`ashpd`, na pasta do projeto em foco) e aceita mais de um caminho; cada um é classificado em git ou pasta |
+| `ARAPUA_REPO=/a:/b make dev` | atalho de desenvolvimento: abre os caminhos do env no boot |
+| Deeplink/CLI | não existe rota de abrir repositório (só `open` da janela) |
 
-- Adicionar é **idempotente**: reabrir um caminho já listado apenas o seleciona.
-- O conjunto de raízes é persistido (`routes.json`: `local` e `remote`).
-- Falha de carga não remove a raiz: a linha fica visível com o erro e a opção de remover.
+- Adicionar é **idempotente**: reabrir um caminho já listado apenas relê as worktrees.
+- A lista é persistida em `routes.json` (`local`), na ordem em que entrou, mais `expanded` (quais
+  estavam descolapsados).
+- Caminho que sumiu do disco é descartado no boot com aviso.
 
 ### 1.2 Atualização
 
-- Refresh completo (manual `⇧⌘R` ou periódico) relista worktrees, branches, PRs, diffs.
-- Um **watcher de sistema de arquivos** observa o working directory de cada worktree e
-  dispara refresh quando muda algo relevante (eventos filtrados para não reagir a ruído
-  como `.git` interno, arquivos ignorados etc.).
-- Refresh em segundo plano é configurável (`automaticRepositoryRefreshEnabled`,
-  padrão ligado) e existe para poder desligar em ambientes onde ele causa prompts de
-  passphrase SSH ou rate limit de API.
-- Worktrees remotos resolvem por SSH de forma assíncrona, uma linha por vez, com
-  spinner e falha por repo.
+- `git worktree list` é lido ao abrir o repositório e ao criar/remover worktree. **Não há refresh
+  periódico nem watcher de filesystem**; o botão de atualizar existe no inspetor de git (relê o
+  resumo).
+- Falha do git num repositório vira aviso na barra de status — nunca lista vazia (lista vazia
+  apagaria os layouts e mataria as sessões do repositório).
 
 ### 1.3 Remover
 
-| Alvo | Ações possíveis | Efeito no disco |
+| Alvo | Ações | Efeito no disco |
 |---|---|---|
-| Worktree git | Deletar | remove o diretório `.git`-administrado e, se configurado, a branch local |
-| Worktree git | Arquivar | mantém o disco; esconde da lista |
-| Repositório git | Remover | **só sai do app** (unlink) |
-| Repositório-pasta | Remover | só sai do app, **ou** mover a pasta para a lixeira |
+| Worktree git | Deletar | `git worktree remove` + `prune` |
+| Worktree git | Arquivar | mantém o disco; esconde da lista (de sessão) |
+| Repositório | Remover | **só sai do app**, com confirmação |
 
-- Remoções em lote: agrega falhas e mostra **um** alerta consolidado no final.
-- Remover o worktree selecionado re-seleciona um vizinho determinístico.
+Remover o repositório ou a worktree selecionada re-seleciona uma vizinha determinística.
 
-### 1.4 Bloqueio de ambiente git
+### 1.4 Ambiente git
 
-Se o git estiver quebrado de forma global (ex.: licença do Xcode não aceita, binário
-ausente), o app **não** mostra cada repo como "quebrado": mostra um banner de ambiente
-com o remédio, e as seções ficam em estado "bloqueado".
-
----
+Não há banner de bloqueio global: cada repositório que falha ganha a mensagem de erro do git na
+barra de status, e o resto da janela continua utilizável.
 
 ## 2. Worktrees
 
 ### 2.1 Criar
 
-Dois modos:
+Dois caminhos no código:
 
-- **Rápido** (`promptForWorktreeCreation = false`): nome aleatório
-  `<adjetivo>-<animal>` (ex.: `swift-otter`), base = branch padrão do repo.
-- **Com prompt** (padrão `true`): diálogo com nome da branch (com validação de
-  duplicidade em tempo real), base ref (lista de branches locais + remotos do repo),
-  upstream (automático / sem upstream / ref explícita), "fetch origin antes", diretório
-  de destino (nome e diretório pai, com prévia do caminho final), pin opcional.
+- **rápido** (`Event::CreateWorktree` com nome gerado): nome aleatório `<adjetivo>-<animal>`,
+  base = branch padrão do repositório (`git_repo::default_branch`), destino
+  `~/.arapua/repos/<nome-do-repo>/<branch>`;
+- **diálogo** (o `+` do repositório): nome da branch digitado e **base** escolhida numa lista das
+  branches locais e remotas do repositório (a padrão no topo; `↑`/`↓` ou clique). O nome não tem
+  validação em tempo real — a falha do git volta como mensagem.
 
-Regras:
+Regras que existem:
 
-- **Base ref**: se a config do repo define `worktreeBaseRef`, ela vence o default.
-- **Upstream**: automático (git decide), sem upstream, ou ref explícita
-  (`--set-upstream-to`).
-- **Diretório**: base global (`defaultWorktreeBaseDirectoryPath`) → override do repo →
-  `~/.arapua/repos/<nome-do-repo>/<branch>`. Nome e diretório pai sobrescrevem o final
-  do caminho; barras na branch criam subpastas.
-- **Pré-voo**: checa se o caminho já existe e se a branch já existe; recusa com
-  mensagem específica antes de tocar no disco; limpa o que criou se falhar no meio.
-- **Cópia de arquivos**: opcionalmente copia arquivos **ignorados** e/ou **não
-  rastreados** do worktree principal para o novo (só local). A cópia pode ser
-  **filtrada** por um arquivo de exclusão em camadas (`arapuaignore`, ver `05` § 1.4);
-  quando o filtro está ativo, quem copia é o app — não o helper `wt` — para que a
-  exclusão não seja atropelada por uma cópia não filtrada.
-- **Progresso**: linha provisória na sidebar com estágios
-  `Lendo branches locais → Escolhendo nome → Checando modo do repositório →
-  Resolvendo base ref → Fetching → Criando` e, dentro do último estágio, a última linha
-  de saída do comando ou o resumo da cópia (ignorados / não rastreados).
-  Cancelável (a linha some na hora; a limpeza vem quando o processo termina).
-- **Nomes aleatórios**: se todos os pares adjetivo-animal já existirem, a criação rápida
-  falha com mensagem explícita (não repete nome nem sobrescreve). Um nome em criação por
-  outro fluxo também é reservado: o mesmo branch não pode estar em duas criações ao mesmo
-  tempo.
-- **Em segundo plano**: cria sem roubar a seleção.
-- **Pin imediato**: opcional, na criação.
-- **Ao terminar**: abre a primeira aba e roda o **setup script** (se existir) naquela
-  aba.
+- barras no nome da branch criam subpastas no destino;
+- ao terminar, o app abre a primeira aba e roda o **`setup`** nela (prazo de 5 s);
+- o que falha vira `State::last_error` (mensagem na barra de status), nunca um estado pela metade.
+
+**Não existem**: `promptForWorktreeCreation`, pré-voo de caminho/branch, upstream, fetch,
+diretório base configurável ou override por repo, cópia de arquivos ignorados/não rastreados,
+`arapuaignore`, linha de progresso por estágios, cancelamento, criação em segundo plano, pin
+imediato e reserva de nome em criação.
 
 ### 2.2 Ciclo de vida
 
-| Ação | Regra |
+| Ação | Regra (o que existe) |
 |---|---|
-| Pin / unpin | move para o topo do bucket; ordem manual preservada |
-| Arquivar | roda o **archive script** (bloqueante) antes; esconde da lista; grava data |
-| Desarquivar | volta ao bucket normal |
-| Auto-delete | opcional: arquivados com mais de N dias são deletados automaticamente |
-| Deletar | roda o **delete script** (bloqueante) antes; remove o diretório; opcionalmente deleta a branch |
-| PR merged | ação configurável: não fazer nada, arquivar, ou deletar (global + override por repo) |
-| Renomear branch | reescreve o ref e atualiza o nome exibido |
-| Aparência | título e cor customizados (também via CLI/deeplink) |
+| Pin / unpin | move para a seção fixadas; é de sessão |
+| Arquivar / desarquivar | vai para a seção arquivadas e volta; é de sessão |
+| Deletar | confirmação em diálogo e `git worktree remove --force`; erro vira aviso |
+| Remover repositório | confirmação; tira o repositório da sidebar e de `routes.json` |
+| Conta do GitHub | escolhida por projeto e aplicada por env nas abas novas (`07`) |
 
-Arquivar/deletar rodam scripts **bloqueantes**: o app abre uma aba especial, mostra
-título (`Archive Script` / `Delete Script`), ícone e cor, espera o exit code, e só então
-aplica. Falha do script aborta a operação (com alerta).
+**Não existem**: script bloqueante no arquivar/deletar, auto-delete por dias, ação em PR merged,
+renomear branch, título/cor por worktree, data de arquivamento.
 
 ### 2.3 Histórico de seleção
 
-- Voltar/avançar (`⌃⌘←/→`) percorre a ordem em que os worktrees foram selecionados.
-- Ao remover um item do meio, o histórico se ajusta sem apontar para o vazio.
+**Não existe.** Não há voltar/avançar entre worktrees.
 
 ### 2.4 Seleção múltipla
 
-- `⌘`/`⇧`-clique seleciona vários; o detalhe vira um resumo agregado.
-- Ações em lote: arquivar, deletar, pin/unpin. Cada alvo é processado
-  independentemente; falhas agregadas num único alerta.
-- **Uma seleção é só de worktrees ou só de pastas**: repositórios-pasta e worktrees git
-  não compartilham ações, então misturar os dois desabilita o lote (com mensagem) em vez
-  de oferecer uma ação que falharia em metade dos alvos.
-
----
+**Não existe.** Uma worktree selecionada por vez.
 
 ## 3. Terminal, abas e painéis
 
 ### 3.1 Abas
 
-- Nova aba (`⌘T`) herda o diretório de trabalho da superfície focada.
-- Aba nova de um worktree recém-aberto é criada automaticamente (com setup script).
-- Título: custom > reportado pelo programa > `"<prefixo> N"` (prefixo = nome do
-  worktree; o número é o próximo livre considerando as abas existentes).
-- Renomear (`⌃⇧R`) abre edição inline; título vazio volta ao título automático.
-- Fechar (`⌘W`): pode pedir confirmação conforme `confirmCloseTab`
-  (`busy` = só se houver trabalho que seria interrompido; `always`; `never`).
-  "Busy" é decidido pelo terminal (processo em foreground / estado do shell), não pelo
-  app.
-- Fechar a última aba não fecha o worktree: o worktree fica vazio (estado válido).
-- Arrastar aba: entre painéis, para um split novo, ou split de largura total.
-- Reordenar abas por drag dentro do strip.
-- Menu de contexto da aba: renomear, fechar, fechar outras, fechar à direita, fechar
-  todas, mover para split, window mode.
+- Nova aba (`Ctrl+Alt+T`) nasce no diretório da aba focada (o `cwd` do `OSC 7`, quando ainda
+  existe) e reata/cria a sessão `zmx` dela.
+- Título: reportado pelo programa (`OSC 2`) ou `terminal N`; `arapua tab rename -t` escreve no
+  mesmo campo.
+- Fechar (`Ctrl+Alt+W`) é imediato: **não** há `confirmCloseTab` nem detecção de "processo em
+  foreground".
+- Fechar a última aba de um painel colapsa o split (o irmão assume); fechar a última aba do
+  último painel deixa a worktree com um painel vazio ("painel vazio"), que é um estado válido.
+- **Não existem**: renomear inline, arrastar aba, reordenar, menu de contexto da aba, window mode.
 
 ### 3.2 Splits
 
-- Split à direita (`⌘D`), abaixo (`⇧⌘D`), esquerda e acima (desligados por padrão).
-- Cada split novo abre com uma aba nova (opcionalmente com comando inicial).
-- Foco por direção (`⌥⌘←/→/↑/↓`), respeitando a geometria da árvore.
-- Redimensionar (`⌥⇧⌘setas`) move o divisor na direção.
-- Zoom (`⇧⌘↵`) maximiza o painel focado; segundo toque restaura.
-- Equalizar (`⇧⌘=`) volta todas as razões a 50%.
-- Fechar painel fecha todas as abas dele; se for o último, o worktree fica sem painéis
-  (e recria um ao voltar a receber conteúdo).
-- Window mode (`⇧⌘M`) move o painel para uma janela própria; reverter reintegra.
+- Split à direita (`Ctrl+Alt+R`) e abaixo (`Ctrl+Alt+B`); o split novo abre com uma aba nova.
+- Foco por direção (`Ctrl+Alt+←/→`).
+- Redimensionar (`Ctrl+Alt+]`/`[`/`=`/`-`) move o divisor; o arrasto do divisor também, com
+  reflow só depois do tamanho assentar.
+- **Não existem**: zoom de painel (maximizar um split), split à esquerda/acima, equalizar,
+  window mode. O "zoom" do app é só o tamanho da fonte do terminal (`Ctrl+Alt+I`/`O`).
 
 ### 3.3 Sessões
 
-- Cada superfície é uma sessão `zmx` identificada pelo UUID da superfície.
-- Ao abrir um worktree com layout persistido: para cada superfície, reata a sessão com
-  o mesmo UUID e cwd salvo.
-- Hibernação (beta, ligada por padrão): uma aba oculta por **5 minutos** libera o
-  renderizador; os 3 worktrees selecionados mais recentemente mantêm suas abas vivas
-  independentemente do tempo. A sessão continua viva; ao focar, a superfície "acorda"
-  (a UI avisa "hibernada, acordando; envie de novo em instantes" se o usuário digitar
-  antes).
-- Elegibilidade da hibernação é reavaliada a cada mudança de visibilidade: uma aba
-  visível, já sem renderizador, com confirmação de fechamento pendente ou recém-
-  selecionada não hiberna; quando fica inelegível no meio da janela de carência, o
-  timer é **re-armado** (nunca dispara com estado velho).
-- **Pressão de memória** do sistema é outro gatilho: a hibernação vira imediata e o
-  orçamento de recência **encolhe para o worktree selecionado** — os outros voltam a ser
-  candidatos na hora.
-- Enquanto uma aba está hibernada, a sessão continua sendo **lida passivamente** (título,
-  sino, notificação, presença, fim de comando); ver `01` § 5.1 e `05` § 2.3.
-- Ao sair: salva todos os layouts (abas, splits, foco, títulos, cwd, agentes) e o zoom
-  da fonte.
-- "Encerrar todas as sessões" (`⌘W` no menu Janela com confirmação): mata as sessões
-  zmx, local e remotas.
-- Ao sair, se `terminateSessionsOnQuit`: destrói tudo em vez de persistir.
+- Uma sessão `zmx` por aba (`app-<id>`), criada no primeiro `attach` e reatada ao reabrir (`05`
+  §2.1).
+- **Hibernação**: aba oculta por 5 min (`HIBERNATE_AFTER`, encurtável por `ARAPUA_HIBERNATE_MS`)
+  perde o `Terminal` (renderizador) e a sessão continua viva no daemon; as abas dos **3 worktrees
+  selecionados mais recentemente** não hibernam (`Root::worktrees_recentes`). O leitor passivo
+  (`sessions::passivo`) segue extraindo título, sino, notificação, presença e fim de comando.
+- Ao focar/digitar numa aba hibernada, o `Terminal` é recriado (`terminal_for`) e reata à mesma
+  sessão do `zmx`; não há aviso de "acordando" — a tecla já vai para o novo terminal.
+- **Sem** gatilho por pressão de memória, sem "encerrar todas as sessões" e sem
+  `terminateSessionsOnQuit`: fechar a janela preserva as sessões.
+- Ao sair: grava o `state.json` (abas, splits, foco, títulos, `cwd`, `retomada`, presença) e o
+  tamanho da fonte.
+- No boot: o layout da worktree selecionada entra na hora; os das outras esperam o
+  `git worktree list`. No fim, os pendentes órfãos são descartados e as sessões `app-*` que não
+  pertencem a nenhuma aba são encerradas numa thread.
 
 ### 3.4 Busca
 
-- Busca na superfície (`⌘F`), próxima/anterior (`⌘G`/`⇧⌘G`), usar seleção (`⌘E`).
-- Os atalhos de busca são **do app**: o terminal não trata esses chords (o app gera
-  `unbind` correspondentes na config do Ghostty para evitar conflito).
+**Não existe**: não há busca na grade, nem `Ctrl+F`/`Ctrl+G`.
 
 ### 3.5 Comportamentos do terminal que o app controla
 
-- Tema claro/escuro conforme a aparência do app (com opção de respeitar a config do
-  Ghostty).
-- Fundo translúcido opcional (vidro).
-- A cromagem da janela segue o fundo reportado pela superfície (`OSC 11`).
-- Copiar/colar: o app delega ao terminal, com três exceções de política:
-  `OSC 52` (clipboard do terminal) é **lido sempre** e **escrito só com aprovação**;
-  o pedido de clipboard do protocolo Kitty (`OSC 5522`) é **negado** até existir
-  prompt de confirmação; e um pedido de escrita que chega com a superfície já
-  desaparecida é descartado (sem tocar no clipboard do sistema).
-- Zoom de fonte por worktree é lembrado entre sessões, junto com o layout.
-
----
+- Tema claro/escuro conforme a aparência do app e paleta de 16 cores de `terminal_theme`; **não**
+  lê a config do Ghostty.
+- Sem transparência/blur e sem cromagem seguindo `OSC 11`.
+- Clipboard: o app escreve no clipboard do sistema o que a aba pedir por `OSC 52`; **não lê** por
+  `OSC 52` e não trata `OSC 5522` (kitty).
+- Zoom de fonte é global (`font_size` no `config.json`), não por worktree.
+- Moldura e bloco (`─│┌┼╔═║▀▄█▌░▒▓`) não passam pela fonte: viram retângulo na célula inteira
+  (`ui/box_draw.rs`), senão a linha da TUI sai tracejada.
 
 ## 4. Scripts
 
 ### 4.1 Tipos
 
-| Tipo | Onde roda | Bloqueante? | Aparece no menu de scripts? |
-|---|---|---|---|
-| **setup** | primeira aba do worktree recém-criado | não | não |
-| **archive** | aba própria ao arquivar | **sim** | não |
-| **delete** | aba própria ao deletar | **sim** | não |
-| **open-file** | ao abrir arquivo no explorador | não | não (é hook) |
-| **run / test / deploy / lint / format** | aba própria | opcional (o `run` é o primário) | sim |
-| **custom** (repositório ou global) | aba própria | não | sim |
+| Tipo | Onde roda | Aparece na lista? |
+|---|---|---|
+| **setup** | primeira aba da worktree recém-criada pelo app (automático, prazo de 5 s) | não |
+| **run** | aba própria; é o primário do botão de rodar | sim |
+| **test / lint / format / deploy / custom** | aba própria | sim |
+
+**Não existem**: `archive`, `delete`, `open-file` e script bloqueante.
 
 Escopo: scripts do repositório **sobrepõem** os globais apenas em colisão de ID;
 a lista final é `repo + globais` (os globais não aparecem duplicados).
@@ -226,16 +164,15 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 
 ### 4.2 Execução
 
-- Cada script roda numa aba própria, com título = nome do script, ícone e cor do tipo
-  (`run` = verde, `test` = amarelo, `deploy` = vermelho, `lint` = azul,
-  `format` = teal, `custom` = roxo).
-- Variáveis exportadas: `ARAPUA_WORKTREE_PATH`, `ARAPUA_ROOT_PATH`,
-  `ARAPUA_SCRIPT_ID`, `ARAPUA_SCRIPT_KIND`, `ARAPUA_SCRIPT_SCOPE`,
-  `ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_FILE_PATH` (open-file), `ARAPUA_EXIT`.
+- Cada script roda em `$SHELL -c <comando>` numa aba própria, com título = nome do script e cor
+  do tipo (`run` = verde, `test` = amarelo, `deploy` = vermelho, `lint` = azul, `format` = teal,
+  `custom` = roxo).
+- Variáveis exportadas: as `ARAPUA_*` da sessão (`ARAPUA_WORKTREE_PATH`, `ARAPUA_ROOT_PATH`,
+  `ARAPUA_TAB_ID`, `ARAPUA_SOCKET_PATH`…) mais `ARAPUA_SCRIPT_ID`, `ARAPUA_SCRIPT_NAME`,
+  `ARAPUA_SCRIPT_KIND`, `ARAPUA_SCRIPT_SCOPE`.
 - Rodar um script que já roda: foca a aba existente em vez de duplicar.
-- Parar: envia sinal para o processo; `stopRunScript` para todos os de tipo `run`.
-- Um worktree com script rodando sobe para a seção Active e mostra um ponto colorido na
-  linha.
+- Parar: mata a PTY e fecha a aba.
+- **Não existe** ponto de script na linha da sidebar nem hoisting por script rodando.
 
 > **Neste clone (fase 7)**: o botão fica no **canto direito da barra de título** e carrega os
 > comandos do repositório da **worktree em foco** (relidos ao trocar de worktree e ao abrir a lista).
@@ -261,13 +198,16 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 > aba. O menu de scripts fica no menu principal (`rodar <nome>` / `parar <nome>` + "gerenciar
 > scripts…"), reconstruído a cada abertura.
 
-### 4.3 Menu de scripts (toolbar)
+### 4.3 Botão de rodar comando (barra de título)
 
-- Item primário: **Run** (primeiro script de kind `run`), com `⌘R`.
-- Itens seguintes: cada script (rodar), e "Parar" para os que estiverem rodando.
-- Rodapé: "Gerenciar scripts do repositório…" e "Gerenciar scripts globais…".
-- O menu é reconstruído quando qualquer campo muda (nome, ícone, cor, lista) para não
-  servir item obsoleto.
+- Rótulo: `▶ <nome do primário>` ou `+ criar comando` quando o repositório não tem comando.
+- Clique **esquerdo** roda o comando **do repositório** (primeiro `run` local, senão o primeiro
+  local); sem nenhum local, abre o modal de criar (o rótulo promete isso). Global nunca roda pelo
+  esquerdo.
+- Clique **direito** abre a lista: seções `deste repositório` e `globais`, `rodar <nome>` /
+  `parar <nome>`, `adicionar comando…` e `gerenciar scripts…`.
+- O menu é reconstruído a cada abertura (relê os arquivos), então não serve item obsoleto. O
+  `on_click` do pill filtra `mouse.down.button == Left`, senão o direito também rodaria.
 
 ---
 
@@ -275,37 +215,24 @@ significa que ainda não se sabe — não caia para os globais nesse estado.
 
 ### 5.1 Detecção e integração
 
-Agentes suportados: Google Antigravity, Claude Code, Codex, Copilot CLI, Grok Code,
-Hermes, Kimi Code, Kiro CLI, Oh My Pi, OpenCode, Pi.
+Agentes com instalador: **quatro** — Claude, Codex, OpenCode e Pi (`agente::AGENTES`).
 
-A integração é **instalada por agente** (Settings → Developer → Agent Integrations) e
-consiste em escrever hooks/plugins no diretório de configuração do agente:
-
-| Agente | Mecanismo | Pasta |
+| Agente | Mecanismo | Arquivo |
 |---|---|---|
-| Claude | hooks em `settings.json` | `~/.claude` |
-| Codex | hooks | `~/.codex` |
-| Copilot | hooks | `~/.copilot` |
-| Grok | hooks | `~/.grok` |
-| Hermes | plugin | `~/.hermes` |
-| Kimi | hooks | `~/.kimi-code` |
-| Kiro | hooks (caminhos absolutos) | `~/.kiro` |
-| Antigravity | hooks (irmãos de `~/.gemini`) | `~/.gemini/antigravity-cli` |
-| OpenCode | plugin | `~/.config/opencode` |
-| Pi | extensão | `~/.pi/agent` |
-| Oh My Pi | extensão | `~/.omp/agent` |
+| Claude | hooks em JSON, podáveis pelo marcador `arapua-managed-hook` | `~/.claude/settings.json` |
+| Codex | idem | `~/.codex/config.toml`/hooks |
+| OpenCode | extensão TS nossa | pasta de plugins do agente |
+| Pi | extensão TS nossa | pasta de extensões do agente |
 
-- O instalador é **idempotente** e **podável**: remove duplicatas antigas e preserva
-  hooks que não são dele (reconhecimento por "ownership" do comando).
-- **Neste clone**: a fase 6 entrega quatro deles — Claude e Codex (hooks em JSON, marcador
-  `arapua-managed-hook`) e OpenCode e Pi (plugin/extensão TS própria) — via
-  `arapua agents list|install|remove`. Os outros sete entram com o mesmo instalador.
-- Desinstalar remove apenas o que o app escreveu.
-- Cada agente tem uma grade de **capacidades** que indica o que ele suporta:
-  badge de atividade, badge ocioso, badge "precisa de input", detecção de erro,
-  badge de compactação, notificações, skills.
-- Pastas customizadas: agentes que não dependem de caminhos fixos aceitam uma pasta de
-  config alternativa (o usuário aponta o agente para ela via env var própria do agente).
+- O instalador é **idempotente e podável**: remove duplicatas antigas e preserva hooks de
+  terceiros (reconhecimento pelo marcador).
+- O script emissor fica em `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh` e o registro em
+  `agents.json`.
+- `arapua agents list|install|remove` no CLI e a seção `agentes` de Configurações fazem o mesmo.
+- Estado de instalação (`instalado` / `desatualizado` / `ausente`) é reconciliado contra o disco a
+  cada abertura da seção.
+- **Não existem**: os outros sete agentes do produto de referência (Copilot, Grok, Hermes, Kimi,
+  Kiro, Antigravity, Oh My Pi), pastas customizadas e a grade de capacidades.
 
 ### 5.2 Canal de eventos
 
@@ -371,11 +298,10 @@ então o payload é seguro para o `printf` e para o parser.
   coisa).
 - O chip do agente mostra **só** o estado; não existe ponto nem anel de não lida na marca
   (a não lida fica na dica e no popover).
-- Sidebar: até 3 avatares de agente sobrepostos por linha; o estado mais urgente do
-  agente vence (`erro` > `aguardando` > `concluído` > `compactando` > `trabalhando` > `ocioso`).
+- Sidebar: até 3 marcas por linha, **uma por agente**; o estado mais urgente vence
+  (`erro` > `aguardando` > `concluído` > `compactando` > `trabalhando` > `ocioso`).
 - Aba: marca do agente + estado.
-- Card inferior: prompt de instalação quando alguma integração está ausente ou
-  desatualizada.
+- Não há card inferior de instalação (a seção `agentes` de Configurações faz esse papel).
 - Desligáveis: `agentPresenceBadgesEnabled`.
 - Um agente morre sem avisar → o **sweep de liveness** remove o registro (checa `pid`s;
   evento sem pid nunca é varrido).
@@ -410,17 +336,16 @@ então o payload é seguro para o `printf` e para o parser.
   antigas caem.
 - "Silenciar para a superfície ativa": se a superfície que emitiu está focada e visível,
   não notifica nem toca som.
-- Badge na linha: a marca do agente colorida pelo estado (o clique abre o popover);
-  contador no ícone da menu bar.
-- `jumpToLatestUnread` (`⇧⌘U`): vai para a notificação não lida mais recente,
+- Badge na linha: a marca do agente colorida pelo estado (o clique abre o popover); não lida
+  **sem** agente vira um ponto colorido (também clicável). Não há contador de bandeja.
+- `jumpToLatestUnread` (`Ctrl+Alt+U`): vai para a notificação não lida mais recente,
   selecionando worktree/aba/superfície; se a superfície não existe mais, avisa e mantém
   a seleção.
-- Som: 14 sons de sistema + 1 som próprio ("arapua Classic") + "nunca".
-- Notificação de sistema (opcional): clicar nela segue o mesmo caminho de um deeplink.
+- **Sem som** e **sem notificação de sistema**: a notificação é só in-app.
 - Estado lido/não lido por notificação; "marcar todas como lidas" com contagem. Entrar na
-  superfície (trocar de aba, ciclar abas, focar o painel, trazer a worktree para a tela) já marca
-  as notificações dela como lidas — a marca do agente volta à cor de presença.
-- "Mover worktree notificado para o topo": opcional.
+  superfície (trocar de aba, focar o painel) marca as notificações dela como lidas — a marca do
+  agente volta à cor de presença.
+- **Não existe** "mover worktree notificado para o topo".
 - Notificação gerada por aba **hibernada** é normal: quem a extrai do stream é o leitor
   passivo (`05` § 2.3), não o renderizador.
 
@@ -428,113 +353,27 @@ então o payload é seguro para o `printf` e para o parser.
 
 ## 7. Pull requests / forges
 
-### 7.1 Provedores
-
-GitHub (`gh`) e GitLab (`glab`). A integração é detectada pelo CLI disponível e
-autenticado; pode ser desligada por forge e sobrescrita por repositório
-(`forgeID`, incluindo `"none"`).
-
-### 7.2 Dados por worktree
-
-- PR/MR associado à branch: número, título, estado (aberto, rascunho, merge, fila de
-  merge, fechado, merged), autor, base ← head.
-- Checks: nome, estado, link; contagem de sucesso/falha/pendente.
-- Decisão de review.
-- Fila de merge (GitHub) com posição/estado.
-- Linhas adicionadas/removidas do diff.
-- Conflitos de merge.
-
-Atualização: por refresh periódico em segundo plano (desligável), por refresh manual, e
-por refresh “atrasado” ao focar um worktree.
-
-### 7.3 Ações
-
-Abrir no navegador, marcar como pronto para review, merge (estratégia configurável:
-merge / squash / rebase), fechar, copiar URL do job que falhou, copiar logs de CI,
-re-executar jobs que falharam, abrir detalhes do check.
-
-Ação ao detectar merge: nada / arquivar / deletar (global + override por repo).
-
-Ações são **gated por capacidade do forge**, resolvida por repositório e carregada como
-estado comparável (menus e palette habilitam/desabilitam de forma síncrona, sem
-perguntar ao CLI no clique):
-
-| Capacidade | GitHub | GitLab |
-|---|---|---|
-| Estratégias de merge oferecidas | merge, squash, rebase | merge, squash (o método é config do projeto; só squash é escolha por merge) |
-| Busca de detalhes por seleção | não (o resumo já traz tudo) | sim (tier fino, busca detalhe ao selecionar) |
-| Marcar como pronto | sim | sim |
-| Re-executar checks | sim | sim |
-| Copiar logs de CI | sim | **não** (o `glab` não tem equivalente) |
-| Cobertura de review | completa (inclui aprovações pendentes) | parcial (campos de tier pago; “review requerido” pode aparecer como outro bloqueio) |
-| Fila de merge | sim | não |
-
-### 7.4 Prontidão para merge
-
-Um único veredito derivado, com **precedência fixa** (o primeiro que bater vence):
-
-1. conflito de merge (`CONFLICTING` / `DIRTY`);
-2. review “mudanças solicitadas” (só a decisão autoritativa do forge; a heurística de
-   “últimas reviews” nunca bloqueia);
-3. checks falhando (com contagem);
-4. bloqueio reportado pelo próprio forge, com o texto dele (ex.: “Not approved”);
-5. `MERGEABLE` → mergeável;
-6. caso contrário → **“verificando”**, nunca vermelho (o forge ainda não confirmou).
-
-### 7.5 Vocabulário
-
-O app troca o vocabulário conforme o forge, e a UI nunca ramifica por forge — lê um
-objeto de vocabulário:
-
-| Campo | GitHub | GitLab |
-|---|---|---|
-| Substantivo | Pull Request | Merge Request |
-| Abreviação | PR | MR |
-| Sigilo do número | `#` | `!` |
-| Nome do CI | Checks | Pipelines |
-| Destino do “abrir no navegador” | GitHub | GitLab (ou o host, em instância própria) |
-| CLI de instalação | `gh` | `glab` |
-
-As capacidades variam junto (merge queue e cópia de logs só GitHub).
-
----
+**Fora do escopo** (a fase 8 foi descartada): não há PR/MR, checks, fila de merge, veredito de
+prontidão nem ações de merge. O que existe de GitHub é a **conta por projeto** — detalhada em
+[07-github-por-projeto.md](07-github-por-projeto.md) e no `05` §5: o chip da barra de título lê as
+contas do `gh`, grava a escolha em `github.json` (só o login) e aplica por env (`GH_TOKEN` +
+`GIT_AUTHOR_*`/`GIT_COMMITTER_*`) nas abas novas do repositório.
 
 ## 8. Explorador de arquivos (inspetor)
 
-Aparência e interações estão em `02` § 4.2. As regras de comportamento são:
-
-- Enumera o diretório por demanda, em blocos (teto por pasta + “carregar mais”),
-  ordenando pastas antes de arquivos e comparando nomes de forma *natural* (números em
-  ordem numérica). Simbolismo de link é resolvido: um link para pasta é expandível.
-- **Não** respeita `.gitignore`; mostra tudo exceto `.git`. O filtro de exclusão do
-  produto (`arapuaignore`) pertence à cópia de arquivos na criação de worktree
-  (`05` § 1.4), não ao inspetor.
-- Duplo-clique: roda o `open-file script` com `ARAPUA_FILE_PATH`; se vazio, herda o
-  script global; se ainda vazio, abre com o app padrão do sistema (e avisa quando
-  nenhum app aceitou o arquivo).
-- Operações de arquivo são **atômicas**: renomear e substituir passam por um nome
-  temporário e só então trocam, restaurando o original em caso de falha; exclusão vai
-  para a lixeira, não para `unlink`.
-- *Stage*/*unstage* e descarte usam git de verdade por caminho; o estado visual vem de
-  um snapshot de `status --porcelain` recarregado por evento, não por polling.
-- Estado vazio e de erro com “Tentar de novo”; repositório remoto e worktree
-  desaparecido mostram estado próprio (sem árvore).
-
----
+**Fora do escopo**: não existe inspetor de arquivos (lazygit e superfile cobrem). O inspetor de
+git mostra o resumo local (branch, ahead/behind, `+N/−N`, conflitos) — `02` §4.1.
 
 ## 9. Command palette
 
-- Busca fuzzy sobre título e subtítulo, incluindo atalhos (buscar "⌘D" acha split).
-- Recência: os últimos itens usados sobem (persistido).
-- Executa qualquer item do catálogo (ver `02` § 5) e **comandos do Ghostty**, o que
-  significa que keybinds do Ghostty são expostos como ações com nome.
-- Itens que exigem seleção ficam desabilitados (não ocultos) quando não há contexto.
-
-> **Neste clone (fase 7)**: entregue como acima menos os comandos do Ghostty (não há Ghostty
-> embutido). O catálogo cobre worktrees, abas, painéis, inspetores, notificações, scripts e as
-> seções de Configurações; `Ctrl+Alt+K` abre filtrado por worktree. **Abrir repositório não está na
-> paleta**: ao lado de `abrir pasta no gerenciador` os dois ficavam ambíguos — abrir repositório é o
-> `+` do cabeçalho `worktrees` da sidebar, que também abre na pasta do projeto em foco.
+- Busca fuzzy sem acento sobre título e subtítulo, incluindo o atalho (buscar `ctrl+alt+r` acha o
+  split).
+- Recência: os últimos itens usados sobem (`palette.json`, teto de 40, debounce de 2 s).
+- Executa o catálogo do `Root::itens_da_paleta`; itens que exigem contexto ficam **desabilitados
+  com o motivo** (não ocultos).
+- `Ctrl+Alt+P` abre; `Ctrl+Alt+K` abre já filtrado por worktree.
+- **Não existem**: comandos do Ghostty (não há Ghostty embutido) e "abrir repositório" (ficava
+  ambíguo com "abrir pasta no gerenciador"; abrir repositório é o `+` do cabeçalho da sidebar).
 
 ---
 
@@ -545,134 +384,56 @@ monta e envia esse deeplink por um socket.
 
 ### 10.1 Comandos
 
-```
-arapua open
-arapua worktree list|status|focus|run|stop|script list|archive|unarchive|delete|pin|unpin|appearance
-arapua tab      list|focus|new|rename|send|move|close
-arapua pane     list|focus|split|close|zoom|resize|equalize|window
-arapua surface  list|focus|split|close        (deprecated)
-arapua repo     list|open|worktree-new
-arapua settings general|notifications|worktrees|developer|shortcuts|scripts|updates|forges|github|repo …
-arapua socket
-```
+Entregues (`control::cli`): `open`, `socket`, `surface` (substituição), `agent` (atualização/
+integração), `help`, e
 
-> **Neste clone (fase 5)**: entregues `open`, `tab list|new|focus|close|rename|send`,
-> `pane list|focus|split|close` e `socket`. `worktree`, `repo` e `settings` entram junto da criação
-> assíncrona de worktree; `surface` só imprime a substituição. O binário é o mesmo do app
-> (`argv[1]` decide), então não há CLI separado para instalar. Ver
-> [fase-5-plano.md](fase-5-plano.md).
-
-Regras:
-
-- Todo comando aceita **alvo por ID** ou usa o **contexto da sessão** (`$ARAPUA_WORKTREE_ID`,
-  `$ARAPUA_TAB_ID`, `$ARAPUA_SURFACE_ID`), então rodar `arapua tab new` dentro de
-  uma aba cria a aba *naquele* worktree.
-- `--background` cria/executa sem roubar a seleção.
-- `--timeout` controla quanto tempo o CLI espera o app confirmar; padrão **180 s**,
-  `0` = esperar indefinidamente, e o CLI espera sempre **+5 s** além do orçamento do app
-  para receber a resposta de timeout do app em vez de estourar a própria leitura.
-- Saída pensada para scripts: IDs em stdout (percent-encoded quando viram coluna), listas
-  em colunas/TSV.
-- `--id <uuid>` opcional em criação (permite que um agente encomende uma aba e já saiba
-  o endereço); sem ele, o UUID novo é impresso em stdout.
-
-Flags por comando (as que mais importam para um clone):
-
-| Comando | Flags |
+| Comando | Subcomandos e flags |
 |---|---|
-| `worktree list` | `-f/--focused`, `--status <main,pinned,unpinned,archived>` (filtro), `--not-archived`, `--with-status` (coluna extra) |
-| `worktree status` | `-w/--worktree`; devolve `status`, `archived`, `focused` |
-| `worktree run`/`stop` | `-c/--script <uuid>` (omitido = script primário `run` / todos os `run`) |
-| `worktree appearance` | `--title` (vazio limpa), `--color <nome\|#RRGGBB[AA]\|none>`; leitura devolve `title`, `color`, `displayTitle` |
-| `tab list`/`pane list` | `-f/--focused` |
-| `tab new` | `-i/--input`, `--id`, `--title`, `-p/--pane` (pane, aba ou conteúdo) |
-| `tab send` | `-i/--input`: digita o texto **e dá Enter** (feito para prompt de agente) |
-| `tab move` | `-d/--direction left\|right\|up\|down` |
-| `pane split` | `-d h\|v`, `-i`, `--id`; imprime o UUID da aba nova |
-| `pane focus` | `-p <token>` ou `-d <direção>` (um dos dois) |
-| `pane resize` | `-d <direção>`, `--amount <pontos>` (padrão: um passo de atalho) **ou** `--ratio <0.1–0.9>` (participação do painel no split vizinho; substitui `--amount`) |
-| `settings <seção>` | `general`, `notifications`, `worktrees`, `developer` (alias `codingAgents`), `shortcuts`, `scripts`, `updates`, `forges` (alias `github`), `repo <id> [scripts]`. Sem subcomando = abre nos Ajustes |
+| `tab` | `list` (`-f` só a focada), `new` (`-i/--input`, `--id`, `--title`, `-p`), `focus` (aba, `-p` painel ou `-d` direção), `close`, `rename -t`, `send -i` (digita e dá Enter) |
+| `pane` | `list` (`-f`), `focus` (`-p` ou `-d`), `split` (`-d h\|v`, `-i`, `--id`), `close` |
 
-> As seções de UI são `general`, `terminal`, `notifications`, `worktrees`, `developer`,
-> `shortcuts`, `updates`, `license`, `forges`, `scripts`, `repo <id>`, `repo <id>/scripts`.
-> O deeplink aceita todas menos `terminal` (`license` incluída); o CLI aceita todas menos
-> `terminal` e `license`. Manter essa diferença é opcional no clone — só não invente
-> seção que a UI não tem.
-| `surface …` | todo o grupo é **deprecated** e imprime a mensagem de substituição (`tab`/`pane`) |
-
-> Uma `worktree` pode ser dada por id ou derivada do worktree focado; o CLI resolve id
-> ausente consultando o app (`worktreeStatus`/`tabs`/`panes`/`scripts` como recursos de
-> *query*, ver `05` § 7.2) — não por heurística local.
+- Todo comando aceita **alvo por id** ou usa o **contexto da sessão** (`ARAPUA_WORKTREE_ID`,
+  `ARAPUA_TAB_ID`, `ARAPUA_SURFACE_ID`): `arapua tab new` dentro de uma aba cria naquele worktree.
+- `--timeout` (`0` = infinito) e saída em texto/TSV para scripts.
+- **Não existem** `worktree`, `repo` e `settings` (nem as flags de aparência/status de worktree).
+- O binário é o mesmo do app (`argv[1]` decide o modo), então não há CLI separado para instalar.
 
 ### 10.2 Deeplinks
 
-`arapua://<host>/<caminho>?query`. Rotas: `open`, `help`, `settings[/<seção>]`,
-`settings/repo/<id>[/scripts]`, `repo/open`, `repo/worktree-new`,
-`worktree/<id>/<ação>[/<sub>]`, `activate?key=…`.
+`arapua://<host>/<caminho>?query`, com rotas de **worktree, aba, painel e settings** (o
+`control::deeplink` faz ida e volta com percent-encoding de id). O CLI monta o deeplink e manda
+pelo socket `$XDG_RUNTIME_DIR/arapua/pid-<pid>`; o `Root` drena no laço de 8 ms e responde na mesma
+conexão. Um pedido que não cabe numa URL não cabe no CLI.
 
-Ações de worktree: `select`, `run`, `stop`, `archive`, `unarchive`, `delete`, `pin`,
-`unpin`, `appearance?title=&color=`, `script/<uuid>/run|stop`,
-`tab/new|focus|rename|send|destroy|move`, `pane/focus|split|destroy|zoom|window|equalize|resize`,
-`surface/...`.
+**Não existem** rotas de `repo`/`worktree-new`, de aparência e de script.
 
 ### 10.3 Política de ações automatizadas
 
-`automatedActionPolicy`: `cliOnly` (só o CLI confiável), `never`, `always`. Existe
-porque um deeplink pode vir de qualquer app (ex.: link em página web) e disparar ações
-destrutivas. Quando a política não autoriza, o app pede confirmação num diálogo
-(que também tem timeout).
-
----
+`automatedActionPolicy` (`cliOnly` padrão, `never`, `always`): a ação **sensível** —
+apagar worktree — pede confirmação em diálogo quando a política não autoriza. Existe porque um
+deeplink pode vir de qualquer app e disparar ação destrutiva.
 
 ## 11. Atualizações
 
-- Checagem automática e download automático configuráveis; canal `stable` / `beta`.
-- "Verificar atualizações…" no menu do app.
-- A checagem considera se a licença cobre a versão (updates de versões além do período
-  exigem renovação).
+**Não existe**: nenhum canal, checagem ou download.
 
-## 12. Licença (regra comercial do original)
+## 12. Licença
 
-- **5 criações de worktree local gratuitas**; criação via SSH é ilimitada e gratuita.
-- Depois disso, criar worktree local exige licença ativa que cubra a versão.
-- Ativação por chave (`arapua://activate?key=…` ou campo em Settings → License), com a
-  chave guardada no cofre de segredos do sistema (Keychain no original).
-- Licença é **por máquina**: a ativação registra a máquina; existe “desativar esta
-  máquina” (para mover a licença) e “gerenciar máquinas” no portal do fornecedor.
-- O registro local é um *entitlement* assinado:
-  `{ licenseID, deviceID, status: active|deactivated|revoked|transferred,
-  updatesThrough: <dia>, revision, issuedAt, revocationReason }`. `updatesThrough`
-  é o que autoriza baixar uma versão; `revoked`/`transferred` derrubam o gate na próxima
-  checagem.
-- Snapshot é cacheado: uma checagem que falha mantém o acesso em cache (“licença não
-  verificável agora”), em vez de bloquear o app.
-- Build de desenvolvimento não aplica o gate.
-
-> Para o clone Linux, isso é uma decisão de produto independente — mas o *gate* está
-> embutido no fluxo de criação (permit → criação → confirmação), então o fluxo precisa
-> existir ou ser explicitamente removido.
+**Não existe**: o projeto é `MIT OR Apache-2.0`, sem gate de worktrees.
 
 ## 13. Telemetria e crash reporting
 
-- Analytics anônimo (PostHog) e crash reports (Sentry), ambos opt-out.
-- Só uma **lista de nomes de evento permitidos** é enviada; um evento novo que não
-  esteja na lista é descartado no cliente (evita vazamento acidental de payload).
-- Mudanças exigem reinício (a sessão só abre uma vez por processo).
-- Eventos de ciclo de vida são **debounced** (15 min) para não inflar contagem.
+**Não existem**: nada sai do app.
 
 ## 14. Hotkey global
 
-- Atalho global opcional que alterna (mostra/oculta) a janela principal, com gravação de
-  chord e detecção de conflito com outros apps.
+**Não existe**: nenhum atalho global (o caminho é `arapua open` ou o keybinding do compositor).
 
 ## 15. Referências in-app
 
-- Janela "Deeplink Reference" e "CLI Reference" (documentação executável dentro do app).
+**Não existem** telas de referência de deeplink/CLI: a ajuda é o `arapua help` no terminal.
 
 ## 16. Skills e instalação auxiliar
 
-- O app instala uma **skill** (`Resources/Skills/arapua-cli.md`,
-  `arapua-deeplinks.md`) nos agentes que suportam skills, para que o agente saiba
-  usar o CLI. É parte do produto: um agente precisa saber que pode criar abas/splits.
-- O app instala o binário do CLI (`/usr/local/bin/arapua` ou link para o binário
-  embutido no app).
+**Não existem** skills (`arapua-cli`, `arapua-deeplinks`) instaladas nos agentes. O instalador de
+agente (`arapua agents install`) escreve só o hook de presença.

@@ -4,16 +4,16 @@ O app separa **três categorias** de estado persistido, e essa separação é de
 
 | Categoria | Onde vive | Por quê |
 |---|---|---|
-| **Configuração do usuário** (editável fora do app) | `$XDG_CONFIG_HOME/arapua/*.json` e `<repo>/arapua.json` | versionável, sincronizável, diff-ável |
-| **Curadoria de UI** (estado interno) | armazenamento de preferências do app (no macOS, `UserDefaults`) | interno, não é para editar à mão |
+| **Configuração do usuário** (editável fora do app) | `$XDG_CONFIG_HOME/arapua/*.json` e `<repo>/.arapua/scripts.json` | versionável, sincronizável, diff-ável |
+| **Estado de uso** (layout, abas, presença) | `$XDG_STATE_HOME/arapua/state.json` | interno, muda sozinho a cada sessão |
 | **Sessões do terminal** | processo `zmx` (fora do app) | sobrevive ao app |
 
-> **Estado no clone (fase 4)**: `config.json` e `routes.json` em `$XDG_CONFIG_HOME/arapua`,
+> **Onde está cada coisa**: `config.json` e `routes.json` em `$XDG_CONFIG_HOME/arapua`,
 > `state.json` em `$XDG_STATE_HOME/arapua` com `schemaVersion: 2` e a árvore de layout como tipo do
 > domínio (`crates/persistence/src/estado.rs`, plano em [fase-4-plano.md](fase-4-plano.md)).
-> `repos.json`, curadoria de sidebar e env `ARAPUA_*` das sessões ainda não existem. `agents.json`
-> já é gravado pelo instalador (`arapua agents`), que também escreve o script do hook em
-> `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh`.
+> `agents.json` é gravado pelo instalador (`arapua agents`), que também escreve o script do hook em
+> `$XDG_DATA_HOME/arapua/hooks/arapua-hook.sh`. **Não existem** `repos.json`, `arapua.json` nem
+> `arapuaignore`.
 
 ## 1. Layout de arquivos
 
@@ -24,15 +24,12 @@ Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
 
 | Arquivo | Conteúdo | Escrito por |
 |---|---|---|
-| `config.json` | `GlobalSettings` **cru** (sem wrapper) | o app |
-| `routes.json` | `{ "local": ["/path/..."], "remote": ["user@host:22/srv/x"], "expanded": ["/path/..."] }` — `expanded` são os repositórios **descolapsados** na sidebar | o app (lista na hora; colapso com debounce de 5 s e flush na saída) |
-| `repos.json` | `{ "<repo-id>": RepositorySettings }` — fallback para repos sem `arapua.json` (notadamente remotos) | o app |
+| `config.json` | preferências cruas, sem wrapper (§2.1) | o app |
+| `routes.json` | `{ "local": ["/path/..."], "expanded": ["/path/..."] }` — os repositórios abertos, em ordem, e quais estavam **descolapsados** | o app (lista na hora; colapso 5 s depois do clique e no flush da saída) |
 | `agents.json` | `{ "agents": [ { "agent": "claude", "path": null }, … ] }` — integrações instaladas (padrão ou pasta custom) | o app |
 | `scripts.json` | `{ "scripts": [ { "id": "run", "nome": "build", "tipo": "run", "comando": "cargo build" }, … ] }` — scripts **globais** (`03` §4.1) | usuário (o app só cria o exemplo) |
 | `palette.json` | `{ "recent": ["dividir-direita", …] }` — recência da command palette, teto de 40 | o app (debounce de 2 s) |
 | `github.json` | `{ "contas": { "/path/do/repo": "login-do-gh" } }` — conta do GitHub por repositório (`07`); só o login, nunca o token | o app (ao escolher a conta) |
-| `config.ghostty` | config do Ghostty específica do arapua (opcional, criada pelo usuário) | usuário (o app abre) |
-| `.relocated` | marcador de que a migração de `~/.arapua` foi concluída | migrador |
 
 No `$XDG_RUNTIME_DIR/arapua` (tmpfs, morre com o login) ficam o socket de controle
 `pid-<pid>` (`05` §7) e a trava `instancia.lock`: **uma janela por usuário**, porque duas
@@ -45,287 +42,222 @@ mataria as da outra). Trava de pid morto é assumida pelo próximo boot.
 `arapua.json` da visão completa: é o arquivo que a fase 7 entregou, versionável junto do código. O
 repo sobrepõe o global de mesmo `id`; arquivo ausente é "não configurado" (não é lista vazia).
 
-`<raiz-do-repo>/arapua.json` — `RepositorySettings` (open action, base ref,
-flags de cópia, forge, estratégia de merge). É a config que o usuário pode commitar.
+**Não existem** (fora do escopo): `<raiz-do-repo>/arapua.json` (config por repositório) e
+`<raiz-do-repo>/arapuaignore` (filtro da cópia de arquivos na criação de worktree). A criação de
+worktree não copia arquivo nenhum.
 
-`<raiz-do-repo>/arapuaignore` — filtro de exclusão **da cópia de arquivos na criação de
-worktree** (não é lista de arquivos escondidos do inspetor; o inspetor mostra tudo menos
-`.git`). Formato `.gitignore`. Três camadas, da menos para a mais específica, fundidas
-nessa ordem (última vence):
-
-| Camada | Caminho | Quem escreve |
-|---|---|---|
-| Global | `<config-base>/arapuaignore` | usuário |
-| Base do repositório | `<base-dir-dos-worktrees>/arapuaignore` | usuário |
-| Commitada | `<base-ref>:arapuaignore` (lida por `git show`) | usuário, versionada |
-
-Regras: camadas vazias ou só com comentários são ignoradas; se **nenhuma** camada tiver
-um padrão efetivo, o filtro é “ausente” e a cópia volta ao caminho sem filtro; se
-**alguma** camada existir e não puder ser lida, a cópia filtrada **não acontece** (copiar
-nada é preferível a vazar arquivo excluído) e o app avisa.
-
-### 1.3 Legado e diretórios de trabalho
+### 1.3 Diretórios de trabalho
 
 | Caminho | Papel |
 |---|---|
-| `~/.arapua/repos/<nome-do-repo>/<branch>/` | **diretório base padrão** onde os worktrees são criados |
-| `~/.arapua/.backup/` | snapshot dos arquivos legados antes da migração |
-| `~/.arapua/settings.json` | legado (lido uma vez pela migração) |
-| `~/.arapua/sidebar.json` | legado (lido uma vez) |
-| `~/.arapua/layouts.json` | legado (lido uma vez) |
-| `~/.arapua/ghostty.config` | legado (lido uma vez) |
+| `~/.arapua/repos/<nome-do-repo>/<branch>/` | **diretório base padrão** onde as worktrees são criadas |
 
-Observação: o diretório de trabalho dos worktrees continua em `~/.arapua/repos`
-mesmo depois de a configuração ir para XDG. Não é um lugar de config.
+Não há legado a migrar: o app nasceu em XDG e nunca leu `~/.arapua/settings.json`,
+`sidebar.json`, `layouts.json` nem `ghostty.config`. O diretório de trabalho continua em
+`~/.arapua/repos` mesmo com a configuração em XDG — é lugar de código, não de config.
 
-### 1.4 Estado de UI (preferências)
+### 1.4 Estado de UI
 
-Persistido no suite de preferências do app. Chaves (agrupadas por natureza):
+Não há "suite de preferências": o estado de tela mora em dois arquivos JSON.
 
-**Curadoria da sidebar (blob)**
-- `sidebarState` → `{ schemaVersion, sections: { <repoID>: { collapsed, buckets: {
-  pinned|unpinned|archived: { items: { <worktreeID>: { archivedAt?, … } } } }, title?,
-  color? } }, focusedWorktreeID? }`
-  - `BucketID`: `pinned` | `unpinned` | `archived`
-  - `archivedAt` só existe no bucket `archived`
-- `sidebarState.corrupt` → bytes preservados quando o blob não decodifica
+| O quê | Onde |
+|---|---|
+| Layouts (por worktree, chave = caminho), worktree selecionada, foco, `bootId`, `cwd` e `retomada` de cada aba, presença de agente por aba | `state.json` (§2.3) |
+| Repositórios da sidebar, em ordem, e o conjunto **descolapsado** (chave `expanded`) | `routes.json` (§1.1) |
+| Larguras da sidebar/inspetor, inspetor aberto, tema, fonte | `config.json` (§2.1) |
+| Recência da command palette (teto de 40) | `palette.json` |
+| Integrações de agente instaladas | `agents.json` |
+| Conta do GitHub por repositório (só o login) | `github.json` |
 
-**Layouts de terminal (blob)**
-- blob de layouts v2 (ver § 2.3), escrito incrementalmente
-
-**Flags e preferências de view**
-```
-sidebarGroupPinnedRows         sidebarGroupActiveRows
-sidebarNestWorktreesByBranch   sidebarSectionSort
-worktreeRowHideSubtitleOnMatch
-repositoryOrderIDs             worktreeOrderByRepository
-archivedWorktreeIDs            archivedWorktreeDates
-lastFocusedWorktreeID
-commandPaletteItemRecency
-codingAgentsSetupCardDismissedAt
-fileExplorerBetaOnboardingDismissedAt
-layoutModesOnboardingDismissedAt
-lastCloneLocationPath
-```
-
-O colapso dos projetos da sidebar **não** está nesta lista: o padrão é colapsado e o que se grava
-é o conjunto dos que ficaram **abertos**, em `routes.json` (`expanded`, §1.1). Guardar os
-colapsados (`sidebarCollapsedRepositoryIDs`) faria a chave nascer cheia no padrão de fábrica (tudo
-colapsado = todos os ids) e crescer com repositório fechado.
-
-> No Linux, o equivalente natural é um `state.json` único em
-> `$XDG_STATE_HOME/arapua/` (ou dconf). Recomendação: **um arquivo JSON único**, para
-> que o clone tenha apenas 2 lugares (config + estado).
+Não existe blob de curadoria da sidebar (`sidebarState`), nem as flags de view do produto de
+referência (`sidebarNestWorktreesByBranch`, `sidebarSectionSort`, `repositoryOrderIDs`,
+`worktreeOrderByRepository`, `lastFocusedWorktreeID`, `archivedWorktreeDates`…). **Pin e
+arquivamento são de sessão**: somem a cada boot. O que sobrevive é o layout, o `cwd` e a
+`retomada` de cada aba, a presença de agente e o colapso. O colapso é gravado como o conjunto dos que ficaram
+**abertos** (`expanded`), porque guardar os colapsados faria a chave nascer cheia no padrão de
+fábrica — e o padrão é colapsado.
 
 ## 2. Esquemas
 
-### 2.1 `config.json` — GlobalSettings
+### 2.1 `config.json` — preferências
 
-Campos agrupados por assunto (todos com default; ausência = default):
+JSON plano, uma chave por linha, escrito **à mão** (sem serde) e lido com parser tolerante: chave
+desconhecida ou inválida cai no default **daquela** chave. Espelho exato em
+`crates/arapua/src/settings.rs` (`to_json`/`parse`):
 
-| Grupo | Campos |
-|---|---|
-| Aparência | `appearanceMode` (`system`/`light`/`dark`), `chromeTextSize` (`standard`/`large`/`extraLarge`), `appVisibility` (`dock`/`menuBar`/`dockAndMenuBar`) |
-| Editor | `defaultEditorID` (`automatic` ou id de um editor) |
-| Updates | `updateChannel` (`stable`/`beta`), `updatesAutomaticallyCheckForUpdates`, `updatesAutomaticallyDownloadUpdates` |
-| Notificações | `inAppNotificationsEnabled`, `systemNotificationsEnabled`, `notificationSound`, `muteNotificationsForActiveSurface`, `moveNotifiedWorktreeToTop`, `notificationRetentionLimit`, `notificationScope`, `notificationsGroupedByWorktree`, `notificationsUnreadOnly`, `richAgentNotificationsEnabled` |
-| Privacidade | `analyticsEnabled`, `crashReportsEnabled` |
-| Forges | `githubIntegrationEnabled`, `forgeEnabledByID: { "<id>": Bool }` |
-| Worktrees | `deleteBranchOnDeleteWorktree`, `mergedWorktreeAction` (`ignore`/`archive`/`delete`), `promptForWorktreeCreation`, `fetchOriginBeforeWorktreeCreation`, `defaultWorktreeBaseDirectoryPath`, `copyIgnoredOnWorktreeCreate`, `copyUntrackedOnWorktreeCreate`, `autoDeleteArchivedWorktreesAfterDays` (`null`/1/3/7/14/30), `automaticRepositoryRefreshEnabled` |
-| PR | `pullRequestMergeStrategy` (`merge`/`squash`/`rebase`) |
-| Terminal | `terminalThemeSyncEnabled`, `terminalBackgroundTransparencyEnabled` (tri-estado: null = default do SO), `ghosttyUserConfigMode` (`mergeAfterDefault`/`exclusive`), `terminalHibernationEnabled`, `terminateSessionsOnQuit`, `remoteSessionPersistenceEnabled`, `hoverFocusMode` (`never`/`terminals`) |
-| Agentes | `agentPresenceBadgesEnabled` |
-| Ações | `automatedActionPolicy` (`cliOnly`/`never`/`always`) |
-| Fechar/sair | `confirmQuitMode` (`auto`/`always`/`never`), `confirmCloseTab` (`busy`/`always`/`never`), `confirmCloseSurface` (legado) |
-| Atalhos | `shortcutOverrides: { "<shortcutID>": { key, modifiers, enabled } }`, `globalToggleVisibilityHotkey` |
-| Scripts | `globalScripts: [ScriptDefinition]`, `openFileScript` |
+| Chave | Valores | Padrão |
+|---|---|---|
+| `theme` | `system`/`dark`/`light` (a tela mostra `sistema`/`escuro`/`claro`) | `system` |
+| `terminal_theme` | nome de `terminal::palette::Theme` (xterm, tomorrow, solarized…) | xterm |
+| `font_size` | 9–22 | 13 |
+| `app_font_size` | 12–20 | 16 |
+| `sidebar_width` | 180–520 | 260 |
+| `inspector` | `nenhum`/`notificacoes`/`git` | `nenhum` |
+| `inspector_width` | 240–720 | 320 |
+| `file_manager` | comando; `null` = `xdg-open` | `null` |
+| `default_path` | diretório do shell sem worktree | `null` |
+| `show_fps` | `true`/`false` | `false` |
+| `resumeSessions` | reabre o agente com o comando do `OSC 3008` | `true` |
+| `automatedActionPolicy` | `cliOnly`/`never`/`always` | `cliOnly` |
+| `agentPresenceBadgesEnabled` | marca/ponto de agente na sidebar e na aba | `true` |
+| `inAppNotificationsEnabled` | coleta notificação in-app | `true` |
+| `muteNotificationsForActiveSurface` | silencia a superfície focada e visível | `true` |
+| `richAgentNotificationsEnabled` | aceita o notify rico do `OSC 3008` | `true` |
+| `notificationRetentionLimit` | 100/200/500/1000/0 (ilimitado) | 200 |
+| `shortcut.<nome>` | chord (`ctrl-alt-t`, …) por atalho de `keymap::Shortcut::ALL` | ver `02` §9.2 |
 
-### 2.2 `RepositorySettings` (`arapua.json` / `repos.json`)
+**Não existem** neste arquivo: aparência de cromo, canal de update, analytics/crash, forge,
+estratégia de merge, política de fechar aba, atalho global, tema sincronizado com o Ghostty,
+transparência do terminal, `hoverFocusMode`. Tudo isso ficou fora do escopo.
 
-```
-setupScript: string        archiveScript: string     deleteScript: string
-openFileScript: string     scripts: [ScriptDefinition]
-runScript: string          ← legado, derivado do 1º script kind=run (só encode)
-openActionID: string       ← "automatic" ou id do editor
-worktreeBaseRef: string?
-worktreeBaseDirectoryPath: string?
-copyIgnoredOnWorktreeCreate: bool?       ← null = herda global
-copyUntrackedOnWorktreeCreate: bool?
-pullRequestMergeStrategy: string?
-mergedWorktreeAction: string?
-forgeID: string?           ← "none" desliga forge no repo
-```
+### 2.2 Configuração por repositório
 
-`ScriptDefinition`:
-```
-{ id: uuid, kind: "run"|"test"|"deploy"|"lint"|"format"|"custom",
-  name: string, command: string,
-  systemImage: string?, tintColor: "red"|…|"#RRGGBB"? }
-```
+**Não existe.** O app não lê `<repo>/arapua.json` nem `repos.json`. O que é por repositório está
+nos arquivos de escopo: scripts em `<repo>/.arapua/scripts.json` (§1.2) e conta do GitHub em
+`github.json` (§1.1).
 
-### 2.3 Layouts de terminal
+### 2.3 `state.json` — layouts e abas
 
-```
+O layout gravado é **o tipo do domínio** (`core_state::Layout`), serializado por serde: nada de
+formato paralelo. Documento (`crates/persistence/src/estado.rs`):
+
+```json
 {
-  schemaVersion: 2,
-  worktrees: {
-    "<worktreeID>": {
-      panes: [ {
-        id: uuid,
-        tabs: [ {
-          id: uuid,
-          title: string,                  // reportado/gerado no momento do save
-          customTitle: string?,
-          icon: string?,
-          tintColor: "…"?,
-          content: { kind: "terminal", terminal: { workingDirectory: string?,
-                                                   launch: { bypassZmx: bool }? } }
-        } ],
-        selectedTabID: uuid?
-      } ],
-      tree: <árvore binária: {leaf: paneID} | {split: {direction, ratio, left, right}}>,
-      focusedPaneID: uuid?
+  "schemaVersion": 2,
+  "bootId": "…",
+  "selectedWorktree": "/caminho/da/worktree",
+  "root": { "layout": { … }, "focused": 3 },
+  "worktrees": {
+    "/caminho/da/worktree": {
+      "layout": {
+        "pane": { "id": 1, "tabs": [
+          { "id": 2,
+            "title": "terminal 1",
+            "cwd": "/caminho/onde/o/shell/estava",
+            "retomada": { "agente": "pi", "comando": "pi --session 01a2" },
+            "agents": [ { "…": "presença por agente" } ] }
+        ], "selected": 2 },
+        "split": { "axis": "horizontal", "ratio": 0.5,
+                   "first": { … }, "second": { … } }
+      },
+      "focused": 1
     }
   }
 }
 ```
 
-Cada superfície persistida também pode carregar `agents: [ {agent, pids, activity,
-source} ]` — capturado no quit para que os badges sobrevivam ao relançamento (os agentes
-só emitem `session_start` uma vez por processo). O documento leva `bootId` (id do boot do kernel em
-que foi gravado): presença de **outro** boot é descartada na restauração, porque o kernel recicla
-os pids e o sweep de liveness (`/proc/<pid>`) passaria a responder por processos alheios — o badge
-ficaria fantasma até aquele pid morrer.
-
-Duas chaves da aba sobrevivem a um **reboot** (`03` §5.2): `cwd` (último `OSC 7`, o
-diretório onde o shell reabre) e `retomada: { agente, comando }` (o comando que o hook do
-agente reportou, ex.: `pi --session <id>`). O processo morre com a máquina; a aba volta com
-o diretório e, quando há retomada, com a conversa do agente.
-
-Casos de borda que o formato precisa suportar:
-
-- worktree sem painéis (layout vazio) é válido → registro apagado;
-- conteúdo hibernado mantém o snapshot anterior (não sobrescreve com vazio);
-- `frozenGrid` opcional guarda o grid congelado para restaurar antes do primeiro frame.
-
-### 2.4 `agents.json`
-
-```
-{ "agents": [ { "agent": "claude", "path": null }, { "agent": "pi", "path": "/custom/dir" } ] }
-```
-Registros individuais ilegíveis são descartados sem derrubar o arquivo todo.
+- `schemaVersion` maior que o conhecido deixa o arquivo **somente leitura** (aviso, nada é
+  regravado).
+- `bootId` (id do boot do kernel) invalida presença de outro boot: o kernel recicla pids e o sweep
+  de `/proc` responderia por processos alheios.
+- `title` é o último título conhecido (`OSC 2` ou `terminal N`); não existe título "custom".
+- `cwd` vem do `OSC 7` e `retomada` do `OSC 3008`; é o que faz a aba voltar no diretório certo e a
+  conversa do agente voltar **depois de um reboot** (o processo não volta: sessão é processo).
+- Registro sem `pid` é descartado na volta (sem pid não há sweep, e o badge ficaria fantasma).
 
 ## 3. Identificadores (contrato público)
 
 | Tipo | Formato | Exemplos |
 |---|---|---|
-| `Repository.ID` | caminho absoluto (local) ou `<user@host:port><path>` (remoto) | `/home/ana/api`, `ana@box:22/srv/api` |
-| `Worktree.ID` | caminho do working dir; remoto prefixado pelo host | `/home/ana/api/.worktrees/x`, `ana@box:22/srv/api/.w/x` |
-| ID de pasta sintética | igual ao `Repository.ID` | `/home/ana/notes` |
-| `Tab.ID`, `Pane.ID`, `Surface.ID` | UUID | — |
-| `ScriptDefinition.id` | UUID | — |
+| `RepoId`, `WorktreeId`, `TabId`, `PaneId` | `u64` opaco, **do processo** (newtype) | `7`, `42` |
+| `WorktreeId` na CLI | id numérico, ou o caminho quando o alvo é worktree | `arapua tab new --worktree /tmp/api` |
+| Chave de persistência | **caminho absoluto** (worktree e repositório) | `/home/ana/api`, `/home/ana/api/.worktrees/x` |
+| `Script.id` | string curta escolhida pelo usuário (`run`, `build`, …) | `run` |
 
-Os IDs de repositório/worktree **aparecem na CLI, nos deeplinks e nas variáveis de
-ambiente**, então são contrato público (e sofrem URL-encoding nos deeplinks).
+Não há UUID: id de domínio nasce no `update`, não é gravado e muda a cada execução. O que é
+contrato público entre execuções — `routes.json`, `state.json`, `ARAPUA_*` das sessões — usa o
+**caminho**, percent-encoded quando vai para env, CLI ou deeplink.
 
 ## 4. Variáveis de ambiente
 
 ### 4.1 Exportadas para cada sessão de terminal
 
+(`crates/arapua/src/app/controle.rs::ambiente_da_sessao`)
+
 | Variável | Conteúdo |
 |---|---|
-| `ARAPUA_REPO_ID` | ID do repositório (deprecado, mas presente) |
-| `ARAPUA_WORKTREE_ID` | ID do worktree |
-| `ARAPUA_TAB_ID` | ID da aba |
-| `ARAPUA_SURFACE_ID` | ID da superfície — também o **gate** de emissão de OSC de presença |
-| `ARAPUA_WORKTREE_PATH` | caminho do working dir |
+| `ARAPUA_TAB_ID` | id da aba |
+| `ARAPUA_SURFACE_ID` | id da superfície — também o **gate** de emissão de OSC de presença |
+| `ARAPUA_REPO_ID` | caminho da raiz do repositório, percent-encoded |
+| `ARAPUA_WORKTREE_ID` | caminho da worktree, percent-encoded |
+| `ARAPUA_WORKTREE_PATH` | caminho da worktree |
 | `ARAPUA_ROOT_PATH` | caminho da raiz do repositório |
-| `ARAPUA_SOCKET_PATH` | caminho do socket do app (usado pelos hooks; deprecado para usuários) |
+| `ARAPUA_SOCKET_PATH` | caminho do socket do app, quando o servidor subiu |
+| `ARAPUA_CLI_PATH` | caminho do binário (é o próprio app: janela e CLI) |
+| `TERM_PROGRAM` / `TERM_PROGRAM_VERSION` | `ghostty` + versão do emulador (é o que faz TUI usar kitty gráfico) |
+| `GH_TOKEN`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*` | só quando o repositório tem conta do GitHub fixada (`07`) |
 
 ### 4.2 Exportadas para scripts
 
+(`Root::spawn_script`) as mesmas de 4.1, mais:
+
 | Variável | Conteúdo |
 |---|---|
-| `ARAPUA_SCRIPT_ID` | UUID do script |
-| `ARAPUA_SCRIPT_KIND` | `run`/`test`/… |
+| `ARAPUA_SCRIPT_ID` | id do script |
+| `ARAPUA_SCRIPT_NAME` | nome exibido |
+| `ARAPUA_SCRIPT_KIND` | `setup`/`run`/`test`/`lint`/`format`/`deploy`/`custom` |
 | `ARAPUA_SCRIPT_SCOPE` | `repo`/`global` |
-| `ARAPUA_BLOCKING_SCRIPT` | `1` quando é setup/archive/delete |
-| `ARAPUA_FILE_PATH` | caminho do arquivo (open-file script) |
-| `ARAPUA_EXIT` | exit code, quando aplicável |
-| `ARAPUA_SHELL_PATH`, `ARAPUA_SHELL_PATH_FILE` | shell detectado / arquivo |
-| `ARAPUA_CLI_PATH` | caminho do binário do CLI |
-| `ARAPUA_LOG_ACTIONS` | liga log detalhado de dispatch |
+
+**Não existem**: `ARAPUA_BLOCKING_SCRIPT`, `ARAPUA_FILE_PATH`, `ARAPUA_EXIT`,
+`ARAPUA_SHELL_PATH`, `ARAPUA_LOG_ACTIONS`.
 
 ### 4.3 Lidas do ambiente
 
-`XDG_CONFIG_HOME` (resolução da config, só quando absoluto), `XDG_RUNTIME_DIR`
-(fallback do diretório de sockets do `zmx`), `ZMX_DIR` (quando o usuário define), `HOME`,
-`PATH` do login shell.
+`XDG_CONFIG_HOME` e `XDG_STATE_HOME` (só quando absolutos), `XDG_RUNTIME_DIR` (socket do app e
+fallback do diretório de sockets do `zmx`), `ZMX_DIR`, `SHELL`, `HOME`, `PATH`, `ARAPUA_ZMX`
+(binário do empacotamento), `ARAPUA_HIBERNATE_MS` e as `ARAPUA_UI_DEMO_*`/`ARAPUA_REPO`/
+`ARAPUA_PROFILE` de desenvolvimento.
 
 ### 4.4 Variáveis que o app **impõe** na sessão
 
-Não são sugestões — o app sobrescreve o que o shell do usuário tentar exportar:
-
 | Variável | Por quê |
 |---|---|
-| `ZMX_DIR` | prende a sessão ao mesmo diretório de sockets que o *probe* de caminho validou; se o `.zshrc` reexportar outro valor, o socket estoura `sun_path` e o attach falha |
-| `PATH` | prefixa o diretório do CLI empacotado, para que `arapua` dentro do terminal resolva o CLI, e não o binário do app — **neste clone não há o que prefixar**: o binário do app é o CLI (fase 5) |
+| `TERM_PROGRAM`/`TERM_PROGRAM_VERSION` | identifica o emulador; sem isso TUI não usa kitty gráfico |
+| `GH_TOKEN` + `GIT_AUTHOR_*`/`GIT_COMMITTER_*` | a conta do GitHub do projeto segue por env, não por `gh auth switch` (que é global) |
 
-Os IDs (`ARAPUA_REPO_ID`, `ARAPUA_WORKTREE_ID`) vão **percent-encoded** (conjunto
-`urlPathAllowed` menos `/`), porque podem carregar caminho com espaço/acento e são o
-mesmo valor que aparece no CLI e nos deeplinks. `ARAPUA_SOCKET_PATH` só é exportado
-quando o socket do app existe.
+O diretório de sockets do `zmx` **não** é imposto: ele sai de `ZMX_DIR` → `XDG_RUNTIME_DIR/zmx` →
+o que o daemon relatar, na ordem (`sessions::socket_dir`).
 
-## 5. Regras de robustez (copiar no clone)
+## 5. Regras de robustez
 
-1. **Decode tolerante por campo.** Um valor inválido (`tintColor` desconhecido, enum
-   renomeado) derruba *aquele campo*, nunca o registro nem o arquivo.
-2. **Arquivo ilegível ≠ arquivo ausente.** Se um arquivo existe mas não pode ser lido,
-   o app serve o valor inicial, **não grava defaults por cima** e tenta de novo no
-   próximo launch (flag "degraded").
-3. **Arquivo corrompido é rotacionado** para `*.corrupt`-style antes de cair no default,
-   preservando os bytes.
-4. **Blob ilegível é preservado** (`sidebarState.corrupt`) antes de resetar.
-5. **Escrita atômica**, preservando symlinks (se o usuário mantém a config num dotfiles
-   com symlink, a escrita não quebra o link).
-6. **Migração idempotente e retomável**: um marcador (`.relocated`) só é gravado ao fim;
-   uma execução interrompida é refeita, não confundida com concluída.
-7. **Versão de schema** explícita (`schemaVersion`), com recusa a interpretar versão
-   futura (preserva o arquivo). No original, layouts escritos por uma versão mais nova
-   são **servidos em modo somente-leitura**: a UI funciona, mas nada é gravado de volta
-   (evita que uma versão antiga degrade o arquivo de uma nova).
-8. **Registro ruim é derrubado, não o arquivo.** Ao carregar layouts: entrada sem
-   `id`, id de painel/aba colidindo com outro worktree, worktree com caminho duplicado e
-   registro que não decodifica são descartados e logados; o blob é reescrito sem eles.
-9. **Aba hibernada não apaga o snapshot.** Persistir um layout com conteúdo ainda não
-   hidratado mantém o registro anterior em vez de gravar vazio.
-10. **Escrita com `fsync`.** Temporário + `sync_all` do arquivo + rename + `sync_all` do
-   diretório: sem isso uma queda de energia depois do rename deixa o arquivo renomeado e vazio.
-11. **Layout de worktree ausente no boot é descartado.** A restauração só espera as worktrees que
-   o `git worktree list` devolveu; o que sobrou não volta (a worktree não está no disco) e é
-   descartado no fim do boot — antes ficava pendente para sempre e impedia reatar/colher sessões.
+Cada regra abaixo está no código — não é intenção:
 
-## 6. Migrações existentes (mapa histórico)
+1. **Decode tolerante por campo** (`serde(default)` por campo e `deserialize_with` para registro
+   ruim): um valor inválido derruba o campo, não o arquivo.
+2. **Arquivo ilegível ≠ arquivo ausente**: serve o valor inicial, avisa e **não grava por cima**
+   (`Leitura::Ilegivel`).
+3. **Arquivo corrompido é rotacionado** para `<nome>.corrupt` (`.corrupt.1`, `.corrupt.2`…)
+   preservando os bytes, antes de cair no default.
+4. **Escrita atômica e à prova de symlink**: temporário + `sync_all` + rename + `sync_all` do
+   diretório, resolvendo o destino real antes (dotfiles com symlink continuam symlink).
+5. **Versão de schema**: `schemaVersion` maior que a conhecida deixa o `state.json` **somente
+   leitura** — a UI funciona e nada é regravado.
+6. **Registro ruim é derrubado, não o arquivo**: layout que não decodifica, worktree com caminho
+   duplicado e registro sem `pid` são descartados (com aviso), e o blob é reescrito sem eles.
+7. **Aba hibernada não apaga o snapshot**: o layout é parte do estado do domínio, então o que está
+   gravado continua; hibernar mexe no terminal vivo, não no `state.json`.
+8. **Layout de worktree ausente no boot é descartado.** A restauração só espera as worktrees que o
+   `git worktree list` devolveu; o que sobra é descartado no fim do boot (`concluir_restauracao`),
+   senão ficaria pendente para sempre e impediria reatar/colher sessões.
 
-| Migração | O que fez |
-|---|---|
-| Relocação `~/.arapua` → XDG | split de `settings.json` em `config.json` + `routes.json` + `repos.json`, pins dobrados na sidebar, backup dos arquivos antigos |
-| Sidebar → blob + v2 | moveu pin/ordem/arquivamento para `sidebarState`, com `schemaVersion` |
-| Layouts v1 → v2 | layout plano por aba → topologia de painéis (árvore + panes + abas) |
-| IDs por path | re-chaveou repos, worktrees, settings e layouts quando o formato de ID mudou (gh-764) |
-| Settings por chave → por repo | `openActionID` etc. migrados de globais para por-repositório |
-| Campos renomeados | `notificationSoundEnabled` → `notificationSound`; `allowArbitraryDeeplinkInput` → `automatedActionPolicy`; `automaticallyArchiveMergedWorktrees` → `mergedWorktreeAction`; `confirmBeforeQuit` → `confirmQuitMode`; `runScript` → `scripts[]` |
+Não há migrações de dados: o único legado (`~/.arapua`) nunca foi lido por este app.
 
-Para o clone: os **defaults** e o significado semântico dos campos acima valem a pena ser
-copiados; as migrações, não (não há legado a migrar num produto novo).
+## 6. Migrações
+
+**Não existem.** O app nasceu em XDG (`$XDG_CONFIG_HOME/arapua`,
+`$XDG_STATE_HOME/arapua`) e o `state.json` já é `schemaVersion: 2` desde a primeira gravação. A
+tabela histórica que este documento trazia era migração do produto de referência (blob de sidebar,
+layouts v1→v2, IDs por path) e não se aplica.
 
 ## 7. Ciclo de vida de persistência
 
 | Evento | O que é gravado |
 |---|---|
-| Qualquer mutação de settings | o slice afetado (debounce por arquivo) |
-| Mutação de curadoria da sidebar | blob `sidebarState` |
-| Mutação de layout | **incremental**: só o registro do worktree alterado |
-| Ao trocar de worktree | zoom de fonte da superfície focada |
-| Ao sair | **flush síncrono** de todos os layouts + agentes por superfície + zoom |
-| Ao abrir | layout → restaura painéis/abas → fim do boot: layouts órfãos descartados, sessões órfãs encerradas (fora da thread de UI) → cada superfície reata a sessão → verifica liveness dos agentes (só do mesmo `bootId`) |
+| Mutação de layout, título, cwd, `retomada`, presença de agente | `state.json` inteiro, com **debounce de 300 ms e teto de 2 s** (`SAVE_DEBOUNCE`/`SAVE_MAX_DELAY`); o arquivo todo, não um registro |
+| Abertura/fechamento de repositório | `routes.json` na hora |
+| Colapso de projeto na sidebar | `routes.json` 5 s depois do clique (flush no `Drop`) |
+| Largura da sidebar/inspetor | `config.json` 5 s depois do arrasto (flush no `Drop`) |
+| Toda preferência da tela de Configurações | `config.json` na hora |
+| Escolha da conta do GitHub | `github.json` na hora; recência da palette em `palette.json` com debounce de 2 s |
+| Ao sair | **flush síncrono**: largura da sidebar e do inspetor, `routes.json` e (se sujo) `state.json` |
+| Ao abrir | `state.json` → layout raiz restaurado na hora, os das worktrees quando o git responde → fim do boot: pendentes órfãos descartados, sessões órfãs encerradas numa thread → cada aba reata a sessão → sweep de liveness só do mesmo `bootId` |

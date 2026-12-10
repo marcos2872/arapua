@@ -26,7 +26,7 @@ próprio *git worktree*. A janela é um centro de comando:
 
 - uma **sidebar** com repositórios, worktrees, pinned, ativos, arquivados;
 - um **painel de detalhe** com o terminal real (abas, splits, zoom);
-- três **inspetores** (git/pull request, arquivos, notificações);
+- dois **inspetores** (git e notificações) — arquivos e PR não entraram;
 - um **command palette** que alcança praticamente toda ação;
 - um **CLI** (`arapua`) e **deeplinks** (`arapua://`) que comandam o app de fora.
 
@@ -70,22 +70,21 @@ Alvos (targets) do projeto:
 
 | Documento | Conteúdo |
 |---|---|
-| [`spec.md`](spec.md) | **Contrato de produto**: histórias priorizadas, casos de borda, FR-001…FR-050, entidades, critérios de sucesso, fora de escopo, riscos |
+| [`spec.md`](spec.md) | **Contrato de produto**: histórias priorizadas, casos de borda, FR-001…FR-034 e FR-040…FR-050 (FR-035…FR-039 saíram com forges e o inspetor de arquivos), entidades, critérios de sucesso, fora de escopo, riscos |
 | [`01-conceitos-e-arquitetura.md`](01-conceitos-e-arquitetura.md) | Modelo de domínio (repositório → worktree → aba → painel → superfície), IDs, estados, arquitetura em camadas e fluxo de dados, convenções transversais |
 | [`02-interface-e-aparencia.md`](02-interface-e-aparencia.md) | Layout da janela, sidebar linha a linha, toolbar, tab strip, painéis, inspetores, command palette, barra de menus, janela de Ajustes, cores, tipografia, ícones, tabela completa de atalhos |
 | [`03-funcionalidades.md`](03-funcionalidades.md) | Catálogo funcional por área com as regras de comportamento (o "o quê" e o "quando") |
 | [`04-dados-persistencia-e-ambientes.md`](04-dados-persistencia-e-ambientes.md) | Arquivos, esquemas JSON, chaves de estado de UI, variáveis de ambiente, migrações, tolerância a dados corrompidos |
 | [`05-integracoes-e-protocolos.md`](05-integracoes-e-protocolos.md) | git/`wt`, `zmx` (argv, socket, leitura passiva de sessão dormente), Ghostty (OSC, temas, keybinds), hooks e protocolo de presença de agente, GitHub/GitLab, SSH remoto, socket do CLI, deeplinks, notificações, updater |
-| [`06-porte-e-stack.md`](06-porte-e-stack.md) | Decisão de terminal (`libghostty` completo), matriz de tecnologia macOS → Rust/GPUI, modelagem de estado, componentes, riscos, fases, matriz de paridade, o que não copiar e checklist de paridade |
+| [`06-porte-e-stack.md`](06-porte-e-stack.md) | Decisão de terminal (núcleo VT do Ghostty + desenho no GPUI), matriz de tecnologia macOS → Rust/GPUI, modelagem de estado, componentes, riscos, fases, matriz de paridade, o que não copiar e checklist de paridade |
 
 ---
 
 ## 4. Resumo do porte (leia isto se ler só um capítulo)
 
-1. **O terminal é a parte difícil, e ela já existe.** O `libghostty` é o mesmo núcleo Zig
-   que o arapua usa, e o Ghostty já o compõe num app Linux (seu apprt GTK). O arapua compõe a
-   mesma superfície dentro de uma janela GPUI (equivalente ao
-   `ghostty_surface_new`/`apprt`), em vez de escrever um emulador.
+1. **O terminal é a parte difícil, e ela já existe.** O núcleo VT do `libghostty` (mesmo núcleo
+   Zig do Ghostty) entra pela crate `ghostty-vt`; o arapua desenha a grade na janela GPUI em vez de
+   escrever um emulador.
 2. **O `zmx` já é multiplataforma.** A persistência de sessão não precisa ser
    reinventada: é um processo externo por superfície.
 3. **O que precisa ser reescrito é o "centro de comando":** sidebar com agregações,
@@ -94,9 +93,9 @@ Alvos (targets) do projeto:
 4. **Três subsistemas concentram o risco:** (a) a integração de renderização do
    terminal e o ciclo de vida de superfícies; (b) os hooks+OSC de presença de agente;
    (c) a persistência de layout (abas/splits) casada com as sessões.
-5. **O que pode ser cortado na v1 sem matar o produto:** SSH remoto, GitLab, licença,
-   updater, analytics/crash reporting, suporte a ~40 editores externos, docking de
-   painel em janela separada.
+5. **O que ficou de fora da v1** (cortado e registrado em `spec.md` §8): SSH remoto, forges
+   (GitHub/GitLab: PR, checks, merge), inspetor de arquivos, licença, updater, analytics/crash
+   reporting, catálogo de ~40 editores externos, docking de painel em janela separada.
 6. **Duas peças silenciosas sustentam a sensação de produto** e são fáceis de esquecer
    no plano: (a) a *leitura passiva das sessões dormentes* — a aba hibernada continua
    alimentando título, sino e presença porque o app segue escutando o socket do daemon
