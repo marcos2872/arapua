@@ -5748,7 +5748,20 @@ impl Root {
         let palette = *self.palette();
         let mut row = div().relative().flex().flex_row().flex_1().min_h(px(0.0));
 
-        if self.sidebar_visible {
+        // Com inspetor sobreposto a sidebar não cabe: escondê-la devolve largura ao terminal
+        // sem mudar a preferência do usuário (ela volta quando o painel fecha).
+        let largura_sidebar = if self.sidebar_visible {
+            self.sidebar_width + theme::DIVIDER
+        } else {
+            0.0
+        };
+        let largura_workspace = (self.ui_width - largura_sidebar).max(0.0);
+        let inspetor_sobreposto = self.inspector.is_some()
+            && largura_workspace
+                < theme::WORKSPACE_MIN_WIDTH + self.inspector_width + theme::DIVIDER;
+        let sidebar_visivel = self.sidebar_visible && !inspetor_sobreposto;
+
+        if sidebar_visivel {
             row = row.child(self.sidebar_element(cx)).child(
                 div()
                     .flex_none()
@@ -5846,15 +5859,6 @@ impl Root {
                     let _ = window;
                 },
             );
-
-            let largura_sidebar = if self.sidebar_visible {
-                self.sidebar_width + theme::DIVIDER
-            } else {
-                0.0
-            };
-            let largura_workspace = (self.ui_width - largura_sidebar).max(0.0);
-            let inspetor_sobreposto = largura_workspace
-                < theme::WORKSPACE_MIN_WIDTH + self.inspector_width + theme::DIVIDER;
 
             if inspetor_sobreposto {
                 let largura = self
