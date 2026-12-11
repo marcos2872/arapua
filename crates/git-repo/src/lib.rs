@@ -107,6 +107,31 @@ pub fn worktrees(path: &Path) -> Result<Vec<Worktree>, Error> {
     Ok(parse_porcelain(&String::from_utf8_lossy(&output.stdout)))
 }
 
+/// Branch em checkout lida direto do `.git/HEAD`, sem abrir processo (é o poll da sidebar: o
+/// `git checkout` roda no terminal e não avisa ninguém).
+///
+/// `Some(None)` é HEAD destacado; `None` é caminho que não se lê como worktree git (bare, disco
+/// fora): quem chama mantém o rótulo que já está na tela.
+#[must_use]
+pub fn branch_at(path: &Path) -> Option<Option<String>> {
+    let dot_git = path.join(".git");
+    // Worktree ligada tem `.git` que é arquivo: `gitdir: <caminho>`, relativo à própria worktree.
+    let gitdir = if dot_git.is_file() {
+        let texto = std::fs::read_to_string(&dot_git).ok()?;
+        let alvo = texto.trim().strip_prefix("gitdir: ").unwrap_or_default();
+        path.join(alvo)
+    } else {
+        dot_git
+    };
+
+    let head = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    Some(
+        head.trim()
+            .strip_prefix("ref: refs/heads/")
+            .map(str::to_owned),
+    )
+}
+
 /// Branch padrão do repositório (a do remoto `origin/HEAD`, senão a atual).
 pub fn default_branch(path: &Path) -> Result<String, Error> {
     let output = git(
@@ -521,6 +546,38 @@ mod tests {
 
         assert!(!feature.is_main);
         assert_eq!(feature.name(), "segunda");
+    }
+
+    #[test]
+    fn branch_at_le_o_head_da_principal_e_da_ligada() {
+        let dir = repo();
+        let target = dir.path().join("segunda");
+        git(
+            dir.path(),
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature",
+                target.to_str().unwrap(),
+            ],
+        );
+
+        assert_eq!(branch_at(dir.path()), Some(Some("main".to_owned())));
+        assert_eq!(branch_at(&target), Some(Some("feature".to_owned())));
+
+        git(dir.path(), &["checkout", "-q", "-b", "outra"]);
+        assert_eq!(branch_at(dir.path()), Some(Some("outra".to_owned())));
+
+        git(dir.path(), &["checkout", "-q", "--detach"]);
+        assert_eq!(branch_at(dir.path()), Some(None));
+    }
+
+    #[test]
+    fn branch_at_de_pasta_comum_e_none() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        assert_eq!(branch_at(folder.path()), None);
     }
 
     #[test]

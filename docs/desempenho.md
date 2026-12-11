@@ -21,6 +21,7 @@ DESEMPENHO terminal::feed_e_snapshot 1.734 ms/quadro
 DESEMPENHO terminal::feed_taxa 123 MB/s
 DESEMPENHO sessions::scanner 892 MB/s (200 eventos)
 DESEMPENHO persistence::salvar 0.048 ms (20 worktrees)
+DESEMPENHO persistence::referencia 0.018 ms (17998 bytes, escrita atômica)
 DESEMPENHO core-state::evento_de_prompt 0.252 us/evento
 ```
 
@@ -41,6 +42,16 @@ máquina; o que importa é a ordem de grandeza. O CI roda o mesmo comando e publ
 Os testes têm **teto canário** (`assert!`) com folga de 5–10× a referência: pegam regressão de
 ordem de grandeza e quebra de infraestrutura, não diferença de 10%. Runner do CI é mais lento e
 mais ruidoso — por isso a folga.
+
+A gravação do `state.json` é o único teto **relativo**. Ela paga dois `sync_all` (arquivo e
+diretório) e o runner do CI é lento **por byte sujo**, não por chamada: uma escrita atômica de 21
+bytes custa 0,5 ms lá, e a do arquivo de verdade (18 KB) custa 28 ms — com teto absoluto de 20 ms
+o job `desempenho` recusava a PR e culpava o código pelo disco do vizinho de hypervisor. O teste
+mede uma escrita atômica do **mesmo tamanho** na mesma máquina (`persistence::referencia`,
+mesmos dois `sync_all`) e o teto da gravação é 20× ela, com piso de 1 ms para o tmpfs, onde
+`fsync` é de graça. Na máquina de desenvolvimento a gravação fica em ~2,5× a referência: regressão
+de verdade (mais `sync`, arquivo grande) estoura o teto aqui, e no CI o que se pega é a catástrofe
+— `fsync` a mais por aba, ordem de grandeza.
 
 ## `make quadro`: o quadro real do app
 
