@@ -21,7 +21,7 @@ DESEMPENHO terminal::feed_e_snapshot 1.734 ms/quadro
 DESEMPENHO terminal::feed_taxa 123 MB/s
 DESEMPENHO sessions::scanner 892 MB/s (200 eventos)
 DESEMPENHO persistence::salvar 0.048 ms (20 worktrees)
-DESEMPENHO persistence::referencia 0.014 ms (escrita atômica pequena)
+DESEMPENHO persistence::referencia 0.018 ms (17998 bytes, escrita atômica)
 DESEMPENHO core-state::evento_de_prompt 0.252 us/evento
 ```
 
@@ -44,11 +44,12 @@ ordem de grandeza e quebra de infraestrutura, não diferença de 10%. Runner do 
 mais ruidoso — por isso a folga.
 
 A gravação do `state.json` é o único teto **relativo**. Ela paga dois `sync_all` (arquivo e
-diretório) e no runner o `fsync` custa 10–40 ms: um teto absoluto ali mede o disco do vizinho de
-hypervisor, não o nosso código — foi assim que o job `desempenho` recusou uma PR com 41 ms de
-`fsync` e 0,05 ms de trabalho. O teste mede uma escrita atômica pequena na mesma máquina
-(`persistence::referencia`) e o teto da gravação é 20× ela, com piso de 1 ms para o tmpfs, onde
-`fsync` é de graça. Na máquina de desenvolvimento a gravação fica em ~3× a referência: regressão
+diretório) e o runner do CI é lento **por byte sujo**, não por chamada: uma escrita atômica de 21
+bytes custa 0,5 ms lá, e a do arquivo de verdade (18 KB) custa 28 ms — com teto absoluto de 20 ms
+o job `desempenho` recusava a PR e culpava o código pelo disco do vizinho de hypervisor. O teste
+mede uma escrita atômica do **mesmo tamanho** na mesma máquina (`persistence::referencia`,
+mesmos dois `sync_all`) e o teto da gravação é 20× ela, com piso de 1 ms para o tmpfs, onde
+`fsync` é de graça. Na máquina de desenvolvimento a gravação fica em ~2,5× a referência: regressão
 de verdade (mais `sync`, arquivo grande) estoura o teto aqui, e no CI o que se pega é a catástrofe
 — `fsync` a mais por aba, ordem de grandeza.
 
