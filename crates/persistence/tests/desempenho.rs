@@ -52,6 +52,39 @@ fn estado_de_referencia() -> Estado {
     estado
 }
 
+/// Referência de escrita desta máquina: uma escrita atômica pequena com os mesmos dois `sync_all`
+/// do `state.json` (arquivo e diretório).
+///
+/// O `fsync` é do disco, não do nosso código: no runner do CI ele custa 10–40 ms e um teto
+/// absoluto mediria o vizinho de hypervisor em vez de regressão. O canário da gravação é relativo a
+/// esta referência; como em tmpfs o `fsync` é de graça, o teto tem piso.
+fn referencia_de_escrita(dir: &std::path::Path) -> f64 {
+    use std::io::Write;
+
+    let caminho = dir.join("referencia.json");
+    let temporario = dir.join(".referencia.json.tmp");
+    let mut escrever = || {
+        let mut arquivo = std::fs::File::create(&temporario).expect("criar temporário");
+        arquivo
+            .write_all(b"{\"schemaVersion\":2}")
+            .expect("escrever");
+        arquivo.sync_all().expect("sync do arquivo");
+        drop(arquivo);
+        std::fs::rename(&temporario, &caminho).expect("rename");
+        if let Ok(diretorio) = std::fs::File::open(dir) {
+            let _ = diretorio.sync_all();
+        }
+    };
+
+    escrever(); // aquece
+
+    let inicio = Instant::now();
+    for _ in 0..VEZES {
+        escrever();
+    }
+    inicio.elapsed().as_secs_f64() * 1000.0 / VEZES as f64
+}
+
 #[test]
 #[ignore = "medição: rode com `make bench`"]
 fn state_json_ida_e_volta() {
@@ -82,8 +115,15 @@ fn state_json_ida_e_volta() {
     let por_leitura = inicio.elapsed().as_secs_f64() * 1000.0 / VEZES as f64;
     println!("DESEMPENHO persistence::carregar {por_leitura:.3} ms ({WORKTREES} worktrees)");
 
+    let referencia = referencia_de_escrita(dir.path());
+    println!("DESEMPENHO persistence::referencia {referencia:.3} ms (escrita atômica pequena)");
+
+    // A leitura vem do page cache (teto absoluto basta); a gravação tem o `fsync` da máquina
+    // dentro, então o teto é relativo à referência — com piso para o disco que não paga `fsync`.
+    let teto_gravacao = (20.0 * referencia).max(1.0);
     assert!(
-        por_gravacao < 20.0 && por_leitura < 20.0,
-        "canário: gravar {por_gravacao:.2} ms / ler {por_leitura:.2} ms (referência: <1 ms cada)"
+        por_gravacao < teto_gravacao && por_leitura < 20.0,
+        "canário: gravar {por_gravacao:.2} ms (teto {teto_gravacao:.2}) / ler {por_leitura:.2} ms \
+         (referência de escrita: {referencia:.3} ms)"
     );
 }
