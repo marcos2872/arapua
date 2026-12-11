@@ -82,6 +82,9 @@ const POLL_INTERVAL_MS: u64 = 8;
 const RECENCIA_SAVE_DELAY: Duration = Duration::from_secs(2);
 /// Intervalo de releitura do resumo do git enquanto o inspetor está aberto.
 const RESUMO_TICK: Duration = Duration::from_secs(3);
+/// Intervalo do poll que vê o `git checkout` feito no terminal: o nome da linha da sidebar é a
+/// branch do disco. Ler `.git/HEAD` não abre processo, então 1 s cabe no laço de 8 ms.
+const BRANCH_TICK: Duration = Duration::from_secs(1);
 /// Quanto esperar a worktree nova (e a lista de scripts) antes de desistir do `setup`.
 const SETUP_PRAZO: Duration = Duration::from_secs(5);
 /// Espera o tamanho assentar antes de reflowar a tela.
@@ -265,6 +268,8 @@ pub struct Root {
     resumo: Option<GitResumo>,
     /// Quando reler o resumo do git.
     resumo_due: Option<Instant>,
+    /// Quando reler as branches do disco.
+    branches_due: Option<Instant>,
     /// O seletor de pasta foi pedido fora do render (demo) e precisa da janela.
     pedido_abrir_repositorio: bool,
     /// O botão `Run` pediu a lista de comandos (o cartão ancora no canto direito da janela).
@@ -642,6 +647,7 @@ impl Root {
             inspector_filtro: crate::ui::inspector::Filtro::default(),
             resumo: None,
             resumo_due: Some(Instant::now()),
+            branches_due: Some(Instant::now()),
             pedido_abrir_repositorio: false,
             pedido_menu_de_scripts: false,
             setup_pendente: None,
@@ -979,6 +985,7 @@ impl Root {
                         root.varrer_agentes(cx);
                         root.receber_contas_gh(cx);
                         root.refresh_scripts();
+                        root.refresh_branches(cx);
                         root.refresh_inspetor();
                         root.atender_setup_pendente(cx);
                         if root.pump_terminals(cx) || leu {
@@ -4150,6 +4157,38 @@ impl Root {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => self.resumo_thread = None,
+        }
+    }
+
+    /// Relê a branch em checkout de cada worktree e atualiza a linha da sidebar (o chip da barra
+    /// de título lê o mesmo campo).
+    ///
+    /// Existe porque a branch é a do disco: o `git checkout` roda no terminal, sem avisar. `.git/HEAD`
+    /// é pequeno e não abre processo — uma vez por segundo custa menos que um quadro.
+    fn refresh_branches(&mut self, cx: &mut Context<Self>) {
+        let agora = Instant::now();
+        if self.branches_due.is_some_and(|quando| quando > agora) {
+            return;
+        }
+        self.branches_due = Some(agora + BRANCH_TICK);
+
+        // Vira `Event` (e não escrita direta) para o `update` continuar sendo o dono do domínio, e
+        // só o que mudou: `dispatch` marca atividade, e evento todo segundo mataria o rótulo
+        // `ocioso` e a medição de fps.
+        let mudancas: Vec<(WorktreeId, Option<String>)> = self
+            .state
+            .repositories
+            .iter()
+            .filter(|repo| repo.kind == RepoKind::Git)
+            .flat_map(|repo| repo.worktrees.iter())
+            .filter_map(|worktree| {
+                let branch = git_repo::branch_at(&worktree.path)?;
+                (branch != worktree.branch).then_some((worktree.id, branch))
+            })
+            .collect();
+
+        for (worktree, branch) in mudancas {
+            self.dispatch(Event::WorktreeBranch { worktree, branch }, cx);
         }
     }
 

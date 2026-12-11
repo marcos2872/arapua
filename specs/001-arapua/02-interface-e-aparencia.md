@@ -124,6 +124,9 @@ Subtítulo (nome da pasta, só quando difere do título)
 
 - **Título**: a branch (`Worktree::detail`); numa pasta, o nome dela. A worktree principal fica
   numa linha só (`main`), sem repetir o repositório.
+- **Título segue o disco**: o `git checkout` roda no terminal, então a branch é relida de
+  `.git/HEAD` a cada 1 s (`Root::refresh_branches`) e a linha (e o chip da barra de título)
+  acompanham. A lista de worktrees em si continua vindo do git em `WorktreesLoaded`.
 - **Subtítulo** só existe quando a pasta difere do título, e ganha a marca de arquivada.
 - **Ações da linha vão para o `⋯`**: fixar/desafixar, arquivar/desarquivar, copiar caminho e
   apagar (vermelho). O card abre ancorado na altura do clique (`ui/menu.rs`); `Esc` e clique fora

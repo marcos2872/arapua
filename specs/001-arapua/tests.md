@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (136 testes, `crates/core-state/src/`)
+## core-state (137 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -70,6 +70,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Notificações: dois `OSC 9` seguidos não se perdem; a presença levada pelo carrinho guarda agente e canal | `notificacoes::tests::{duas_mensagens_seguidas_da_mesma_superficie_nao_se_perdem, presenca_segurada_leva_o_agente_e_o_canal}` |
 | Notificações: `OSC 9` segurado de aba que sumiu (worktree/repositório removido) é descartado | `event::tests::notificacao_segurada_de_aba_que_sumiu_e_descartada` |
 | Notificações: fechar aba de outra worktree não apaga o histórico dela; worktree que o git recusou apagar mantém as notificações | `event::tests::{fechar_aba_de_outra_worktree_nao_apaga_a_notificacao, apagar_worktree_que_o_git_recusou_mantem_o_historico}` |
+| Worktree: a branch do disco vira linha da sidebar sem trocar o id (o `git checkout` no terminal não avisa) | `event::tests::branch_da_worktree_atualiza_a_linha_da_sidebar` |
 | Worktree: remover o repositório da tela troca para a worktree que sobrou e não deixa layout fantasma no mapa | `event::tests::remover_o_repositorio_da_tela_troca_para_a_worktree_que_sobrou` |
 | Salto para notificação troca de worktree e recarrega os scripts do repositório novo | `event::tests::salto_para_notificacao_troca_de_worktree_e_recarrega_os_scripts` |
 | Badge: um registro por agente com o estado mais urgente (não empilha por aba); `concluído` vence `trabalhando`, mas o já reconhecido não | `agente::tests::{badge_do_agente_nao_empilha_por_aba, concluido_vence_trabalhando_e_o_ja_visto_nao}` |
@@ -84,13 +85,14 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Script novo do modal: id derivado, comando vazio recusado, nome vazio vira o id | `script::tests::novo_confere_nome_e_comando` |
 | Rótulo de rodar não repete o verbo quando o nome do script já começa com ele | `script::tests::rotulo_de_rodar_nao_repete_o_verbo` |
 
-## git-repo (14 testes, `crates/git-repo/src/`)
+## git-repo (16 testes, `crates/git-repo/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
 | Classificar git × pasta; caminho inexistente é pasta | `classify_reconhece_repositorio_e_pasta`, `caminho_inexistente_e_pasta_e_worktrees_falha` |
 | Listar worktrees (principal com branch) | `worktrees_lista_a_principal_com_a_branch` |
 | Worktree adicional aparece com nome e branch | `worktrees_inclui_worktree_adicional` |
+| Branch viva do `.git/HEAD`: principal, worktree ligada (`.git` arquivo) e HEAD destacado; pasta comum = `None` | `branch_at_le_o_head_da_principal_e_da_ligada`, `branch_at_de_pasta_comum_e_none` |
 | Criar e remover worktree (ida e volta) | `cria_e_remove_worktree` |
 | Branch padrão = branch atual sem remoto | `branch_padrao_e_a_branch_atual_sem_remoto` |
 | Bases da worktree: locais com a padrão no topo | `branches_locais_com_a_padrao_no_topo` |

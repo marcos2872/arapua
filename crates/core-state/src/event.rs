@@ -72,6 +72,13 @@ pub enum Event {
         /// Novo estado.
         archived: bool,
     },
+    /// A branch em checkout da worktree mudou (o shell dela rodou `git checkout`).
+    WorktreeBranch {
+        /// Worktree alvo.
+        worktree: WorktreeId,
+        /// Branch nova; `None` = HEAD destacado.
+        branch: Option<String>,
+    },
     /// Recolhe ou expande a seção do repositório na sidebar.
     ToggleCollapsed(RepoId),
     /// Aplica o colapso lembrado de `routes.json`: só os caminhos em `open` abrem; o resto entra
@@ -465,6 +472,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         Event::SetArchived { worktree, archived } => {
             if let Some(found) = state.worktree_mut(worktree) {
                 found.archived = archived;
+            }
+        }
+        Event::WorktreeBranch { worktree, branch } => {
+            if let Some(found) = state.worktree_mut(worktree) {
+                found.branch = branch;
             }
         }
         Event::ToggleCollapsed(repository) => {
@@ -1806,6 +1818,36 @@ mod tests {
             state.repositories[0].worktrees[1].bucket(),
             Bucket::Archived
         );
+    }
+
+    #[test]
+    fn branch_da_worktree_atualiza_a_linha_da_sidebar() {
+        let (mut state, _, ids) = com_worktrees();
+
+        update(
+            &mut state,
+            Event::WorktreeBranch {
+                worktree: ids[1],
+                branch: Some("outra".to_owned()),
+            },
+        );
+
+        let (_, worktree) = state.worktree_location(ids[1]).expect("worktree na lista");
+        assert_eq!(worktree.detail(), "outra");
+        assert_eq!(
+            worktree.id, ids[1],
+            "o id é a chave do layout, não pode mudar"
+        );
+
+        update(
+            &mut state,
+            Event::WorktreeBranch {
+                worktree: ids[1],
+                branch: None,
+            },
+        );
+        let (_, worktree) = state.worktree_location(ids[1]).expect("worktree na lista");
+        assert_eq!(worktree.detail(), "HEAD destacado");
     }
 
     #[test]
