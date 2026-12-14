@@ -54,7 +54,9 @@ Dois caminhos no código:
   `~/.arapua/repos/<nome-do-repo>/<branch>`;
 - **diálogo** (o `+` do repositório): nome da branch digitado e **base** escolhida numa lista das
   branches locais e remotas do repositório (a padrão no topo; `↑`/`↓` ou clique). O nome não tem
-  validação em tempo real — a falha do git volta como mensagem.
+  validação em tempo real — a falha do git volta como mensagem. O campo abre com a sugestão
+  `<adjetivo>-<animal>` e o cursor no fim dela; a **primeira tecla troca a sugestão inteira**
+  (ela é ponto de partida, não texto a emendar), e o `▏` desenhado é o cursor de verdade.
 
 Regras que existem:
 

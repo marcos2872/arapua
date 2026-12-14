@@ -554,6 +554,8 @@ enum Dialog {
         bases: Vec<String>,
         /// Índice da base escolhida em `bases`.
         base: usize,
+        /// `name` ainda é a sugestão: a primeira tecla digitada a troca inteira.
+        intocado: bool,
     },
 }
 
@@ -2954,13 +2956,17 @@ impl Root {
             }
             "left" | "right" | "home" | "end" | "backspace" => {
                 let mut caret = self.caret;
-                if let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut() {
+                if let Some(Dialog::NewWorktree { name, intocado, .. }) = self.confirm_dialog_mut()
+                {
                     match keystroke.key.as_str() {
                         "left" => texto::recuar(name, &mut caret),
                         "right" => texto::avancar(name, &mut caret),
                         "home" => caret = 0,
                         "end" => caret = usize::MAX,
-                        _ => texto::apagar(name, &mut caret),
+                        _ => {
+                            texto::apagar(name, &mut caret);
+                            *intocado = false;
+                        }
                     }
                     cx.notify();
                 }
@@ -2971,8 +2977,16 @@ impl Root {
                 let entrada = colado.or_else(|| typed_char(keystroke));
                 let mut caret = self.caret;
                 if let Some(entrada) = entrada
-                    && let Some(Dialog::NewWorktree { name, .. }) = self.confirm_dialog_mut()
+                    && let Some(Dialog::NewWorktree { name, intocado, .. }) =
+                        self.confirm_dialog_mut()
                 {
+                    // A sugestão é um ponto de partida, não texto a emendar: a primeira tecla a
+                    // troca inteira (senão `refactor-x` vira `refactor-xquiet-otter`).
+                    if *intocado {
+                        *intocado = false;
+                        name.clear();
+                        caret = 0;
+                    }
                     texto::inserir(name, &mut caret, &entrada);
                     cx.notify();
                 }
@@ -5094,7 +5108,9 @@ impl Root {
             Dialog::NewWorktree {
                 name, bases, base, ..
             } => {
-                let message = format!("branch: {name}▏");
+                // O `▏` marca o cursor de verdade: desenhado no fim de tudo, o `←`/`→` mentiria.
+                let (antes, depois) = texto::dividir(name, self.caret);
+                let message = format!("branch: {antes}▏{depois}");
                 let escolhida = bases.get(*base).map_or("HEAD", String::as_str);
 
                 let mut props = DialogProps::new("nova worktree", &message, "Criar");
@@ -5184,6 +5200,7 @@ impl Root {
             name,
             bases,
             base,
+            ..
         }) = self.confirm_dialog()
         else {
             return;
@@ -5739,11 +5756,15 @@ impl Root {
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
         let bases = git_repo::branches(&repo.path).unwrap_or_default();
 
+        // O cursor é um só no app: abrir o campo joga ele para o fim da sugestão, senão digitar
+        // insere no meio do nome que veio pronto.
+        self.caret = usize::MAX;
         self.confirm(Dialog::NewWorktree {
             repository,
             name: core_state::worktree_name(seed),
             bases,
             base: 0,
+            intocado: true,
         });
         cx.notify();
     }
