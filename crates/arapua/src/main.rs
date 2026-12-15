@@ -44,10 +44,16 @@ fn main() {
     if let control::socket::Instancia::Outra(_) = &instancia {
         match std::env::var("ARAPUA_DEEPLINK") {
             Ok(url) => {
-                let _ = control::cli::executar(&[url]);
+                if let control::cli::Saida::Codigo(codigo) = control::cli::executar(&[url])
+                    && codigo != 0
+                {
+                    eprintln!("arapua: não deu para entregar o link à janela aberta");
+                }
             }
             Err(_) => {
-                let _ = control::cli::trazer_instancia_viva();
+                if !control::cli::trazer_instancia_viva() {
+                    eprintln!("arapua: a janela aberta não respondeu");
+                }
             }
         }
         std::process::exit(0);

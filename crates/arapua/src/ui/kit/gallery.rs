@@ -69,7 +69,7 @@ pub fn gallery(palette: &Palette) -> AnyElement {
         ("desabilitada", EstadoDaLinha::Desabilitada),
         ("perigo", EstadoDaLinha::Perigo),
     ] {
-        let linha = Linha::new(format!("kit-linha-{sufixo}"), sufixo)
+        let linha = Linha::new(crate::ui::id_de("kit-linha", sufixo), sufixo)
             .detalhe("Ctrl+Alt+P")
             .icone(IconName::Worktree, palette.text_muted)
             .estado(estado);

@@ -1140,6 +1140,58 @@ fn selected_title(state: &State, pane: PaneId) -> Option<String> {
         .map(|tab| tab.title.clone())
 }
 
+/// Impressão digital de tudo o que a UI desenha a partir do estado.
+///
+/// O `dispatch` compara antes e depois do evento para só pedir um quadro quando algo visível
+/// mudou — inclusive o que não vai para o disco (repositórios, erro, notificações, scripts).
+#[must_use]
+pub fn assinatura_ui(state: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    assinatura(state).hash(&mut hasher);
+
+    for repo in &state.repositories {
+        repo.id.get().hash(&mut hasher);
+        repo.name.hash(&mut hasher);
+        repo.path.hash(&mut hasher);
+        repo.collapsed.hash(&mut hasher);
+        (repo.kind == RepoKind::Git).hash(&mut hasher);
+        for worktree in &repo.worktrees {
+            worktree.id.get().hash(&mut hasher);
+            worktree.name.hash(&mut hasher);
+            worktree.path.hash(&mut hasher);
+            worktree.branch.hash(&mut hasher);
+            worktree.is_main.hash(&mut hasher);
+            worktree.pinned.hash(&mut hasher);
+            worktree.archived.hash(&mut hasher);
+        }
+    }
+
+    state.last_error.hash(&mut hasher);
+
+    for notificacao in state.notificacoes.itens() {
+        notificacao.id.hash(&mut hasher);
+        notificacao.tab.get().hash(&mut hasher);
+        notificacao.worktree.map(WorktreeId::get).hash(&mut hasher);
+        notificacao.agente.hash(&mut hasher);
+        notificacao.titulo.hash(&mut hasher);
+        notificacao.corpo.hash(&mut hasher);
+        notificacao.lida.hash(&mut hasher);
+        notificacao.fonte.nome().hash(&mut hasher);
+    }
+
+    for efetivo in &state.scripts {
+        efetivo.script.id.hash(&mut hasher);
+        efetivo.script.nome.hash(&mut hasher);
+        efetivo.script.tipo.nome().hash(&mut hasher);
+        efetivo.script.comando.hash(&mut hasher);
+        efetivo.escopo.nome().hash(&mut hasher);
+    }
+
+    hasher.finish()
+}
+
 /// Impressão digital do que é persistido: layout ativo, layouts guardados, foco e worktree.
 ///
 /// Serve para saber se o evento mudou algo que vale gravar, sem manter à mão a lista de eventos
@@ -3186,5 +3238,36 @@ mod tests {
             )),
             "o botão de rodar é do repositório da worktree nova"
         );
+    }
+
+    #[test]
+    fn assinatura_ui_muda_com_o_que_aparece_na_tela() {
+        let (mut state, _repository, ids) = com_worktrees();
+        let antes = assinatura_ui(&state);
+
+        // Mudança visível no domínio (branch da worktree): muda a assinatura.
+        update(
+            &mut state,
+            Event::WorktreeBranch {
+                worktree: ids[0],
+                branch: Some("branch-assinatura".to_owned()),
+            },
+        );
+        let depois = assinatura_ui(&state);
+        assert_ne!(depois, antes);
+
+        // Evento repetido com o mesmo valor não muda nada.
+        update(
+            &mut state,
+            Event::WorktreeBranch {
+                worktree: ids[0],
+                branch: Some("branch-assinatura".to_owned()),
+            },
+        );
+        assert_eq!(assinatura_ui(&state), depois);
+
+        // Mudança só de domínio não persistido (erro de integração) também conta.
+        state.last_error = Some("falhou".to_owned());
+        assert_ne!(assinatura_ui(&state), depois);
     }
 }

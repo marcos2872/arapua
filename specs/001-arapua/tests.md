@@ -61,6 +61,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Notificações: retenção por worktree (poda e ilimitado), lido/não lido, mais recente não lida | `notificacoes::tests::{retencao_poda_a_worktree_e_poupa_as_outras, ilimitado_nao_poda, lidas_e_nao_lidas_por_worktree, ultima_nao_lida_e_a_mais_recente}` |
 | Notificações: fechar aba/worktree tira do histórico, intervalo de 3 s do `7501`, texto sanitizado | `notificacoes::tests::{fechar_aba_e_apagar_worktree_tiram_do_historico, osc7501_tem_intervalo_de_tres_segundos, texto_de_fora_e_sanitizado_e_truncado}` |
 | Notificações: entrar na aba (clique, ciclo de abas) marca o que ela notificou como lido | `event::tests::entrar_na_aba_marca_o_que_ela_notificou_como_lido` |
+| Assinatura da UI muda com o que aparece na tela (e não com evento repetido) | `event::tests::assinatura_ui_muda_com_o_que_aparece_na_tela` |
 | Notificações: entrar na superfície marca as dela como lidas (idempotente) | `notificacoes::tests::entrar_na_superficie_marca_as_delas_como_lidas` |
 | Notificações: não lidas por agente na worktree e na aba (sino não acende marca) | `notificacoes::tests::nao_lidas_por_agente_na_worktree_e_na_aba` |
 | Notificações: selecionar a aba reconhece só ela; trocar de aba no teclado reconhece a que entrou na tela (o badge não gruda) | `event::tests::{selecionar_uma_aba_reconhece_so_a_dela, trocar_de_aba_no_teclado_reconhece_a_que_entrou_na_tela}` |
@@ -209,6 +210,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Atalho formatado para a UI (`ctrl-alt-p` → `Ctrl+Alt+P`, setas e PageDown) | `app::tests::label_do_atalho_fica_legivel` |
 | Item de palette desabilitado carrega o motivo e não executa | `app::tests::item_desabilitado_carrega_o_motivo` |
 | Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |
+| Escritor em segundo plano: tarefas em ordem e erro de gravação no canal | `app::gravador::tests::{tarefas_rodam_em_ordem_e_o_drop_espera_a_fila, erro_de_gravacao_chega_pelo_canal}` |
 | Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |

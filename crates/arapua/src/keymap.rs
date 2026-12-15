@@ -269,6 +269,16 @@ impl Shortcuts {
         &self.chords[shortcut.index()]
     }
 
+    /// Impressão digital dos chords: caches de rótulos (palette, dicas) comparam isto.
+    #[must_use]
+    pub fn assinatura(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.chords.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Troca o chord. Recusa chord inválido — `KeyBinding::new` entra em pânico com string
     /// malformada — e chord sem Ctrl/Alt, que roubaria a digitação do terminal.
     pub fn set(&mut self, shortcut: Shortcut, chord: &str) -> bool {

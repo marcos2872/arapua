@@ -5,7 +5,7 @@
 
 use gpui::{
     App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px, rgb,
 };
 
 use crate::theme::{self, Palette};
@@ -17,16 +17,10 @@ use crate::ui::{
     },
 };
 
-/// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
-pub fn sidebar(
-    palette: &Palette,
-    width: f32,
-    mostrar_adicionar: bool,
-    abrindo: bool,
-    on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    sections: impl IntoIterator<Item = impl IntoElement>,
-) -> impl IntoElement {
-    div()
+/// Estilo raiz da sidebar. Usado também pela view em cache do `Root`, que precisa do mesmo
+/// estilo para o layout bater quando reaproveita o quadro anterior.
+pub fn estilo(palette: &Palette, width: f32) -> StyleRefinement {
+    StyleRefinement::default()
         .flex()
         .flex_col()
         .flex_none()
@@ -37,48 +31,60 @@ pub fn sidebar(
         .bg(rgb(palette.surface))
         .border_r_1()
         .border_color(rgb(palette.border))
-        .flex_none()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_1()
-                .pb_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.text_muted))
-                        .child("worktrees"),
+}
+
+/// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
+pub fn sidebar(
+    palette: &Palette,
+    width: f32,
+    mostrar_adicionar: bool,
+    abrindo: bool,
+    on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    sections: impl IntoIterator<Item = impl IntoElement>,
+) -> impl IntoElement {
+    let mut raiz = div();
+    *raiz.style() = estilo(palette, width);
+    raiz.child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px_1()
+            .pb_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child("worktrees"),
+            )
+            .children(mostrar_adicionar.then(|| {
+                crate::ui::kit::icon_button::icon_button_with_hint_loading(
+                    palette,
+                    "sidebar-add-repository",
+                    crate::ui::icon::IconName::Plus,
+                    if abrindo {
+                        "Abrindo seletor de pasta…"
+                    } else {
+                        "Adicionar repositório"
+                    },
+                    abrindo,
+                    on_add,
                 )
-                .children(mostrar_adicionar.then(|| {
-                    crate::ui::kit::icon_button::icon_button_with_hint_loading(
-                        palette,
-                        "sidebar-add-repository",
-                        crate::ui::icon::IconName::Plus,
-                        if abrindo {
-                            "Abrindo seletor de pasta…"
-                        } else {
-                            "Adicionar repositório"
-                        },
-                        abrindo,
-                        on_add,
-                    )
-                })),
-        )
-        .child(
-            div()
-                // Rolável: com muitos projetos a lista passa da altura da janela e cortaria as
-                // últimas linhas.
-                .id(ElementId::Name("sidebar-body".into()))
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .children(sections),
-        )
+            })),
+    )
+    .child(
+        div()
+            // Rolável: com muitos projetos a lista passa da altura da janela e cortaria as
+            // últimas linhas.
+            .id(ElementId::Name("sidebar-body".into()))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .children(sections),
+    )
 }
 
 /// Divisor entre dois projetos.
@@ -101,7 +107,10 @@ pub fn section_header(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
-        .id(ElementId::Name(format!("section-{id}").into()))
+        .id(ElementId::NamedInteger(
+            SharedString::new_static("section"),
+            id,
+        ))
         .group("section-header")
         .flex()
         .flex_row()
@@ -235,7 +244,7 @@ pub fn rows_group(
 /// uma linha só — é o caso da worktree cuja pasta tem o nome da branch.
 pub fn row(
     palette: &Palette,
-    id: impl Into<SharedString>,
+    id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     detail: Option<SharedString>,
     selected: bool,
@@ -249,7 +258,7 @@ pub fn row(
     };
 
     div()
-        .id(ElementId::Name(id.into()))
+        .id(id.into())
         .group("worktree-row")
         .flex()
         .flex_col()

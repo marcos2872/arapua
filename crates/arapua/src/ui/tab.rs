@@ -38,7 +38,10 @@ pub fn tab(
     };
 
     div()
-        .id(ElementId::Name(format!("tab-{key}").into()))
+        .id(ElementId::NamedInteger(
+            SharedString::new_static("tab"),
+            key,
+        ))
         .flex()
         .flex_row()
         .items_center()
@@ -60,7 +63,10 @@ pub fn tab(
         .child(title)
         .child(
             div()
-                .id(ElementId::Name(format!("tab-close-{key}").into()))
+                .id(ElementId::NamedInteger(
+                    SharedString::new_static("tab-close"),
+                    key,
+                ))
                 .flex()
                 .items_center()
                 .justify_center()

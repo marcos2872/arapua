@@ -2,6 +2,49 @@
 
 use super::*;
 
+/// Dicas com atalho dos botões de um painel, montadas uma vez por quadro (não por painel).
+pub(super) struct DicasDoPainel {
+    nova_aba: String,
+    fechar_aba: String,
+    dividir_direita: String,
+    dividir_abaixo: String,
+}
+
+/// Estilo do workspace como filho da linha do `Root` (é o estilo do `AnyView::cached`).
+pub(super) fn estilo_workspace() -> gpui::StyleRefinement {
+    gpui::StyleRefinement::default()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+}
+
+/// Estilo da raiz do próprio workspace: `size_full` porque, quando a view filha é desenhada
+/// como raiz nos `bounds` do cache, `flex_1` não se aplica (não tem pai flex).
+fn estilo_workspace_interno() -> gpui::StyleRefinement {
+    gpui::StyleRefinement::default()
+        .flex()
+        .flex_row()
+        .size_full()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+}
+
+impl DicasDoPainel {
+    fn novas(shortcuts: &keymap::Shortcuts) -> Self {
+        Self {
+            nova_aba: format!("nova aba ({})", shortcuts.chord(Shortcut::NewTab)),
+            fechar_aba: format!("fechar aba ({})", shortcuts.chord(Shortcut::CloseTab)),
+            dividir_direita: format!(
+                "dividir à direita ({})",
+                shortcuts.chord(Shortcut::SplitRight)
+            ),
+            dividir_abaixo: format!("dividir abaixo ({})", shortcuts.chord(Shortcut::SplitDown)),
+        }
+    }
+}
+
 impl Root {
     pub(super) fn status_line(&self) -> SharedString {
         if let Some(error) = &self.state.last_error {
@@ -233,21 +276,7 @@ impl Root {
                 selecao,
                 categoria,
             } => {
-                let itens = self.itens_da_paleta();
-                let visiveis = self.paleta_visiveis(consulta, *categoria);
-                let linhas: Vec<LinhaDaPaleta> = visiveis
-                    .iter()
-                    .take(theme::PALETTE_MAX_ITENS)
-                    .map(|indice| {
-                        let item = &itens[*indice].item;
-                        LinhaDaPaleta {
-                            titulo: item.titulo.clone(),
-                            subtitulo: item.subtitulo.clone(),
-                            atalho: item.atalho.clone(),
-                            habilitada: item.habilitada,
-                        }
-                    })
-                    .collect();
+                let linhas = self.paleta_linhas(consulta, *categoria);
 
                 let weak = cx.weak_entity();
                 Some(
@@ -1235,7 +1264,14 @@ impl Root {
         let sidebar_visivel = self.sidebar_visible && !inspetor_sobreposto;
 
         if sidebar_visivel {
-            row = row.child(self.sidebar_element(cx)).child(
+            let sidebar: AnyElement = if let Some(view) = self.sidebar_view.clone() {
+                AnyView::from(view)
+                    .cached(crate::ui::sidebar::estilo(&palette, self.sidebar_width))
+                    .into_any_element()
+            } else {
+                self.sidebar_element(cx)
+            };
+            row = row.child(sidebar).child(
                 div()
                     .flex_none()
                     .w(px(theme::DIVIDER))
@@ -1252,88 +1288,23 @@ impl Root {
             );
         }
 
-        let layout = self.state.layout.clone();
-        row = row.child(self.layout_element(&layout, cx));
+        let workspace: AnyElement = if let Some(view) = self.workspace_view.clone() {
+            AnyView::from(view)
+                .cached(estilo_workspace())
+                .into_any_element()
+        } else {
+            self.workspace_element(cx)
+        };
+        row = row.child(workspace);
 
-        if let Some(painel) = self.inspector {
-            let linhas: Vec<NotificacaoLinha> = self
-                .state
-                .notificacoes
-                .itens()
-                .iter()
-                .filter(|notificacao| !self.inspector_filtro.so_nao_lidas || !notificacao.lida)
-                .filter(|notificacao| {
-                    !self.inspector_filtro.so_worktree
-                        || notificacao.worktree.is_some()
-                            && notificacao.worktree == self.state.selected_worktree
-                })
-                .map(|notificacao| NotificacaoLinha {
-                    id: notificacao.id,
-                    titulo: notificacao.titulo.clone(),
-                    corpo: notificacao.corpo.clone(),
-                    quando: hora_relativa(notificacao.quando),
-                    lida: notificacao.lida,
-                })
-                .collect();
-
-            let weak = cx.weak_entity();
-            let inspetor = inspector(
-                &palette,
-                self.inspector_width,
-                painel,
-                self.inspector_filtro,
-                &linhas,
-                self.resumo.as_ref(),
-                self.resumo_thread.is_some() && self.resumo_manual,
-                move |action, window, cx| {
-                    weak.update(cx, |root, cx| match action {
-                        InspectorAction::Aba(painel) => root.alternar_inspetor(painel, cx),
-                        InspectorAction::Fechar => {
-                            root.inspector = None;
-                            root.settings.inspector = InspectorPref::Nenhum;
-                            root.salvar_settings();
-                            cx.notify();
-                        }
-                        InspectorAction::SoEsteWorktree(ligado) => {
-                            root.inspector_filtro.so_worktree = ligado;
-                            cx.notify();
-                        }
-                        InspectorAction::SoNaoLidas(ligado) => {
-                            root.inspector_filtro.so_nao_lidas = ligado;
-                            cx.notify();
-                        }
-                        InspectorAction::Abrir(id) => {
-                            root.dispatch(Event::AbrirNotificacao(id), cx)
-                        }
-                        InspectorAction::MarcarLida(id) => {
-                            root.dispatch(Event::MarcarNotificacaoLida(id), cx);
-                        }
-                        InspectorAction::Remover(id) => {
-                            root.dispatch(Event::RemoverNotificacao(id), cx);
-                        }
-                        InspectorAction::MarcarTodas => {
-                            let worktree = root
-                                .inspector_filtro
-                                .so_worktree
-                                .then_some(root.state.selected_worktree)
-                                .flatten();
-                            root.dispatch(Event::MarcarNotificacoesLidas { worktree }, cx);
-                        }
-                        InspectorAction::LimparFiltros => {
-                            root.inspector_filtro = Default::default();
-                            cx.notify();
-                        }
-                        InspectorAction::Atualizar => {
-                            root.resumo_manual = true;
-                            root.resumo_due = Some(Instant::now());
-                            root.carregar_resumo();
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                    let _ = window;
-                },
-            );
+        if self.inspector.is_some() {
+            let inspetor: AnyElement = if let Some(view) = self.inspector_view.clone() {
+                AnyView::from(view)
+                    .cached(crate::ui::inspector::estilo(&palette, self.inspector_width))
+                    .into_any_element()
+            } else {
+                self.inspector_element(cx)
+            };
 
             if inspetor_sobreposto {
                 let largura = self
@@ -1395,8 +1366,135 @@ impl Root {
         row
     }
 
+    /// Desenha o workspace (árvore de splits e painéis) com uma raiz de estilo fixo, repetida
+    /// pela view em cache do `Root`.
+    pub(super) fn workspace_element(&mut self, cx: &Context<Self>) -> AnyElement {
+        let layout = match &self.layout_cache {
+            Some(cache) if **cache == self.state.layout => Rc::clone(cache),
+            _ => {
+                let cache = Rc::new(self.state.layout.clone());
+                self.layout_cache = Some(Rc::clone(&cache));
+                cache
+            }
+        };
+        let dicas = DicasDoPainel::novas(&self.settings.shortcuts);
+        let mut raiz = div();
+        *raiz.style() = estilo_workspace_interno();
+        raiz.child(self.layout_element(&layout, &dicas, cx))
+            .into_any_element()
+    }
+
+    /// Desenha o conteúdo do inspetor (notificações ou resumo do git) com os dados de agora.
+    pub(super) fn inspector_element(&self, cx: &Context<Self>) -> AnyElement {
+        let palette = *self.palette();
+        let Some(painel) = self.inspector else {
+            return div().into_any_element();
+        };
+
+        // Só o painel de notificações usa esta lista; no de Git ela era montada (clonando
+        // título e corpo e formatando a hora) para nada.
+        let linhas: Vec<NotificacaoLinha> = if painel == Painel::Notificacoes {
+            self.state
+                .notificacoes
+                .itens()
+                .iter()
+                .filter(|notificacao| !self.inspector_filtro.so_nao_lidas || !notificacao.lida)
+                .filter(|notificacao| {
+                    !self.inspector_filtro.so_worktree
+                        || notificacao.worktree.is_some()
+                            && notificacao.worktree == self.state.selected_worktree
+                })
+                .map(|notificacao| NotificacaoLinha {
+                    id: notificacao.id,
+                    titulo: notificacao.titulo.clone(),
+                    corpo: notificacao.corpo.clone(),
+                    quando: hora_relativa(notificacao.quando),
+                    lida: notificacao.lida,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let weak = cx.weak_entity();
+        let inspetor = inspector(
+            &palette,
+            self.inspector_width,
+            painel,
+            self.inspector_filtro,
+            &linhas,
+            self.resumo.as_ref(),
+            self.resumo_thread.is_some() && self.resumo_manual,
+            move |action, window, cx| {
+                weak.update(cx, |root, cx| match action {
+                    InspectorAction::Aba(painel) => root.alternar_inspetor(painel, cx),
+                    InspectorAction::Fechar => {
+                        root.inspector = None;
+                        root.settings.inspector = InspectorPref::Nenhum;
+                        root.salvar_settings();
+                        cx.notify();
+                    }
+                    InspectorAction::SoEsteWorktree(ligado) => {
+                        root.inspector_filtro.so_worktree = ligado;
+                        cx.notify();
+                    }
+                    InspectorAction::SoNaoLidas(ligado) => {
+                        root.inspector_filtro.so_nao_lidas = ligado;
+                        cx.notify();
+                    }
+                    InspectorAction::Abrir(id) => root.dispatch(Event::AbrirNotificacao(id), cx),
+                    InspectorAction::MarcarLida(id) => {
+                        root.dispatch(Event::MarcarNotificacaoLida(id), cx);
+                    }
+                    InspectorAction::Remover(id) => {
+                        root.dispatch(Event::RemoverNotificacao(id), cx);
+                    }
+                    InspectorAction::MarcarTodas => {
+                        let worktree = root
+                            .inspector_filtro
+                            .so_worktree
+                            .then_some(root.state.selected_worktree)
+                            .flatten();
+                        root.dispatch(Event::MarcarNotificacoesLidas { worktree }, cx);
+                    }
+                    InspectorAction::LimparFiltros => {
+                        root.inspector_filtro = Default::default();
+                        cx.notify();
+                    }
+                    InspectorAction::Atualizar => {
+                        root.resumo_manual = true;
+                        root.resumo_due = Some(Instant::now());
+                        root.carregar_resumo();
+                        cx.notify();
+                    }
+                })
+                .ok();
+                let _ = window;
+            },
+        );
+
+        inspetor.into_any_element()
+    }
+
     pub(super) fn sidebar_element(&self, cx: &Context<Self>) -> AnyElement {
         let palette = *self.palette();
+
+        // Não lidas em uma passada só por quadro: antes cada linha (e cada marca de agente)
+        // varria o histórico inteiro de notificações.
+        let mut nao_lidas: HashMap<WorktreeId, (usize, HashMap<String, usize>)> = HashMap::new();
+        for notificacao in self.state.notificacoes.itens() {
+            if notificacao.lida {
+                continue;
+            }
+            let Some(worktree) = notificacao.worktree else {
+                continue;
+            };
+            let (total, por_agente) = nao_lidas.entry(worktree).or_default();
+            *total += 1;
+            if let Some(agente) = &notificacao.agente {
+                *por_agente.entry(agente.clone()).or_default() += 1;
+            }
+        }
 
         let mut sections: Vec<AnyElement> = Vec::new();
 
@@ -1430,7 +1528,10 @@ impl Root {
                     .group_hover("section-header", |style| style.visible())
                     .child(icon_button_with_hint(
                         &palette,
-                        gpui::ElementId::Name(format!("section-menu-{}", repo_id.get()).into()),
+                        gpui::ElementId::NamedInteger(
+                            SharedString::new_static("section-menu"),
+                            repo_id.get(),
+                        ),
                         IconName::Ellipsis,
                         "Opções do repositório",
                         cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1448,8 +1549,9 @@ impl Root {
                         .group_hover("section-header", |style| style.visible())
                         .child(icon_button_with_hint_loading(
                             &palette,
-                            gpui::ElementId::Name(
-                                format!("section-new-worktree-{}", repo_id.get()).into(),
+                            gpui::ElementId::NamedInteger(
+                                SharedString::new_static("section-new-worktree"),
+                                repo_id.get(),
                             ),
                             IconName::Plus,
                             if preparando {
@@ -1503,7 +1605,7 @@ impl Root {
                 }
 
                 for worktree in repository.by_bucket(bucket) {
-                    rows.push(self.worktree_row(&palette, repository, worktree, cx));
+                    rows.push(self.worktree_row(&palette, repository, worktree, &nao_lidas, cx));
                 }
             }
 
@@ -1529,12 +1631,15 @@ impl Root {
         palette: &Palette,
         repository: &Repository,
         worktree: &Worktree,
+        nao_lidas_da_worktree: &HashMap<WorktreeId, (usize, HashMap<String, usize>)>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = worktree.id;
         let archived = worktree.archived;
         let selected = self.state.selected_worktree == Some(id);
-        let chave = id.get().to_string();
+        let (total_nao_lidas, nao_lidas_por_agente) = nao_lidas_da_worktree
+            .get(&id)
+            .map_or((0, None), |(total, por_agente)| (*total, Some(por_agente)));
 
         let mut actions: Vec<AnyElement> = Vec::new();
 
@@ -1559,28 +1664,34 @@ impl Root {
             // A marca mostra só a presença; a não lida entra na dica dela e no ponto agregado
             // abaixo. O clique abre o popover da worktree (`02` §2.3).
             for agente in &agentes {
-                let nao_lidas = self.state.notificacoes.nao_lidas_do_agente(id, &agente.id);
+                let nao_lidas = nao_lidas_por_agente
+                    .and_then(|por_agente| por_agente.get(&agente.id).copied())
+                    .unwrap_or(0);
                 actions.push(
-                    agent_badge::marca(palette, chave.clone(), agente, nao_lidas > 0)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.notificacoes_popover =
-                                (this.notificacoes_popover != Some(id)).then_some(id);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
+                    agent_badge::marca(
+                        palette,
+                        agent_badge::id_da_marca("agente-worktree", id.get(), &agente.id),
+                        agente,
+                        nao_lidas > 0,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.notificacoes_popover =
+                            (this.notificacoes_popover != Some(id)).then_some(id);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
                 );
             }
         }
 
         // Ponto agregado de todas as não lidas da worktree, com ou sem agente: é o sinal
         // visível de que algo pede atenção, e também o alvo do popover.
-        let nao_lidas = self.state.notificacoes.nao_lidas(Some(id));
-        if nao_lidas > 0 {
+        if total_nao_lidas > 0 {
             actions.push(
                 notificacoes_ui::ponto(
                     palette,
-                    chave.clone(),
-                    nao_lidas,
+                    gpui::ElementId::NamedInteger(SharedString::new_static("nao-lida"), id.get()),
+                    total_nao_lidas,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.notificacoes_popover =
                             (this.notificacoes_popover != Some(id)).then_some(id);
@@ -1602,7 +1713,7 @@ impl Root {
         actions.push(
             menu.child(icon_button_with_hint(
                 palette,
-                gpui::ElementId::Name(format!("worktree-menu-{chave}").into()),
+                gpui::ElementId::NamedInteger(SharedString::new_static("worktree-menu"), id.get()),
                 IconName::Ellipsis,
                 "Opções da worktree",
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1634,7 +1745,7 @@ impl Root {
 
         sidebar::row(
             palette,
-            format!("worktree-row-{chave}"),
+            gpui::ElementId::NamedInteger(SharedString::new_static("worktree-row"), id.get()),
             titulo,
             detail.map(SharedString::from),
             selected,
@@ -1822,14 +1933,19 @@ impl Root {
     }
 
     /// Desenha a árvore de layout: split vira linha/coluna com as razões, folha vira painel.
-    pub(super) fn layout_element(&mut self, layout: &Layout, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn layout_element(
+        &mut self,
+        layout: &Layout,
+        dicas: &DicasDoPainel,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let palette = *self.palette();
 
         match layout {
-            Layout::Pane(pane) => self.pane_element(pane, cx),
+            Layout::Pane(pane) => self.pane_element(pane, dicas, cx),
             Layout::Split(split) => {
-                let first = self.layout_element(&split.first, cx);
-                let second = self.layout_element(&split.second, cx);
+                let first = self.layout_element(&split.first, dicas, cx);
+                let second = self.layout_element(&split.second, dicas, cx);
                 let ratio = split.ratio.clamp(0.1, 0.9);
 
                 let container = div().flex().flex_1().min_w(px(0.0)).min_h(px(0.0));
@@ -1882,15 +1998,13 @@ impl Root {
         }
     }
 
-    pub(super) fn pane_element(&mut self, pane: &Pane, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn pane_element(
+        &mut self,
+        pane: &Pane,
+        dicas: &DicasDoPainel,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let palette = *self.palette();
-        let shortcuts = &self.settings.shortcuts;
-        let new_tab_hint = format!("nova aba ({})", shortcuts.chord(Shortcut::NewTab));
-        let split_right_hint = format!(
-            "dividir à direita ({})",
-            shortcuts.chord(Shortcut::SplitRight)
-        );
-        let split_down_hint = format!("dividir abaixo ({})", shortcuts.chord(Shortcut::SplitDown));
 
         let focused = self.state.focused == Some(pane.id);
         let pane_id = pane.id;
@@ -1917,7 +2031,11 @@ impl Root {
                                         self.state.notificacoes.nao_lidas_da_aba(id, &agente.id);
                                     agent_badge::marca(
                                         &palette,
-                                        format!("aba-{}", id.get()),
+                                        agent_badge::id_da_marca(
+                                            "agente-aba",
+                                            id.get(),
+                                            &agente.id,
+                                        ),
                                         agente,
                                         nao_lidas > 0,
                                     )
@@ -1941,7 +2059,7 @@ impl Root {
                 &palette,
                 id.get(),
                 titulo,
-                format!("fechar aba ({})", shortcuts.chord(Shortcut::CloseTab)),
+                dicas.fechar_aba.clone(),
                 selecionada,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.dispatch(Event::SelectTab(id), cx);
@@ -1955,27 +2073,36 @@ impl Root {
         let actions = vec![
             icon_button_with_hint(
                 &palette,
-                gpui::ElementId::Name(format!("pane-new-tab-{}", pane_id.get()).into()),
+                gpui::ElementId::NamedInteger(
+                    SharedString::new_static("pane-new-tab"),
+                    pane_id.get(),
+                ),
                 IconName::Plus,
-                new_tab_hint,
+                dicas.nova_aba.clone(),
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::NewTab(pane_id), cx);
                 }),
             ),
             icon_button_with_hint(
                 &palette,
-                gpui::ElementId::Name(format!("pane-split-right-{}", pane_id.get()).into()),
+                gpui::ElementId::NamedInteger(
+                    SharedString::new_static("pane-split-right"),
+                    pane_id.get(),
+                ),
                 IconName::SplitRight,
-                split_right_hint,
+                dicas.dividir_direita.clone(),
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
                 }),
             ),
             icon_button_with_hint(
                 &palette,
-                gpui::ElementId::Name(format!("pane-split-down-{}", pane_id.get()).into()),
+                gpui::ElementId::NamedInteger(
+                    SharedString::new_static("pane-split-down"),
+                    pane_id.get(),
+                ),
                 IconName::SplitDown,
-                split_down_hint,
+                dicas.dividir_abaixo.clone(),
                 cx.listener(move |this, _, _, cx| {
                     this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);
                 }),

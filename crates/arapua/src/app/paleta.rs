@@ -356,26 +356,107 @@ impl Root {
         keymap::label(&self.settings.shortcuts, shortcut)
     }
 
-    /// Índices dos itens visíveis para a consulta, na ordem de exibição.
-    pub(super) fn paleta_visiveis(
+    /// Catálogo e ordem da palette reaproveitados enquanto estado, atalhos, recência, consulta e
+    /// categoria não mudam (a busca fuzzy e a ordenação só rodam quando algum deles muda).
+    fn com_paleta<R>(
         &self,
         consulta: &str,
         categoria: Option<core_state::paleta::Categoria>,
-    ) -> Vec<usize> {
-        let itens = self.itens_da_paleta();
-        core_state::paleta::ordenar(
-            &itens
+        f: impl FnOnce(&[ItemDaPaleta], &[usize]) -> R,
+    ) -> R {
+        let estado = core_state::assinatura_ui(&self.state);
+        let atalhos = self.settings.shortcuts.assinatura();
+        let mut cache = self.paleta_calculada.borrow_mut();
+        let velha = match cache.as_ref() {
+            Some(c) => {
+                c.estado != estado
+                    || c.atalhos != atalhos
+                    || c.recencia != self.recencia
+                    || c.consulta != consulta
+                    || c.categoria != categoria
+            }
+            None => true,
+        };
+        if velha {
+            let itens = self.itens_da_paleta();
+            let visiveis = core_state::paleta::ordenar(
+                &itens
+                    .iter()
+                    .map(|item| item.item.clone())
+                    .collect::<Vec<_>>(),
+                consulta,
+                &self.recencia,
+            )
+            .into_iter()
+            .filter(|indice| {
+                categoria.is_none_or(|categoria| itens[*indice].item.categoria == categoria)
+            })
+            .collect();
+            *cache = Some(PaletaCalculada {
+                estado,
+                atalhos,
+                recencia: self.recencia.clone(),
+                consulta: consulta.to_owned(),
+                categoria,
+                itens,
+                visiveis,
+            });
+        }
+        let calculada = cache.as_ref().expect("cache preenchido acima");
+        f(&calculada.itens, &calculada.visiveis)
+    }
+
+    /// Índices visíveis e quais estão habilitados (o teclado pula os desabilitados).
+    pub(super) fn paleta_visiveis_e_habilitados(
+        &self,
+        consulta: &str,
+        categoria: Option<core_state::paleta::Categoria>,
+    ) -> (Vec<usize>, Vec<bool>) {
+        self.com_paleta(consulta, categoria, |itens, visiveis| {
+            let habilitados = visiveis
                 .iter()
-                .map(|item| item.item.clone())
-                .collect::<Vec<_>>(),
-            consulta,
-            &self.recencia,
-        )
-        .into_iter()
-        .filter(|indice| {
-            categoria.is_none_or(|categoria| itens[*indice].item.categoria == categoria)
+                .map(|indice| itens[*indice].item.habilitada)
+                .collect();
+            (visiveis.to_vec(), habilitados)
         })
-        .collect()
+    }
+
+    /// Linhas prontas para desenhar (até [`theme::PALETTE_MAX_ITENS`]), com cache.
+    pub(super) fn paleta_linhas(
+        &self,
+        consulta: &str,
+        categoria: Option<core_state::paleta::Categoria>,
+    ) -> Vec<LinhaDaPaleta> {
+        self.com_paleta(consulta, categoria, |itens, visiveis| {
+            visiveis
+                .iter()
+                .take(theme::PALETTE_MAX_ITENS)
+                .map(|indice| {
+                    let item = &itens[*indice].item;
+                    LinhaDaPaleta {
+                        titulo: item.titulo.clone(),
+                        subtitulo: item.subtitulo.clone(),
+                        atalho: item.atalho.clone(),
+                        habilitada: item.habilitada,
+                    }
+                })
+                .collect()
+        })
+    }
+
+    /// Item escolhido pelo índice visível.
+    fn paleta_escolhido(
+        &self,
+        consulta: &str,
+        categoria: Option<core_state::paleta::Categoria>,
+        indice_visivel: usize,
+    ) -> Option<ItemDaPaleta> {
+        self.com_paleta(consulta, categoria, |itens, visiveis| {
+            visiveis
+                .get(indice_visivel)
+                .and_then(|indice| itens.get(*indice))
+                .cloned()
+        })
     }
 
     /// Executa o item escolhido na palette.
@@ -389,12 +470,7 @@ impl Root {
             return;
         };
 
-        let visiveis = self.paleta_visiveis(&consulta, categoria);
-        let Some(indice) = visiveis.get(indice_visivel).copied() else {
-            return;
-        };
-        let itens = self.itens_da_paleta();
-        let Some(escolhido) = itens.get(indice).cloned() else {
+        let Some(escolhido) = self.paleta_escolhido(&consulta, categoria, indice_visivel) else {
             return;
         };
         if !escolhido.item.habilitada {

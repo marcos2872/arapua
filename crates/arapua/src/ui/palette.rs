@@ -171,10 +171,16 @@ fn linha_da_palette(
         EstadoDaLinha::Normal
     };
 
-    let mut item = KitLinha::new(format!("palette-linha-{indice}"), linha.titulo.clone())
-        .estado(estado)
-        .detalhe_abaixo()
-        .altura(theme::LIST_ROW_HEIGHT + 8.0);
+    let mut item = KitLinha::new(
+        gpui::ElementId::NamedInteger(
+            gpui::SharedString::new_static("palette-linha"),
+            indice as u64,
+        ),
+        linha.titulo.clone(),
+    )
+    .estado(estado)
+    .detalhe_abaixo()
+    .altura(theme::LIST_ROW_HEIGHT + 8.0);
 
     if let Some(subtitulo) = &linha.subtitulo {
         item = item.detalhe(subtitulo.clone());

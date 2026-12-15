@@ -6,10 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
-    rgb,
-};
+use gpui::{AnyElement, App, ClickEvent, IntoElement, ParentElement, Styled, Window, div, px, rgb};
 
 use crate::{
     theme::{self, Palette},
@@ -121,9 +118,12 @@ fn lista(
         let id_editar = item.id.clone();
         let id_remover = item.id.clone();
 
-        let titulo = Linha::new(item.id.clone(), item.nome.clone())
-            .detalhe(format!("{} · {}", item.tipo, item.id))
-            .detalhe_abaixo();
+        let titulo = Linha::new(
+            crate::ui::id_de("gerenciar-script", &item.id),
+            item.nome.clone(),
+        )
+        .detalhe(format!("{} · {}", item.tipo, item.id))
+        .detalhe_abaixo();
 
         let linha = list::row(&palette, titulo, {
             let editar = editar.clone();
@@ -151,7 +151,7 @@ fn lista(
                         .child(
                             Button::new(
                                 &palette,
-                                ElementId::Name(format!("gerenciar-editar-{}", item.id).into()),
+                                crate::ui::id_de("gerenciar-editar", &item.id),
                                 "editar",
                                 Variante::Ghost,
                             )
@@ -164,7 +164,7 @@ fn lista(
                         .child(
                             Button::new(
                                 &palette,
-                                ElementId::Name(format!("gerenciar-remover-{}", item.id).into()),
+                                crate::ui::id_de("gerenciar-remover", &item.id),
                                 "remover",
                                 Variante::Ghost,
                             )

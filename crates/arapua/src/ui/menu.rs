@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, IntoElement, ParentElement, SharedString, Stateful, Styled,
-    Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Div, ElementId, IntoElement, ParentElement, SharedString,
+    Stateful, Styled, Window, div, px, rgb,
 };
 
 use core_state::script::rotulo_rodar;
@@ -491,7 +491,7 @@ pub fn menu_de_contas(
         if conta.carregando {
             itens.push(item_carregando(
                 &palette,
-                format!("conta-{}", conta.login),
+                crate::ui::id_de("conta", &conta.login),
                 conta.login.clone(),
                 Some("aplicando…".into()),
             ));
@@ -510,7 +510,7 @@ pub fn menu_de_contas(
         itens.push(
             item(
                 &palette,
-                format!("conta-{}", conta.login),
+                crate::ui::id_de("conta", &conta.login),
                 IconName::GitHub,
                 conta.login.clone(),
                 pista,
@@ -641,7 +641,7 @@ pub fn menu_de_scripts(
             itens.push(
                 item(
                     &palette,
-                    format!("script-menu-{}", script.id),
+                    crate::ui::id_de("script-menu", &script.id),
                     IconName::Play,
                     rotulo,
                     rodando.then(|| "rodando".into()),
@@ -726,7 +726,7 @@ fn divider(palette: &Palette) -> Div {
 /// Linha de menu em carregamento: spinner no lugar do ícone, sem clique.
 fn item_carregando(
     palette: &Palette,
-    key: impl Into<gpui::SharedString>,
+    key: impl Into<ElementId>,
     label: impl Into<gpui::SharedString>,
     detalhe: Option<gpui::SharedString>,
 ) -> AnyElement {
@@ -747,7 +747,7 @@ fn item_carregando(
 #[allow(clippy::too_many_arguments)]
 fn item(
     palette: &Palette,
-    key: impl Into<gpui::SharedString>,
+    key: impl Into<ElementId>,
     icon_name: IconName,
     label: impl Into<gpui::SharedString>,
     hint: Option<gpui::SharedString>,

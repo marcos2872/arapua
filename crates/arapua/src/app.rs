@@ -23,15 +23,17 @@ use std::{
 use persistence::{Estado, Gravado, Rotas};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, TitlebarOptions, WeakEntity, Window, WindowAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, div, px, relative, rgb, rgba, size,
+    AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TitlebarOptions, WeakEntity, Window,
+    WindowAppearance, WindowBounds, WindowDecorations, WindowOptions, div, px, relative, rgb, rgba,
+    size,
 };
 
 mod acoes;
 mod controle;
 mod eventos;
+mod gravador;
 mod integracoes;
 mod paleta;
 mod render;
@@ -39,6 +41,7 @@ mod sessao;
 mod superficie;
 mod telas;
 pub(crate) mod texto;
+mod views;
 
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
@@ -176,6 +179,15 @@ pub struct Root {
     path_draft: String,
     /// Largura da janela no último quadro (ancora o card de comandos).
     ui_width: f32,
+    /// Última árvore de layout clonada para o desenho: só refaz o clone quando o layout muda.
+    layout_cache: Option<Rc<Layout>>,
+    /// Cache da palette (catálogo + índices visíveis).
+    paleta_calculada: std::cell::RefCell<Option<PaletaCalculada>>,
+    /// Views filhas (criadas em `criar_views`, depois do `Root` existir): sidebar, workspace e
+    /// inspetor. Ficam em cache no GPUI quando o `Root` não as avisa.
+    sidebar_view: Option<Entity<views::SidebarView>>,
+    workspace_view: Option<Entity<views::WorkspaceView>>,
+    inspector_view: Option<Entity<views::InspectorView>>,
     /// Posição do cursor (byte) no campo de texto com foco. Um só: o foco é de um campo por vez,
     /// e trocar de campo recoloca no fim.
     caret: usize,
@@ -227,6 +239,8 @@ pub struct Root {
     routes_saved: Vec<PathBuf>,
     /// Os descolapsados na última gravação de `routes.json`.
     expanded_saved: Vec<PathBuf>,
+    /// Escritor dos arquivos do app fora da thread de UI (state, config, rotas, recência).
+    gravador: gravador::Gravador,
     /// Sessões que sobreviveram ao fechamento do app, sendo lidas fora da thread de UI.
     sessoes_vivas: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     /// Leitores passivos das abas hibernadas (sessão viva, sem renderizador).
@@ -247,7 +261,7 @@ pub struct Root {
     notificacoes_popover: Option<WorktreeId>,
     /// Última varredura de liveness (o `/proc` não é lido a cada quadro).
     ultima_varredura: Option<Instant>,
-    /// Sweep de boot rodando numa thread.
+    /// Varredura de liveness rodando numa thread (boot e rodadas periódicas).
     varredura: Option<std::sync::mpsc::Receiver<(Vec<u32>, Vec<u32>)>>,
     /// Agentes nesta máquina e o estado de cada integração (tela de Ajustes).
     agentes: Vec<AgentRow>,
@@ -281,6 +295,8 @@ pub struct Root {
     resumo_due: Option<Instant>,
     /// Quando reler as branches do disco.
     branches_due: Option<Instant>,
+    /// Leitura das branches rodando fora da thread de UI.
+    branches_leitura: Option<LeituraDeBranches>,
     /// O seletor de pasta foi pedido fora do render (demo) e precisa da janela.
     pedido_abrir_repositorio: bool,
     /// O seletor de pasta do portal está aberto (ou processando o que devolveu).
@@ -322,6 +338,9 @@ type LeituraDeContas = (
     HashMap<String, crate::github::Sessao>,
 );
 
+/// Mudanças de branch lidas do disco fora da thread de UI.
+type LeituraDeBranches = std::sync::mpsc::Receiver<Vec<(WorktreeId, Option<String>)>>;
+
 /// Formulário de comando aberto dentro do gerenciador.
 #[derive(Debug, Clone)]
 struct FormDoScript {
@@ -361,6 +380,19 @@ struct ItemDaPaleta {
     item: core_state::paleta::Item,
     /// O que o ↵ faz.
     acao: Acao,
+}
+
+/// Cache do catálogo e da ordem da palette: busca e ordenação só rodam quando estado, atalhos,
+/// recência, consulta ou categoria mudam.
+#[derive(Debug)]
+struct PaletaCalculada {
+    estado: u64,
+    atalhos: u64,
+    recencia: core_state::paleta::Recencia,
+    consulta: String,
+    categoria: Option<core_state::paleta::Categoria>,
+    itens: Vec<ItemDaPaleta>,
+    visiveis: Vec<usize>,
 }
 
 /// Ação de um item da palette.
@@ -735,6 +767,11 @@ impl Root {
             cell_font_size: None,
             path_draft: String::new(),
             ui_width: 0.0,
+            layout_cache: None,
+            paleta_calculada: std::cell::RefCell::new(None),
+            sidebar_view: None,
+            workspace_view: None,
+            inspector_view: None,
             caret: usize::MAX,
             manager_draft: settings.file_manager.clone().unwrap_or_default(),
             editing_manager: false,
@@ -760,6 +797,7 @@ impl Root {
             save_requested_at: None,
             routes_saved: Vec::new(),
             expanded_saved: Vec::new(),
+            gravador: gravador::Gravador::novo(),
             sessoes_vivas: None,
             watchers: HashMap::new(),
             tabs_vistas: HashMap::new(),
@@ -791,6 +829,7 @@ impl Root {
             resumo: None,
             resumo_due: Some(Instant::now()),
             branches_due: Some(Instant::now()),
+            branches_leitura: None,
             pedido_abrir_repositorio: false,
             abrindo_repositorio: false,
             trabalhos: Vec::new(),
@@ -1120,6 +1159,7 @@ impl Root {
                         root.save_state_if_due();
                         root.save_sidebar_if_due();
                         root.save_inspector_width_if_due();
+                        root.drenar_erros_de_gravacao(cx);
                         root.apply_pending_sizes();
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
@@ -1135,8 +1175,16 @@ impl Root {
                         root.refresh_branches(cx);
                         let resumo_mudou = root.refresh_inspetor();
                         root.atender_setup_pendente(cx);
-                        if root.pump_terminals(cx) || leu || resumo_mudou {
+                        // Saída de PTY visível: só o workspace muda (sidebar e inspetor seguem
+                        // em cache). Eventos lidos e resumo do git avisam o que cabe.
+                        if root.pump_terminals(cx) {
+                            root.avisar_workspace(cx);
+                        }
+                        if leu {
                             cx.notify();
+                        }
+                        if resumo_mudou {
+                            root.avisar_inspetor(cx);
                         }
                     })
                     .is_ok();
@@ -1167,9 +1215,13 @@ impl Drop for Root {
             return;
         }
 
-        if let Err(erro) = self.snapshot_estado().salvar() {
-            crate::log_warn!("estado não pôde ser gravado ao sair: {erro}");
-        }
+        // Entra na fila do gravador; o `Drop` dele espera o thread terminar antes de sair.
+        let estado = self.snapshot_estado();
+        self.gravador.enviar(move || {
+            if let Err(erro) = estado.salvar() {
+                crate::log_warn!("estado não pôde ser gravado ao sair: {erro}");
+            }
+        });
     }
 }
 
@@ -1229,6 +1281,7 @@ pub fn open(cx: &mut App) {
             let root = cx.new(Root::new);
             root.update(cx, |root, cx| {
                 root.window = Some(handle);
+                root.criar_views(cx);
                 // URL recebida no boot (navegador com o app fechado): só agora existe janela.
                 root.despachar_pendente(cx);
             });
@@ -1250,7 +1303,10 @@ pub fn open(cx: &mut App) {
             root
         },
     )
-    .expect("falha ao abrir a janela principal");
+    .unwrap_or_else(|erro| {
+        eprintln!("arapua: falha ao abrir a janela principal: {erro}");
+        std::process::exit(1);
+    });
 }
 
 /// Converte a área do painel em células, com a métrica medida na fonte do terminal.

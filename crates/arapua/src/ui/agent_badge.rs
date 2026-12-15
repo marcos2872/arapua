@@ -6,8 +6,8 @@
 //! chip continua sendo só a presença. `specs/001-arapua/02-interface-e-aparencia.md` §2.3.
 
 use gpui::{
-    Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div, px, rgb,
+    Div, InteractiveElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, div, px, rgb,
 };
 
 use core_state::agente::{Agente, Presenca};
@@ -45,11 +45,22 @@ pub fn rotulo(presenca: Presenca) -> &'static str {
     }
 }
 
-/// Marca de um agente. `chave` compõe o id do elemento (precisa ser única na tela).
+/// Id estável da marca de um agente dentro de um dono (worktree ou aba), sem `format!` por
+/// quadro: FNV-1a do id do dono e do id do agente sob uma família fixa.
+pub fn id_da_marca(familia: &'static str, dono: u64, agente: &str) -> gpui::ElementId {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in dono.to_le_bytes().iter().chain(agente.as_bytes()) {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    gpui::ElementId::NamedInteger(SharedString::new_static(familia), hash)
+}
+
+/// Marca de um agente. `id` já vem montado (único na tela por [`id_da_marca`]).
 /// `nao_lida` só aparece na dica (a cor é o estado); quem monta a linha liga o clique.
 pub fn marca(
     palette: &Palette,
-    chave: impl Into<SharedString>,
+    id: gpui::ElementId,
     agente: &Agente,
     nao_lida: bool,
 ) -> Stateful<Div> {
@@ -61,7 +72,6 @@ pub fn marca(
         .next()
         .filter(|_| !agente.id.is_empty())
         .map(|letra| SharedString::from(letra.to_uppercase().to_string()));
-    let chave = chave.into();
     let mut dica = format!(
         "{} · {}",
         if agente.id.is_empty() {
@@ -76,9 +86,7 @@ pub fn marca(
     }
 
     let chip = div()
-        .id(ElementId::Name(
-            format!("agente-{chave}-{}", agente.id).into(),
-        ))
+        .id(id)
         .flex()
         .items_center()
         .justify_center()

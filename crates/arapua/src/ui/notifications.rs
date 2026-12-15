@@ -43,11 +43,10 @@ pub struct Item {
 /// Ponto agregado de não lidas: laranja com a contagem quando passa de uma.
 pub fn ponto(
     palette: &Palette,
-    chave: impl Into<SharedString>,
+    id: impl Into<ElementId>,
     nao_lidas: usize,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let chave = chave.into();
     let dica = match nao_lidas {
         1 => "1 notificação não lida".to_owned(),
         total => format!("{total} notificações não lidas"),
@@ -55,7 +54,7 @@ pub fn ponto(
     let texto = (nao_lidas > 1).then(|| SharedString::from(nao_lidas.to_string()));
 
     let mut ponto = div()
-        .id(ElementId::Name(format!("nao-lida-{chave}").into()))
+        .id(id.into())
         .flex()
         .items_center()
         .justify_center()
@@ -146,7 +145,10 @@ pub fn popover(
             .map(|icone| icon(icone, 12.0, rgb(palette.text_muted)).into_any_element());
 
         let mut linha = div()
-            .id(ElementId::Name(format!("notificacao-{id}").into()))
+            .id(ElementId::NamedInteger(
+                SharedString::new_static("notificacao"),
+                id,
+            ))
             .flex()
             .flex_col()
             .gap_1()

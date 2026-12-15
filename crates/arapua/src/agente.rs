@@ -550,10 +550,9 @@ fn no_path(binario: &str, path: Option<&std::ffi::OsStr>) -> bool {
 /// O agente existe nesta máquina: no `PATH` ou no lugar onde ele se instala
 /// (`~/.opencode/bin/opencode` não entra no `PATH` de ninguém).
 fn agente_presente(integracao: &Integracao, home: &Path, path: Option<&std::ffi::OsStr>) -> bool {
-    let (nome, proprios) = integracao
-        .binarios
-        .split_first()
-        .expect("toda integração tem pelo menos o nome do binário");
+    let Some((nome, proprios)) = integracao.binarios.split_first() else {
+        return false;
+    };
 
     no_path(nome, path)
         || proprios
@@ -702,7 +701,11 @@ fn instalar(integracao: &Integracao, script: &Path) -> Result<(), String> {
         Mecanismo::Pasta(arquivos) => {
             // O plugin do OpenCode era um arquivo só (`arapua.ts`): sai, senão carrega duas vezes.
             let antigo = integracao.arquivo.with_extension("ts");
-            let _ = std::fs::remove_file(antigo);
+            if let Err(erro) = std::fs::remove_file(&antigo)
+                && erro.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("{}: {erro}", antigo.display()));
+            }
 
             for (nome, conteudo) in arquivos {
                 let caminho = integracao.arquivo.join(nome);
@@ -724,7 +727,12 @@ fn remover(integracao: &Integracao) -> Result<(), String> {
             Err(erro) => Err(format!("{}: {erro}", integracao.arquivo.display())),
         },
         Mecanismo::Pasta(_) => {
-            let _ = std::fs::remove_file(integracao.arquivo.with_extension("ts"));
+            let antigo = integracao.arquivo.with_extension("ts");
+            if let Err(erro) = std::fs::remove_file(&antigo)
+                && erro.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("{}: {erro}", antigo.display()));
+            }
 
             match std::fs::remove_dir_all(&integracao.arquivo) {
                 Ok(()) => Ok(()),

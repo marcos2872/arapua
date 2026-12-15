@@ -19,7 +19,7 @@ pub mod paleta;
 mod repo;
 pub mod script;
 
-pub use event::{Event, update};
+pub use event::{Event, assinatura_ui, update};
 pub use id::{PaneId, RepoId, TabId, WorktreeId};
 pub use layout::{Axis, Direction, Layout, Pane, Restauracao, Retomada, Split, Tab};
 pub use names::worktree_name;

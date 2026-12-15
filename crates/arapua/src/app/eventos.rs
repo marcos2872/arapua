@@ -66,9 +66,12 @@ impl Root {
                 }]
             }
             Command::SaveRecencia => {
-                if let Err(erro) = persistence::recencia::salvar(&self.recencia) {
-                    crate::log_warn!("recência não foi gravada: {erro}");
-                }
+                let recencia = self.recencia.clone();
+                self.gravador.enviar(move || {
+                    if let Err(erro) = persistence::recencia::salvar(&recencia) {
+                        crate::log_warn!("recência não foi gravada: {erro}");
+                    }
+                });
                 Vec::new()
             }
             Command::RunScript {
@@ -400,13 +403,8 @@ impl Root {
             return;
         };
 
-        let visiveis = self.paleta_visiveis(&consulta, categoria);
-        let itens = self.itens_da_paleta();
-        let habilitado = |indice: usize| {
-            visiveis
-                .get(indice)
-                .is_some_and(|indice| itens[*indice].item.habilitada)
-        };
+        let (visiveis, habilitados) = self.paleta_visiveis_e_habilitados(&consulta, categoria);
+        let habilitado = |indice: usize| habilitados.get(indice).copied().unwrap_or(false);
 
         match keystroke.key.as_str() {
             "escape" => self.close_overlay(cx),
@@ -877,6 +875,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let _ = window;
+        let tinha_overlay = self.overlay.is_some();
         self.overlay = None;
 
         match action {
@@ -886,7 +885,11 @@ impl Root {
             ScriptMenuAction::Gerenciar => {
                 self.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx)
             }
-            ScriptMenuAction::Close => cx.notify(),
+            ScriptMenuAction::Close => {
+                if tinha_overlay {
+                    cx.notify();
+                }
+            }
         }
     }
 

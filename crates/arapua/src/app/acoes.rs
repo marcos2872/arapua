@@ -156,6 +156,16 @@ impl Root {
 
     /// Aplica um evento, executa os comandos de I/O que ele devolve e aplica o resultado.
     pub(super) fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) {
+        // Só pede quadro se algo visível mudou: evento absorvido (worktree já selecionada,
+        // presença repetida) não redesenha a janela inteira.
+        let visivel_antes = core_state::assinatura_ui(&self.state);
+        let trabalhos_antes = self.trabalhos.len();
+        let scripts_antes = self.scripts_por_aba.len();
+        let popover_antes = self.notificacoes_popover;
+        let demo_antes = self.demo_card;
+        let overlay_antes = self.overlay.is_some();
+        let recentes_antes = self.worktrees_recentes.clone();
+
         self.last_activity = Some(std::time::Instant::now());
 
         if let Event::SelectWorktree(id) = event {
@@ -195,7 +205,17 @@ impl Root {
             self.notificacoes_popover = None;
         }
         self.abrir_card_de_demo();
-        cx.notify();
+
+        let mudou = core_state::assinatura_ui(&self.state) != visivel_antes
+            || self.trabalhos.len() != trabalhos_antes
+            || self.scripts_por_aba.len() != scripts_antes
+            || self.notificacoes_popover != popover_antes
+            || self.demo_card != demo_antes
+            || self.overlay.is_some() != overlay_antes
+            || self.worktrees_recentes != recentes_antes;
+        if mudou {
+            cx.notify();
+        }
     }
 
     /// Abre o card de opções da demo (`ARAPUA_UI_DEMO_OVERLAY=linha|repo|card-terminal`) quando o
@@ -385,9 +405,11 @@ impl Root {
             local: caminhos_dos_repositorios(&self.state),
             expanded,
         };
-        if let Err(erro) = rotas.salvar() {
-            crate::log_warn!("repositórios não puderam ser gravados: {erro}");
-        }
+        self.gravador.enviar(move || {
+            if let Err(erro) = rotas.salvar() {
+                crate::log_warn!("repositórios não puderam ser gravados: {erro}");
+            }
+        });
     }
 
     /// Marca o layout como sujo e agenda a gravação (debounce com teto).
@@ -475,10 +497,21 @@ impl Root {
         self.save_due = None;
         self.save_requested_at = None;
 
-        match self.snapshot_estado().salvar() {
+        let estado = self.snapshot_estado();
+        self.gravador.enviar(move || match estado.salvar() {
             Ok(()) => crate::log_debug!("estado gravado"),
             Err(erro) => crate::log_warn!("estado não pôde ser gravado: {erro}"),
+        });
+    }
+
+    /// Leva para a barra de status os erros de gravação que o thread escritor devolveu.
+    pub(super) fn drenar_erros_de_gravacao(&mut self, cx: &mut Context<Self>) {
+        let erros = self.gravador.drenar_erros();
+        if erros.is_empty() {
+            return;
         }
+        self.state.last_error = erros.last().cloned();
+        cx.notify();
     }
 
     /// O que vai para o `state.json` agora: layouts por worktree, foco e a worktree ativa.

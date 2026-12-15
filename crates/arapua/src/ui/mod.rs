@@ -4,6 +4,17 @@
 //! guarda regra de negócio**. Estado e eventos vêm de fora — do `Root` (`crate::app`) hoje, do
 //! store quando ele existir.
 
+/// Id estável (FNV-1a) de um texto dinâmico sob uma família fixa, sem `format!` por quadro.
+#[must_use]
+pub fn id_de(familia: &'static str, texto: &str) -> gpui::ElementId {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in texto.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    gpui::ElementId::NamedInteger(gpui::SharedString::new_static(familia), hash)
+}
+
 pub mod about;
 pub mod agent_badge;
 pub mod box_draw;

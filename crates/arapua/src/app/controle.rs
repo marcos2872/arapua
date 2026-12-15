@@ -566,7 +566,12 @@ impl Root {
         let Some(janela) = self.window else {
             return;
         };
-        let _ = janela.update(cx, |_, janela, _| janela.activate_window());
+        if janela
+            .update(cx, |_, janela, _| janela.activate_window())
+            .is_err()
+        {
+            crate::log_warn!("janela não pôde ser ativada");
+        }
     }
 
     fn abrir_configuracoes(&mut self, secao: Option<&str>, cx: &mut Context<Self>) {

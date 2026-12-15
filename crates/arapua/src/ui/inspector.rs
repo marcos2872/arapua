@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px, rgb,
 };
 
 use crate::{
@@ -110,6 +110,17 @@ pub struct GitResumo {
     pub erro: Option<String>,
 }
 
+/// Estilo raiz do inspetor (compartilhado com a view em cache do `Root`).
+pub fn estilo(palette: &Palette, width: f32) -> StyleRefinement {
+    StyleRefinement::default()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(width))
+        .h_full()
+        .bg(rgb(palette.surface))
+}
+
 /// Desenha o inspetor. Deve ser o último filho de um `flex_row`.
 #[allow(clippy::too_many_arguments)]
 pub fn inspector(
@@ -132,7 +143,13 @@ pub fn inspector(
         chips.push(
             chip::filtro(
                 &palette,
-                ElementId::Name(format!("inspetor-{}", aberto.rotulo()).into()),
+                ElementId::NamedInteger(
+                    SharedString::new_static("inspetor-painel"),
+                    match aberto {
+                        Painel::Notificacoes => 0,
+                        Painel::Git => 1,
+                    },
+                ),
                 aberto.rotulo(),
                 ativo,
                 move |_: &ClickEvent, window, cx| {
@@ -150,41 +167,36 @@ pub fn inspector(
         Painel::Git => git_elemento(&palette, git, git_carregando, on_action.clone()),
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(px(width))
-        .h_full()
-        .bg(rgb(palette.surface))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(theme::SPACE_S))
-                .h(px(theme::TAB_STRIP_HEIGHT))
-                .px(px(theme::SPACE_S))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .children(chips),
-                )
-                .child(
-                    Button::new(&palette, "inspetor-fechar", "×", Variante::Ghost)
-                        .on_click({
-                            let on_action = on_action.clone();
-                            move |_, window, cx| on_action(InspectorAction::Fechar, window, cx)
-                        })
-                        .render(),
-                ),
-        )
-        .child(div().h(px(1.0)).bg(rgb(palette.border)))
-        .child(corpo)
+    let mut raiz = div();
+    *raiz.style() = estilo(&palette, width);
+    raiz.child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(theme::SPACE_S))
+            .h(px(theme::TAB_STRIP_HEIGHT))
+            .px(px(theme::SPACE_S))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .children(chips),
+            )
+            .child(
+                Button::new(&palette, "inspetor-fechar", "×", Variante::Ghost)
+                    .on_click({
+                        let on_action = on_action.clone();
+                        move |_, window, cx| on_action(InspectorAction::Fechar, window, cx)
+                    })
+                    .render(),
+            ),
+    )
+    .child(div().h(px(1.0)).bg(rgb(palette.border)))
+    .child(corpo)
 }
 
 /// Lista de notificações com filtros.
@@ -195,13 +207,15 @@ fn notificacoes_elemento(
     on_action: Rc<impl Fn(InspectorAction, &mut Window, &mut App) + 'static>,
 ) -> AnyElement {
     let mut filtros: Vec<AnyElement> = Vec::new();
-    for (rotulo, ativo, acao) in [
+    for (id, rotulo, ativo, acao) in [
         (
+            "inspetor-filtro-worktree",
             "este worktree",
             filtro.so_worktree,
             InspectorAction::SoEsteWorktree(!filtro.so_worktree),
         ),
         (
+            "inspetor-filtro-nao-lidas",
             "não lidas",
             filtro.so_nao_lidas,
             InspectorAction::SoNaoLidas(!filtro.so_nao_lidas),
@@ -211,7 +225,7 @@ fn notificacoes_elemento(
         filtros.push(
             chip::filtro(
                 palette,
-                ElementId::Name(format!("inspetor-filtro-{rotulo}").into()),
+                ElementId::Name(SharedString::new_static(id)),
                 rotulo,
                 ativo,
                 move |_: &ClickEvent, window, cx| {
@@ -272,7 +286,10 @@ fn notificacoes_elemento(
 
         linhas.push(
             div()
-                .id(ElementId::Name(format!("notificacao-{id}").into()))
+                .id(ElementId::NamedInteger(
+                    SharedString::new_static("inspetor-notificacao"),
+                    id,
+                ))
                 .group("notificacao-linha")
                 .flex()
                 .flex_col()
@@ -337,7 +354,10 @@ fn notificacoes_elemento(
                         .gap(px(theme::SPACE_S))
                         .child(acao_texto(
                             palette,
-                            format!("notificacao-marcar-{id}"),
+                            ElementId::NamedInteger(
+                                SharedString::new_static("notificacao-marcar"),
+                                id,
+                            ),
                             if linha.lida {
                                 "não lida"
                             } else {
@@ -349,7 +369,10 @@ fn notificacoes_elemento(
                         ))
                         .child(acao_texto(
                             palette,
-                            format!("notificacao-remover-{id}"),
+                            ElementId::NamedInteger(
+                                SharedString::new_static("notificacao-remover"),
+                                id,
+                            ),
                             "remover",
                             move |window, cx| {
                                 on_action_remover(InspectorAction::Remover(id), window, cx);
@@ -569,18 +592,13 @@ fn linha_delta(palette: &Palette, rotulo: &str, delta: (u32, u32)) -> AnyElement
 /// Ação em texto pequeno dentro de uma linha.
 fn acao_texto(
     palette: &Palette,
-    id: impl Into<gpui::SharedString>,
+    id: impl Into<ElementId>,
     rotulo: impl Into<gpui::SharedString>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
-    Button::new(
-        &palette,
-        ElementId::Name(id.into()),
-        rotulo,
-        Variante::Ghost,
-    )
-    .size(Tamanho::Sm)
-    .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
-    .render()
+    Button::new(&palette, id, rotulo, Variante::Ghost)
+        .size(Tamanho::Sm)
+        .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx))
+        .render()
 }

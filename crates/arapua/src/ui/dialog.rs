@@ -128,7 +128,7 @@ pub fn opcao(
 
     list::row(
         palette,
-        Linha::new(format!("dialog-opcao-{key}"), label)
+        Linha::new(crate::ui::id_de("dialog-opcao", &key), label)
             .estado(estado)
             .altura(theme::CONTROL_SM)
             .pequena(),

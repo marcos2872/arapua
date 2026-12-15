@@ -35,7 +35,7 @@ pub enum EstadoDaLinha {
 #[derive(Debug, Clone)]
 pub struct Linha {
     /// Id do elemento — único, com o dono embutido quando a linha se repete.
-    pub id: SharedString,
+    pub id: ElementId,
     /// Texto principal.
     pub titulo: SharedString,
     /// Texto secundário (motivo, contagem).
@@ -58,7 +58,7 @@ pub struct Linha {
 
 impl Linha {
     /// Linha normal com título.
-    pub fn new(id: impl Into<SharedString>, titulo: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, titulo: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
             titulo: titulo.into(),
@@ -159,10 +159,13 @@ pub fn row(
     let palette = *palette;
     let cor = cor_do_texto(&palette, linha.estado);
     let cor_secundaria = cor_secundaria(&palette, linha.estado);
-    let spinner_id = ElementId::Name(format!("{}-spinner", linha.id).into());
+    let spinner_id = ElementId::NamedChild(
+        Box::new(linha.id.clone()),
+        SharedString::new_static("spinner"),
+    );
 
     let mut elemento = div()
-        .id(ElementId::Name(linha.id.clone()))
+        .id(linha.id.clone())
         .flex()
         .flex_row()
         .items_center()

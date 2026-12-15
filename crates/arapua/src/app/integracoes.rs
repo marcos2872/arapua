@@ -130,32 +130,56 @@ impl Root {
     /// de título lê o mesmo campo).
     ///
     /// Existe porque a branch é a do disco: o `git checkout` roda no terminal, sem avisar. `.git/HEAD`
-    /// é pequeno e não abre processo — uma vez por segundo custa menos que um quadro.
+    /// é pequeno e não abre processo, mas ler o de todas as worktrees fora da thread de UI evita
+    /// qualquer `fs` no quadro.
     pub(super) fn refresh_branches(&mut self, cx: &mut Context<Self>) {
+        // Colhe o resultado da leitura em thread, se houver.
+        if let Some(leitura) = &self.branches_leitura {
+            match leitura.try_recv() {
+                Ok(mudancas) => {
+                    self.branches_leitura = None;
+                    // Vira `Event` (e não escrita direta) para o `update` continuar sendo o dono do
+                    // domínio; o `dispatch` só pede quadro quando algo mudou de fato.
+                    for (worktree, branch) in mudancas {
+                        self.dispatch(Event::WorktreeBranch { worktree, branch }, cx);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.branches_leitura = None,
+            }
+            return;
+        }
+
         let agora = Instant::now();
         if self.branches_due.is_some_and(|quando| quando > agora) {
             return;
         }
-        self.branches_due = Some(agora + BRANCH_TICK);
 
-        // Vira `Event` (e não escrita direta) para o `update` continuar sendo o dono do domínio, e
-        // só o que mudou: `dispatch` marca atividade, e evento todo segundo mataria o rótulo
-        // `ocioso` e a medição de fps.
-        let mudancas: Vec<(WorktreeId, Option<String>)> = self
+        let alvos: Vec<(WorktreeId, PathBuf, Option<String>)> = self
             .state
             .repositories
             .iter()
             .filter(|repo| repo.kind == RepoKind::Git)
             .flat_map(|repo| repo.worktrees.iter())
-            .filter_map(|worktree| {
-                let branch = git_repo::branch_at(&worktree.path)?;
-                (branch != worktree.branch).then_some((worktree.id, branch))
-            })
+            .map(|worktree| (worktree.id, worktree.path.clone(), worktree.branch.clone()))
             .collect();
-
-        for (worktree, branch) in mudancas {
-            self.dispatch(Event::WorktreeBranch { worktree, branch }, cx);
+        if alvos.is_empty() {
+            return;
         }
+        self.branches_due = Some(agora + BRANCH_TICK);
+
+        let (envio, leitura) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mudancas: Vec<(WorktreeId, Option<String>)> = alvos
+                .into_iter()
+                .filter_map(|(worktree, path, branch)| {
+                    let atual = git_repo::branch_at(&path)?;
+                    (atual != branch).then_some((worktree, atual))
+                })
+                .collect();
+            envio.send(mudancas).ok();
+        });
+        self.branches_leitura = Some(leitura);
     }
 
     /// Tick do inspetor: relê o resumo e grava a recência vencida.
@@ -584,10 +608,13 @@ impl Root {
             .collect()
     }
 
-    /// Salva as preferências (o inspetor aberto, por exemplo).
+    /// Salva as preferências (o inspetor aberto, por exemplo) fora da thread de UI.
     pub(super) fn salvar_settings(&mut self) {
-        if let Err(erro) = self.settings.save() {
-            crate::log_warn!("configuração não foi gravada: {erro}");
-        }
+        let settings = self.settings.clone();
+        self.gravador.enviar(move || {
+            if let Err(erro) = settings.save() {
+                crate::log_warn!("configuração não foi gravada: {erro}");
+            }
+        });
     }
 }

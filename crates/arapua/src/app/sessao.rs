@@ -96,16 +96,19 @@ impl Root {
         }
     }
 
-    /// Grava as preferências; erro vira aviso na barra de status (nunca panic).
+    /// Grava as preferências fora da thread de UI; erro vira aviso na barra de status (nunca panic).
     pub(super) fn save_settings(&mut self) {
-        match self.settings.save() {
+        let settings = self.settings.clone();
+        let erros = self.gravador.envio_erro();
+        self.gravador.enviar(move || match settings.save() {
             Ok(()) => crate::log_info!("configuração salva"),
             Err(error) => {
-                self.state.last_error =
-                    Some(format!("não deu para salvar a configuração: {error}"));
                 crate::log_error!("falha ao salvar a configuração: {error}");
+                erros
+                    .send(format!("não deu para salvar a configuração: {error}"))
+                    .ok();
             }
-        }
+        });
     }
 
     /// Troca a fase da pisca do cursor e pede um quadro quando ela vira.
@@ -115,8 +118,12 @@ impl Root {
 
         if blink_on != self.blink_on {
             self.blink_on = blink_on;
-            // Campo de texto aberto (modal, paleta, Ajustes) também pisca o cursor.
-            if !self.terminals.is_empty() || self.campo_de_texto_aberto() {
+            // Cursor do terminal pisca só no workspace; campo de texto aberto (modal, paleta,
+            // Ajustes) pisca no `Root`.
+            if !self.terminals.is_empty() {
+                self.avisar_workspace(cx);
+            }
+            if self.campo_de_texto_aberto() {
                 cx.notify();
             }
         }
@@ -371,12 +378,16 @@ impl Root {
 
     /// Sweep de liveness: no boot numa thread (FR-030), depois a cada [`LIVENESS_TICK`].
     pub(super) fn varrer_agentes(&mut self, cx: &mut Context<Self>) {
-        // O que a thread do boot devolveu entra aqui, no laço de 8 ms.
-        if let Some(varredura) = &self.varredura
-            && let Ok((vivos, perguntados)) = varredura.try_recv()
-        {
-            self.varredura = None;
-            self.dispatch(Event::AgentesVivos { vivos, perguntados }, cx);
+        // O que a thread devolveu entra aqui, no laço de 8 ms.
+        if let Some(varredura) = &self.varredura {
+            match varredura.try_recv() {
+                Ok((vivos, perguntados)) => {
+                    self.varredura = None;
+                    self.dispatch(Event::AgentesVivos { vivos, perguntados }, cx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.varredura = None,
+            }
             return;
         }
 
@@ -397,26 +408,16 @@ impl Root {
         }
         self.ultima_varredura = Some(agora);
 
-        // No boot o `/proc` é lido fora da thread de UI; o tick seguinte são poucos `stat`.
-        if primeira {
-            let (envio, recepcao) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                // A resposta volta com a pergunta: agente que reportou um pid novo durante a
-                // leitura não pode ser dado como morto (`agente::varrer`).
-                let vivos = vivos_entre(&pids);
-                envio.send((vivos, pids)).ok();
-            });
-            self.varredura = Some(recepcao);
-            return;
-        }
-
-        self.dispatch(
-            Event::AgentesVivos {
-                vivos: vivos_entre(&pids),
-                perguntados: pids,
-            },
-            cx,
-        );
+        // O `stat` de `/proc` sai da thread de UI em qualquer rodada (boot e periódica); o
+        // resultado entra pelo tick de 8 ms.
+        let (envio, recepcao) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // A resposta volta com a pergunta: agente que reportou um pid novo durante a
+            // leitura não pode ser dado como morto (`agente::varrer`).
+            let vivos = vivos_entre(&pids);
+            envio.send((vivos, pids)).ok();
+        });
+        self.varredura = Some(recepcao);
     }
 
     /// Todos os pids de agente conhecidos (ativos e guardados).
