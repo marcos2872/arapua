@@ -22,7 +22,7 @@ use crate::{
         icon::{IconName, icon},
         kit::{
             field::{Campo as CampoDoKit, field as kit_field},
-            icon_button::icon_button,
+            icon_button::icon_button_with_hint,
             segmented as kit_segmented, stepper as kit_stepper,
         },
     },
@@ -261,10 +261,11 @@ pub fn settings_screen(
         .flex_none()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(icon_button(
+        .child(icon_button_with_hint(
             &palette,
             "settings-back",
             IconName::ChevronLeft,
+            "Voltar",
             back,
         ))
         .child(
@@ -1394,7 +1395,7 @@ fn agent_row(
         .child(match IconName::do_agente(nome) {
             Some(icone) => icon(icone, 14.0, rgb(palette.text_muted)).into_any_element(),
             None => div()
-                .size(px(14.0))
+                .size(px(theme::AGENT_BADGE_SIZE))
                 .rounded(px(3.0))
                 .bg(rgb(palette.surface_hover))
                 .into_any_element(),

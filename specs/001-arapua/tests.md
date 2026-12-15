@@ -189,7 +189,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Configuração: ida e volta do JSON, arquivo parcial, lixo, chave desconhecida | `settings::tests::json_ida_e_volta`, `settings::tests::arquivo_parcial_usa_default_no_que_falta`, `settings::tests::lixo_nao_derruba_o_app`, `settings::tests::valor_desconhecido_cai_no_default_da_chave` |
 | `cwd` e `retomada` da aba vêm do `state.json` (o que sobrevive a um reboot) | `estado::tests::cwd_e_retomada_da_aba_vem_do_arquivo` |
 | Caminho com aspas sobrevive; fonte limitada ao intervalo | `settings::tests::caminho_com_aspas_sobrevive`, `settings::tests::fonte_e_limitada_ao_intervalo` |
-| Tema escuro e claro com contraste de texto | `theme::tests::texto_e_fundo_tem_contraste_nas_duas_variantes` |
+| Tema escuro e claro com contraste de texto (WCAG AA nos pares funcionais) | `theme::tests::texto_e_fundo_tem_contraste_nas_duas_variantes` |
+| Texto no rem máximo cabe nos controles de altura fixa | `theme::tests::texto_no_rem_maximo_cabe_nos_controles_fixos` |
 | Sobre: versão e links do repositório | `about::tests::versao_nao_e_vazia`, `about::tests::links_apontam_para_o_repositorio_ou_nao_existem` |
 | Seções de Configurações: rótulo e ordem | `ui::settings::tests::secoes_tem_rotulo_e_ordem_estavel` |
 | Fonte da interface limitada; config antiga sem a chave usa o padrão | `settings::tests::fonte_do_app_e_limitada_ao_intervalo`, `settings::tests::configuracao_antiga_sem_fonte_do_app_usa_o_padrao` |

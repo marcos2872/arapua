@@ -167,10 +167,16 @@ pub fn row(
         .flex_row()
         .items_center()
         .gap(px(theme::SPACE_S))
-        .h(px(linha.altura))
         .px(px(theme::SPACE_S))
         .rounded(px(theme::RADIUS_SM))
         .text_color(rgb(cor));
+
+    // A linha de duas linhas cresce com o texto (app_font_size): altura mínima, não fixa.
+    elemento = if linha.detalhe_abaixo {
+        elemento.min_h(px(linha.altura))
+    } else {
+        elemento.h(px(linha.altura))
+    };
 
     elemento = if linha.pequena {
         elemento.text_xs()

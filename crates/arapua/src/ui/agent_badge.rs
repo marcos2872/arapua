@@ -85,7 +85,7 @@ pub fn marca(
         .size(px(theme::AGENT_BADGE_SIZE))
         .rounded(px(theme::AGENT_BADGE_SIZE / 2.0))
         .bg(cor)
-        .text_size(px(9.0))
+        .text_size(px(theme::MICRO_TEXT))
         .text_color(rgb(palette.background))
         .tooltip(tooltip::hint(dica, *palette));
 

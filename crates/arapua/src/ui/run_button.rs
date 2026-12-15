@@ -101,8 +101,7 @@ pub fn run_button(
     if rodando {
         botao = botao.child(
             div()
-                .w(px(6.0))
-                .h(px(6.0))
+                .size(px(theme::DOT_SIZE))
                 .rounded_full()
                 .bg(rgb(palette.success)),
         );

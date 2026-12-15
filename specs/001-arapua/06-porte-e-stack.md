@@ -55,7 +55,7 @@ fidelidade listadas em `terminal-fidelidade.md` (OSC 8 e IME ainda abertos).
 | Ícones | SF Symbols | SVGs embutidos (`include_bytes!` em `assets.rs`, rasterizados com `resvg` pelo GPUI) + marcas próprias (agentes, GitHub) |
 | Tipografia escalável | Dynamic Type + fator próprio | `font-kit` para as fontes do sistema + fator próprio de 1.0/1.15/1.30 |
 | Cores de sistema | `NSColor` semânticas | `theme::Palette` escura/clara, `sistema` seguindo `WindowAppearance` do GPUI; **nunca** hex fixo fora de `theme.rs` |
-| Acessibilidade | `NSAccessibility` | AT-SPI2 via `accesskit` (o GPUI já expõe nós de acessibilidade) |
+| Acessibilidade | `NSAccessibility` | AT-SPI2 via `accesskit` — **pendente**: o GPUI 0.2.2 não expõe API de acessibilidade (sem `accesskit` na crate), então o app hoje só tem teclado, atalhos e tooltips (`02` §11) |
 | Drag & drop de abas | `NSPasteboard` + `UTType` privado | drag interno do GPUI com payload tipado — não passa pelo clipboard do sistema, então não vaza para outro app |
 | Processos | `Process` | `std::process::Command` (`git`, `zmx`, `gh`), sempre em thread própria quando é I/O que trava |
 | Log | `os.Logger` | fila em memória com teto (`crates/arapua/src/log.rs`), lida pela aba `dev` das Configurações e pelo stderr |

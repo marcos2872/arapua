@@ -64,7 +64,8 @@ pub fn tab(
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(16.0))
+                // Alvo de 24 px (WCAG 2.5.8) com o ícone de 10 px desenhado dentro.
+                .size(px(24.0))
                 .rounded(px(theme::RADIUS_SM))
                 .text_color(rgb(palette.text_muted))
                 .hover(|style| {

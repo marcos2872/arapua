@@ -57,8 +57,11 @@ pub fn filtro(
     let palette = *palette;
     div()
         .id(id)
+        .flex()
+        .items_center()
         .px(px(theme::SPACE_S))
-        .py(px(2.0))
+        // 24 px de altura: alvo mínimo do WCAG 2.5.8.
+        .h(px(theme::CONTROL_SM))
         .rounded(px(theme::RADIUS_SM))
         .text_xs()
         .text_color(rgb(if ativo {

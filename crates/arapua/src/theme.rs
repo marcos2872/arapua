@@ -67,13 +67,14 @@ impl Palette {
         border: 0xDADAE0,
         text: 0x1B1B20,
         text_muted: 0x6A6A75,
-        accent: 0xB87400,
+        // Escurecido o bastante para passar AA (4,5:1) como texto nos três fundos do tema.
+        accent: 0x8F5A00,
         terminal_fg: 0x2A2A31,
         terminal_bg: 0xFBFBFC,
-        terminal_cursor: 0xB87400,
+        terminal_cursor: 0x8F5A00,
         selection_bg: 0xC9D6F2,
         danger: 0xC42A2F,
-        warning: 0x9A6A00,
+        warning: 0x8F6100,
         success: 0x2E7D42,
         info: 0x1E5FBF,
     };
@@ -172,6 +173,12 @@ pub const LIST_ROW_HEIGHT: f32 = 30.0;
 /// Espaço mínimo (dentro de um chip, entre um ícone e o texto).
 pub const SPACE_XS: f32 = 4.0;
 
+/// Texto micro (contagem de notificação, inicial do agente): não escala com o rem.
+pub const MICRO_TEXT: f32 = 9.0;
+
+/// Ponto de estado (presença de agente, status de script), em pixels.
+pub const DOT_SIZE: f32 = 6.0;
+
 /// Espaço grande (padding de cartão, respiro entre blocos).
 pub const SPACE_L: f32 = 16.0;
 
@@ -207,15 +214,70 @@ mod tests {
     }
 
     #[test]
-    fn texto_e_fundo_tem_contraste_nas_duas_variantes() {
-        for palette in [Palette::DARK, Palette::LIGHT] {
-            let canal = |color: u32, shift: u32| ((color >> shift) & 0xff) as i32;
-            let luminosidade = |color: u32| {
-                (299 * canal(color, 16) + 587 * canal(color, 8) + 114 * canal(color, 0)) / 1000
-            };
+    fn texto_no_rem_maximo_cabe_nos_controles_fixos() {
+        // `app_font_size` vai até 20 (rem); `text_sm` é 0,875 rem e a altura de linha padrão do
+        // GPUI fica em torno de 1,2. Os controles têm altura fixa em pixels.
+        let rem = crate::settings::APP_FONT_SIZE_MAX;
+        let linha = 0.875 * rem * 1.2;
+        for altura in [
+            CONTROL_SM,
+            CONTROL_HEIGHT,
+            LIST_ROW_HEIGHT,
+            TAB_STRIP_HEIGHT,
+            STATUS_BAR_HEIGHT,
+            TITLE_BAR_HEIGHT,
+        ] {
+            assert!(
+                linha <= altura,
+                "texto de {linha:.1} px não cabe em {altura} px"
+            );
+        }
+    }
 
-            let diferenca = (luminosidade(palette.text) - luminosidade(palette.background)).abs();
-            assert!(diferenca > 100, "contraste baixo: {palette:?}");
+    #[test]
+    fn texto_e_fundo_tem_contraste_nas_duas_variantes() {
+        // Contraste WCAG: (L1 + 0,05) / (L2 + 0,05), com a luminância relativa.
+        fn luminancia(color: u32) -> f32 {
+            let canal = |shift: u32| {
+                let v = ((color >> shift) & 0xff) as f32 / 255.0;
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * canal(16) + 0.7152 * canal(8) + 0.0722 * canal(0)
+        }
+        fn contraste(a: u32, b: u32) -> f32 {
+            let (a, b) = (luminancia(a), luminancia(b));
+            let (maior, menor) = if a > b { (a, b) } else { (b, a) };
+            (maior + 0.05) / (menor + 0.05)
+        }
+
+        for palette in [Palette::DARK, Palette::LIGHT] {
+            // Texto normal sobre cada fundo do tema.
+            for fundo in [palette.background, palette.surface, palette.surface_hover] {
+                for (nome, cor) in [
+                    ("text", palette.text),
+                    ("text_muted", palette.text_muted),
+                    ("accent", palette.accent),
+                    ("warning", palette.warning),
+                ] {
+                    let razao = contraste(cor, fundo);
+                    assert!(
+                        razao >= 4.5,
+                        "{nome} sobre {fundo:#08X} em {palette:?}: {razao:.2}:1"
+                    );
+                }
+            }
+
+            // Rótulo sobre preenchimento de acento (botão primário/selecionado).
+            let razao = contraste(palette.background, palette.accent);
+            assert!(razao >= 4.5, "rótulo sobre âmbar: {razao:.2}:1");
+
+            // Cursor e grade do terminal.
+            let razao = contraste(palette.terminal_fg, palette.terminal_bg);
+            assert!(razao >= 4.5, "terminal: {razao:.2}:1");
         }
     }
 }

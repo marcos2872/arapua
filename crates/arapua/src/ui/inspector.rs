@@ -294,8 +294,7 @@ fn notificacoes_elemento(
                         .child(
                             div()
                                 .flex_none()
-                                .w(px(6.0))
-                                .h(px(6.0))
+                                .size(px(theme::DOT_SIZE))
                                 .rounded_full()
                                 .bg(rgb(if linha.lida {
                                     palette.border
