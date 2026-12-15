@@ -35,7 +35,7 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 479):
+Testes individualizados (`make test` roda os 487):
 
 ```sh
 cargo test -p control               # socket, protocolo, deeplinks, CLI, política, trava (52)
@@ -44,7 +44,7 @@ cargo test -p git-repo              # worktrees com git real (16)
 cargo test -p persistence           # XDG, leitura tolerante, state.json, routes.json, hooks (60)
 cargo test -p sessions              # zmx, frames do socket, OSC (38)
 cargo test -p terminal              # PTY, grade, paleta, teclado, seleção, scanner (73)
-cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (103)
+cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (106)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.

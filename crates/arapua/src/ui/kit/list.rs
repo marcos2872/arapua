@@ -10,7 +10,10 @@ use gpui::{
 
 use crate::{
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::{IconName, icon},
+        kit::spinner::spinner,
+    },
 };
 
 /// Estado de uma linha.
@@ -41,6 +44,8 @@ pub struct Linha {
     pub atalho: Option<SharedString>,
     /// Ícone à esquerda e a cor dele.
     pub icone: Option<(IconName, u32)>,
+    /// A linha está esperando algo: o ícone vira spinner e o clique não dispara.
+    pub carregando: bool,
     /// Estado.
     pub estado: EstadoDaLinha,
     /// Altura da linha.
@@ -60,6 +65,7 @@ impl Linha {
             detalhe: None,
             atalho: None,
             icone: None,
+            carregando: false,
             estado: EstadoDaLinha::Normal,
             altura: theme::LIST_ROW_HEIGHT,
             pequena: false,
@@ -82,6 +88,12 @@ impl Linha {
     /// Ícone à esquerda.
     pub fn icone(mut self, nome: IconName, cor: u32) -> Self {
         self.icone = Some((nome, cor));
+        self
+    }
+
+    /// Carregando: o ícone vira spinner e o clique não dispara.
+    pub fn carregando(mut self, carregando: bool) -> Self {
+        self.carregando = carregando;
         self
     }
 
@@ -147,6 +159,7 @@ pub fn row(
     let palette = *palette;
     let cor = cor_do_texto(&palette, linha.estado);
     let cor_secundaria = cor_secundaria(&palette, linha.estado);
+    let spinner_id = ElementId::Name(format!("{}-spinner", linha.id).into());
 
     let mut elemento = div()
         .id(ElementId::Name(linha.id.clone()))
@@ -169,7 +182,7 @@ pub fn row(
         elemento = elemento.bg(rgb(fundo));
     }
 
-    if linha.estado != EstadoDaLinha::Desabilitada {
+    if linha.estado != EstadoDaLinha::Desabilitada && !linha.carregando {
         elemento = elemento
             .cursor_pointer()
             .hover(move |style| match linha.estado {
@@ -183,7 +196,13 @@ pub fn row(
         elemento = elemento.cursor_default();
     }
 
-    if let Some((nome, cor_do_icone)) = linha.icone {
+    if linha.carregando {
+        elemento = elemento.child(spinner(
+            spinner_id,
+            theme::ICON_SIZE,
+            rgb(palette.text_muted),
+        ));
+    } else if let Some((nome, cor_do_icone)) = linha.icone {
         elemento = elemento.child(icon(nome, theme::ICON_SIZE, rgb(cor_do_icone)));
     }
 

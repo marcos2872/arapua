@@ -242,12 +242,16 @@ const ARQUIVOS_OPENCODE: [(&str, &str); 2] = [
 /// Extensão do Pi (`~/.pi/agent/extensions`), carregada no boot do agente.
 ///
 /// `agent_settled` é o sinal de "parou de verdade" (o `agent_end` pode ser seguido de retry,
-/// compactação ou mensagem na fila) e vira `done` — `idle` fica para o turno abortado.
-/// `ui_prompt_start` é o momento em que o Pi espera o usuário.
-/// O notify leva o nome do agente no título e a última mensagem útil no corpo — caminho de
-/// arquivo temporário (o Pi anexa clipboard/screenshot como `/tmp/…png`) não vira notificação.
+/// compactação ou mensagem na fila) e vira `done`, ou `error` quando o último turno terminou em
+/// erro; `idle` fica para o turno abortado. `ui_prompt_start`/`ui_prompt_end` marcam a pergunta
+/// (`awaiting_input`) e devolvem para `busy`/`idle` quando o diálogo fecha. Um heartbeat de 5 s
+/// reemite o estado atual (sem notify rico): se o app perder uma transição por fechar, hibernar ou
+/// trocar o leitor passivo, o estado volta a convergir sozinho. O notify leva o nome do agente no
+/// título e a última mensagem útil no corpo — caminho de arquivo temporário (o Pi anexa
+/// clipboard/screenshot como `/tmp/…png`) não vira notificação.
 const EXTENSAO_PI: &str = r#"// arapua-managed-hook — presença de agente para o arapua (`arapua agents remove` apaga).
 const AGENTE = "pi";
+const HEARTBEAT_MS = 5000;
 
 function textoUtil(valor) {
   const texto = String(valor ?? "").trim();
@@ -268,16 +272,17 @@ function retomada(ctx) {
   }
 }
 
-function emitir(evento, corpo, ctx) {
+function emitir(evento, corpo, ctx, notificar) {
   if (!process.env.ARAPUA_SURFACE_ID) return;
 
-  const pid = process.env.ARAPUA_SOCKET_PATH ? ";pid=" + process.pid : "";
   const b64 = (valor) => Buffer.from(String(valor), "utf8").toString("base64");
   const retomar = evento === "session_start" ? retomada(ctx) : "";
+  // O gate acima já garante que estamos na aba local do app; o pid nunca vem de host remoto.
+  const pid = ";pid=" + process.pid;
 
   let texto = "\u001b]3008;start=" + AGENTE + ";event=" + evento + pid + retomar + "\u001b\\";
 
-  if (evento === "done" || evento === "error") {
+  if (notificar) {
     texto +=
       "\u001b]3008;start=" + AGENTE + ";kind=notify;title=" + b64(AGENTE) +
       ";body=" + b64(textoUtil(corpo)) + "\u001b\\";
@@ -309,20 +314,73 @@ function ultimaMensagem(mensagens) {
 
 export default function arapuaPresence(pi) {
   let ultima = "";
+  let erro = "";
+  let estado = "session_start";
+  let relogio = null;
+  let contexto = null;
 
-  pi.on("session_start", (_evento, ctx) => emitir("session_start", "", ctx));
-  pi.on("agent_start", () => emitir("busy"));
+  function enviar(evento, corpo, ctx, notificar) {
+    estado = evento;
+    if (ctx) contexto = ctx;
+    emitir(evento, corpo, ctx || contexto, notificar);
+  }
+
+  function pararRelogio() {
+    if (relogio) {
+      clearInterval(relogio);
+      relogio = null;
+    }
+  }
+
+  pi.on("session_start", (_evento, ctx) => {
+    pararRelogio();
+    ultima = "";
+    erro = "";
+    enviar("session_start", "", ctx, false);
+    // Heartbeat só de presença: o app ignora estado repetido (não notifica nem reacende o badge),
+    // mas volta a convergir se uma transição tiver se perdido fora do stream.
+    relogio = setInterval(() => emitir(estado, "", null, false), HEARTBEAT_MS);
+    if (relogio && typeof relogio.unref === "function") relogio.unref();
+  });
+  pi.on("agent_start", (_evento, ctx) => {
+    erro = "";
+    enviar("busy", "", ctx, false);
+  });
   pi.on("agent_end", (event) => {
     ultima = ultimaMensagem(event && event.messages);
   });
-  pi.on("ui_prompt_start", (event) =>
-    emitir("awaiting_input", (event && event.title) || (event && event.kind)),
-  );
-  pi.on("agent_settled", (event) => {
-    const abortado = event && event.aborted;
-    emitir(abortado ? "idle" : "done", abortado ? "" : ultima);
+  pi.on("message_end", (event) => {
+    const mensagem = event && event.message;
+    if (!mensagem || mensagem.role !== "assistant") return;
+    erro =
+      mensagem.stopReason === "error"
+        ? String(mensagem.errorMessage || "erro").split(/\r?\n/, 1)[0]
+        : "";
   });
-  pi.on("session_shutdown", () => emitir("session_end"));
+  pi.on("compaction_start", (_evento, ctx) => enviar("compacting", "", ctx, false));
+  pi.on("compaction_end", (_evento, ctx) =>
+    enviar(ctx && ctx.isIdle && ctx.isIdle() ? "idle" : "busy", "", ctx, false),
+  );
+  pi.on("ui_prompt_start", (event, ctx) =>
+    enviar(
+      "awaiting_input",
+      (event && event.title) || (event && event.kind) || "",
+      ctx,
+      true,
+    ),
+  );
+  pi.on("ui_prompt_end", (_evento, ctx) =>
+    enviar(ctx && ctx.isIdle && ctx.isIdle() ? "idle" : "busy", "", ctx, false),
+  );
+  pi.on("agent_settled", (event, ctx) => {
+    const abortado = event && event.aborted;
+    const corpo = abortado ? "" : erro || ultima;
+    enviar(abortado ? "idle" : erro ? "error" : "done", corpo, ctx, !abortado);
+  });
+  pi.on("session_shutdown", (_evento, ctx) => {
+    pararRelogio();
+    enviar("session_end", "", ctx, false);
+  });
 }
 "#;
 
@@ -946,9 +1004,16 @@ mod tests {
 
         assert!(SCRIPT.contains("ps -o tty= -p"));
         assert!(EXTENSAO_PI.contains("agent_start"));
+        assert!(EXTENSAO_PI.contains("ui_prompt_start"));
+        assert!(EXTENSAO_PI.contains("ui_prompt_end"));
+        assert!(EXTENSAO_PI.contains("message_end"));
+        assert!(EXTENSAO_PI.contains("compaction_start"));
+        assert!(EXTENSAO_PI.contains("HEARTBEAT_MS"));
+        assert!(EXTENSAO_PI.contains("setInterval"));
 
-        // Fim de turno é `done` (verde); `idle` fica para aborto e ociosidade (cinza).
-        assert!(EXTENSAO_PI.contains("emitir(abortado ? \"idle\" : \"done\""));
+        // Fim de turno é `done` (verde); `error` quando o turno falha e `idle` para aborto.
+        assert!(EXTENSAO_PI.contains("abortado ? \"idle\" : erro ? \"error\" : \"done\""));
+        assert!(EXTENSAO_PI.contains("kind=notify"));
         assert!(PLUGIN_OPENCODE_TUI.contains("session.execution.succeeded\": \"done\""));
 
         // A parte TUI do OpenCode roda na aba e fala pelo stdout, como o Pi; a servidor só existe

@@ -15,6 +15,7 @@ use crate::{
         icon::{IconName, icon},
         kit::chip::{chip, separador},
         kit::icon_button::icon_button_with_hint,
+        kit::spinner::spinner,
         tooltip,
     },
 };
@@ -92,6 +93,8 @@ pub struct GithubChip {
     pub escolhida: bool,
     /// Escolhida, mas o `gh` não devolveu o token: as abas nascem com a conta ativa.
     pub sem_token: bool,
+    /// O `gh` está sendo consultado (contas ou token de uma escolha pendente).
+    pub carregando: bool,
 }
 
 /// Desenha a barra de título.
@@ -205,12 +208,24 @@ fn github_chip(
         (true, false) => palette.text,
         _ => palette.text_muted,
     };
-    let dica = if github.sem_token {
+    let dica = if github.carregando {
+        "lendo contas do gh…"
+    } else if github.sem_token {
         "escolhida, mas o gh não devolveu o token · rode `gh auth login`"
     } else if github.escolhida {
         "conta deste projeto · clique para trocar"
     } else {
         "conta ativa do gh · clique para escolher a do projeto"
+    };
+    let icone: AnyElement = if github.carregando {
+        spinner(
+            gpui::ElementId::Name("title-bar-github-spinner".into()),
+            theme::ICON_SIZE_SM,
+            rgb(cor),
+        )
+        .into_any_element()
+    } else {
+        icon(IconName::GitHub, theme::ICON_SIZE_SM, rgb(cor)).into_any_element()
     };
 
     div()
@@ -226,7 +241,7 @@ fn github_chip(
         .max_w(px(theme::TITLE_CHIP_MAX_WIDTH))
         .cursor_pointer()
         .hover(|estilo| estilo.bg(rgb(palette.surface_hover)))
-        .child(icon(IconName::GitHub, theme::ICON_SIZE_SM, rgb(cor)))
+        .child(icone)
         .child(
             div()
                 .min_w(px(0.))

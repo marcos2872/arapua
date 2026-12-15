@@ -283,6 +283,8 @@ O hook roda **sem terminal controlador** e com stdout capturado pelo agente. Por
 Um clone que apenas imprime o escape em stdout vê o badge nunca acender: o agente
 engole a saída.
 
+No Pi o módulo roda dentro da TUI e tem o stdout da aba, então emite ali (não há hook): `ui_prompt_start`/`ui_prompt_end` cobrem a pergunta, `message_end` + `agent_settled` distinguem `error` de `done`, e um heartbeat de 5 s reemite só a presença atual para o app convergir depois de perda de stream (app fechado, hibernação, reconexão do leitor passivo). O app deduplica estado repetido, então o heartbeat não gera notificação nem reacende badge reconhecido.
+
 ### 4.3 Instalação dos hooks
 
 - Cada agente tem um instalador próprio, que escreve em JSON/arquivo específico do agente

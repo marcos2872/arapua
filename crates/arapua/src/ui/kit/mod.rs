@@ -13,4 +13,5 @@ pub mod list;
 pub mod modal;
 pub mod section;
 pub mod segmented;
+pub mod spinner;
 pub mod stepper;

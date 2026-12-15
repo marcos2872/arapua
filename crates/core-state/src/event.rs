@@ -781,13 +781,18 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 pedindo
             });
 
-            // Presença que pede você também é notificação (FR-031). Ela entra no mesmo carrinho do
-            // `OSC 9`: o notify rico do mesmo evento chega logo atrás e substitui, senão o agente
-            // que manda os dois avisaria duas vezes.
-            if !silenciar && pedindo.flatten().is_some() {
+            // Presença que pede você (ou terminou) também é notificação (FR-031). Ela entra no
+            // mesmo carrinho do `OSC 9`: o notify rico do mesmo evento chega logo atrás e
+            // substitui; se o rico se perder, fica pelo menos o aviso de presença.
+            if !silenciar && let Some(Some(estado)) = pedindo {
+                let texto = match estado {
+                    Presenca::Concluido => "terminou o turno",
+                    Presenca::Erro => "programa com erro",
+                    _ => "aguardando você",
+                };
                 state
                     .notificacoes
-                    .segurar(tab, Some(&id), &id, Fonte::Presenca, agora);
+                    .segurar(tab, Some(&id), texto, Fonte::Presenca, agora);
             }
         }
         Event::StatusDePrograma {
@@ -2940,8 +2945,86 @@ mod tests {
 
         let item = &state.notificacoes.itens()[0];
         assert_eq!(item.agente.as_deref(), Some("pi"));
-        assert_eq!(item.titulo, "pi");
+        assert_eq!(item.titulo, "aguardando você");
         assert_eq!(item.fonte, Fonte::Presenca);
+    }
+
+    #[test]
+    fn presenca_concluida_vira_notificacao_se_o_rico_faltar() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(&mut state, presenca(tab, EventoPresenca::Done, agora));
+        assert!(state.notificacoes.itens().is_empty());
+
+        liberar(&mut state, agora + crate::notificacoes::ESPERA_OSC9);
+
+        let item = &state.notificacoes.itens()[0];
+        assert_eq!(item.agente.as_deref(), Some("pi"));
+        assert_eq!(item.titulo, "terminou o turno");
+        assert_eq!(item.fonte, Fonte::Presenca);
+    }
+
+    #[test]
+    fn repetir_estado_por_heartbeat_nao_notifica_de_novo() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(
+            &mut state,
+            presenca(tab, EventoPresenca::AwaitingInput, agora),
+        );
+        liberar(&mut state, agora + crate::notificacoes::ESPERA_OSC9);
+        let antes = state.notificacoes.itens().len();
+
+        // Heartbeat do Pi reemite o mesmo estado: não pode acender de novo o badge nem
+        // duplicar a notificação.
+        let depois = agora + crate::notificacoes::ESPERA_OSC9 + std::time::Duration::from_secs(5);
+        update(
+            &mut state,
+            Event::PresencaDeAgente {
+                tab,
+                agente: "pi".to_owned(),
+                evento: EventoPresenca::AwaitingInput,
+                pid: Some(99),
+                fim: false,
+                retomar: None,
+                silenciar: false,
+                agora: depois,
+            },
+        );
+        liberar(&mut state, depois + crate::notificacoes::ESPERA_OSC9);
+
+        assert_eq!(state.notificacoes.itens().len(), antes);
+        assert_eq!(
+            state.layout.panes()[0].tabs[0].agents[0].pids,
+            vec![99],
+            "o pid mais recente substitui o histórico"
+        );
+    }
+
+    #[test]
+    fn responder_a_pergunta_volta_para_trabalhando() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let agora = Instant::now();
+
+        update(
+            &mut state,
+            presenca(tab, EventoPresenca::AwaitingInput, agora),
+        );
+        // O usuário entrou na aba para responder: o badge fica reconhecido.
+        update(&mut state, Event::SelectTab(tab));
+        assert!(state.layout.panes()[0].tabs[0].agents[0].reconhecido);
+
+        // `ui_prompt_end` emite `busy` no meio do run: sai do cinza de espera.
+        update(&mut state, presenca(tab, EventoPresenca::Busy, agora));
+        let agente = &state.layout.panes()[0].tabs[0].agents[0];
+        assert_eq!(agente.estado, Presenca::Trabalhando);
+        assert!(!agente.reconhecido);
+        assert_eq!(agente.exibicao(), Presenca::Trabalhando);
     }
 
     #[test]

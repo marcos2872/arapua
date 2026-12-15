@@ -22,6 +22,7 @@ pub fn sidebar(
     palette: &Palette,
     width: f32,
     mostrar_adicionar: bool,
+    abrindo: bool,
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     sections: impl IntoIterator<Item = impl IntoElement>,
 ) -> impl IntoElement {
@@ -52,11 +53,16 @@ pub fn sidebar(
                         .child("worktrees"),
                 )
                 .children(mostrar_adicionar.then(|| {
-                    crate::ui::kit::icon_button::icon_button_with_hint(
+                    crate::ui::kit::icon_button::icon_button_with_hint_loading(
                         palette,
                         "sidebar-add-repository",
                         crate::ui::icon::IconName::Plus,
-                        "Adicionar repositório",
+                        if abrindo {
+                            "Abrindo seletor de pasta…"
+                        } else {
+                            "Adicionar repositório"
+                        },
+                        abrindo,
                         on_add,
                     )
                 })),
@@ -166,6 +172,7 @@ pub fn bucket_label(palette: &Palette, text: impl Into<SharedString>) -> impl In
 /// Estado sem repositórios, com a ação para começar.
 pub fn empty_state(
     palette: &Palette,
+    abrindo: bool,
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -191,10 +198,15 @@ pub fn empty_state(
             Button::new(
                 palette,
                 "sidebar-add-first-repository",
-                "Adicionar repositório",
+                if abrindo {
+                    "Abrindo seletor de pasta…"
+                } else {
+                    "Adicionar repositório"
+                },
                 Variante::Primary,
             )
             .leading(IconName::Plus)
+            .loading(abrindo)
             .on_click(on_add)
             .render(),
         )

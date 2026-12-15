@@ -27,6 +27,10 @@ pub struct DialogProps {
     pub confirmacao: Variante,
     /// Corpo extra (lista de escolha), desenhado entre a mensagem e os botões.
     pub body: Option<AnyElement>,
+    /// A confirmação está executando a ação: o botão vira spinner e cancelar fica bloqueado.
+    pub confirm_loading: bool,
+    /// Erro da última tentativa, mostrado antes dos botões.
+    pub error: Option<SharedString>,
 }
 
 impl DialogProps {
@@ -38,6 +42,8 @@ impl DialogProps {
             confirm_label: confirm_label.to_owned().into(),
             confirmacao: Variante::Primary,
             body: None,
+            confirm_loading: false,
+            error: None,
         }
     }
 }
@@ -63,11 +69,17 @@ pub fn dialog(
                     .child(props.message),
             )
             .children(props.body)
+            .children(
+                props
+                    .error
+                    .map(|erro| div().text_sm().text_color(rgb(palette.danger)).child(erro)),
+            )
             .child(modal::rodape(
                 &palette,
                 None,
                 vec![
                     Button::new(&palette, "dialog-cancel", "Cancelar", Variante::Secondary)
+                        .disabled(props.confirm_loading)
                         .on_click(on_cancel)
                         .render()
                         .into_any_element(),
@@ -77,6 +89,7 @@ pub fn dialog(
                         props.confirm_label,
                         props.confirmacao,
                     )
+                    .loading(props.confirm_loading)
                     .on_click(on_confirm)
                     .render()
                     .into_any_element(),

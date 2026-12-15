@@ -39,6 +39,7 @@ const AGENT_CODEX: &[u8] = include_bytes!("../assets/icons/agent-codex.svg");
 const AGENT_OPENCODE: &[u8] = include_bytes!("../assets/icons/agent-opencode.svg");
 const AGENT_PI: &[u8] = include_bytes!("../assets/icons/agent-pi.svg");
 const GITHUB: &[u8] = include_bytes!("../assets/icons/github.svg");
+const SPINNER: &[u8] = include_bytes!("../assets/icons/spinner.svg");
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -71,6 +72,7 @@ impl AssetSource for Assets {
             "icons/agent-opencode.svg" => AGENT_OPENCODE,
             "icons/agent-pi.svg" => AGENT_PI,
             "icons/github.svg" => GITHUB,
+            "icons/spinner.svg" => SPINNER,
             _ => return Ok(None),
         };
 

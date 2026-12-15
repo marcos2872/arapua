@@ -10,7 +10,10 @@ use gpui::{
 
 use crate::{
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::{IconName, icon},
+        kit::spinner::spinner,
+    },
 };
 
 /// Papel do botão na tela.
@@ -111,6 +114,7 @@ pub struct Button {
     tamanho: Tamanho,
     leading: Option<IconName>,
     desabilitado: bool,
+    carregando: bool,
     on_click: Option<Clique>,
 }
 
@@ -142,6 +146,7 @@ impl Button {
             tamanho: Tamanho::Md,
             leading: None,
             desabilitado: false,
+            carregando: false,
             on_click: None,
         }
     }
@@ -170,11 +175,19 @@ impl Button {
         self
     }
 
+    /// Ação em andamento: mostra o spinner no lugar do ícone e bloqueia o clique (o rótulo fica
+    /// com quem chamou, ex.: `Apagando…`).
+    pub fn loading(mut self, carregando: bool) -> Self {
+        self.carregando = carregando;
+        self
+    }
+
     /// Desenha.
     pub fn render(self) -> Stateful<Div> {
         let palette = self.palette;
         let cores = cores(&palette, self.variante, self.desabilitado);
         let cor = rgb(cores.texto);
+        let spinner_id = ElementId::Name(format!("{}-spinner", self.id).into());
 
         let altura = match self.tamanho {
             Tamanho::Sm => theme::CONTROL_SM,
@@ -204,7 +217,7 @@ impl Button {
             })),
         };
 
-        if self.desabilitado {
+        if self.desabilitado || self.carregando {
             botao = botao.cursor_default();
         } else {
             botao = botao.cursor_pointer().hover(move |style| {
@@ -222,7 +235,9 @@ impl Button {
             }
         }
 
-        if let Some(leading) = self.leading {
+        if self.carregando {
+            botao = botao.child(spinner(spinner_id, theme::ICON_SIZE_SM, cor));
+        } else if let Some(leading) = self.leading {
             botao = botao.child(icon(leading, theme::ICON_SIZE_SM, cor));
         }
 

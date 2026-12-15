@@ -429,6 +429,8 @@ pub struct ContaNoMenu {
     pub ativa: bool,
     /// É a conta fixada neste repositório.
     pub escolhida: bool,
+    /// O token desta conta está sendo lido para aplicá-la.
+    pub carregando: bool,
 }
 
 /// O que o menu da conta do GitHub pede ao app.
@@ -449,6 +451,7 @@ pub fn menu_de_contas(
     top: f32,
     contas: &[ContaNoMenu],
     autor: Option<SharedString>,
+    carregando_lista: bool,
     on_action: impl Fn(ContaAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -457,18 +460,44 @@ pub fn menu_de_contas(
     let mut itens: Vec<AnyElement> = Vec::new();
 
     if contas.is_empty() {
-        itens.push(
-            div()
-                .px(px(theme::SPACE_S))
-                .py(px(theme::SPACE_XS))
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child("nenhuma conta logada no gh")
-                .into_any_element(),
-        );
+        if carregando_lista {
+            itens.push(item_carregando(
+                &palette,
+                "conta-carregando",
+                "lendo contas do gh…",
+                None,
+            ));
+        } else {
+            itens.push(
+                div()
+                    .px(px(theme::SPACE_S))
+                    .py(px(theme::SPACE_XS))
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child("nenhuma conta logada no gh")
+                    .into_any_element(),
+            );
+        }
+    } else if carregando_lista {
+        itens.push(item_carregando(
+            &palette,
+            "conta-carregando",
+            "atualizando contas do gh…",
+            None,
+        ));
     }
 
     for conta in contas {
+        if conta.carregando {
+            itens.push(item_carregando(
+                &palette,
+                format!("conta-{}", conta.login),
+                conta.login.clone(),
+                Some("aplicando…".into()),
+            ));
+            continue;
+        }
+
         let pista: Option<gpui::SharedString> = if conta.escolhida {
             Some("✓".into())
         } else if conta.ativa {
@@ -692,6 +721,23 @@ fn card(
 /// Linha separadora entre grupos de itens.
 fn divider(palette: &Palette) -> Div {
     list::divisor(palette)
+}
+
+/// Linha de menu em carregamento: spinner no lugar do ícone, sem clique.
+fn item_carregando(
+    palette: &Palette,
+    key: impl Into<gpui::SharedString>,
+    label: impl Into<gpui::SharedString>,
+    detalhe: Option<gpui::SharedString>,
+) -> AnyElement {
+    let mut linha = Linha::new(key, label)
+        .estado(EstadoDaLinha::Desabilitada)
+        .carregando(true)
+        .altura(theme::CONTROL_HEIGHT);
+    if let Some(detalhe) = detalhe {
+        linha = linha.detalhe(detalhe);
+    }
+    list::row(palette, linha, |_, _, _| {}).into_any_element()
 }
 
 /// Uma linha do menu: ícone, rótulo e, opcionalmente, um atalho ou marca à direita.

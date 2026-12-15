@@ -446,7 +446,7 @@ Regras (o que existe):
 - UI: SVGs embutidos (`assets/icons/*.svg`, `IconName`), com origem e licença em
   `assets/icons/LEIA-ME.md` — `info`, `cog`, chevrons, `copy`, `clipboard`, `play`, `pin`,
   `archive`, `trash`, `split-*`, `close`, `menu`, `ellipsis`, `external-link`, `worktree`,
-  `branch`, `github`.
+  `branch`, `github`; o spinner de carregamento (`spinner`, giro de 800 ms).
 - Marcas de agente: **quatro** assets (`claude`, `codex`, `opencode`, `pi`); agente sem SVG cai no
   chip com a inicial.
 - Ícone do app: `branding/arapua-icon.svg` (e `arapua-mark.svg`), instalado em
@@ -518,7 +518,22 @@ e de uma vez, e grava em `shortcut.<nome>` no `config.json`.
 Além deles, o terminal aceita `Ctrl+Shift+C`/`Ctrl+Shift+V` (copiar/colar do terminal, fixos e não
 rebindáveis) e `Ctrl+C` copia quando há seleção — sem seleção continua sendo `SIGINT`.
 
-## 10. Acessibilidade
+## 10. Feedback de carregamento
+
+- Botão que dispara I/O lento troca o ícone por um **spinner** (arco girando, `assets/icons/spinner.svg`),
+  bloqueia clique repetido e mostra o verbo no gerúndio (`Apagando…`, `Criando…`, `Abrindo…`,
+  `atualizando…`).
+- I/O lento de git sai da thread de UI: apagar/criar worktree e listar branches rodam em thread e o
+  laço de 8 ms recolhe o resultado (`Root::trabalhos`). O diálogo de confirmação fica aberto até o
+  fim e mostra o erro em vermelho quando o git recusa.
+- Onde aparece: confirmação de apagar worktree; confirmação de nova worktree; `+` de abrir
+  repositório (sidebar e estado vazio) enquanto o portal/`classify` roda; `+` de nova worktree no
+  cabeçalho do repositório enquanto lê as branches; chip e card da conta do GitHub (lendo contas ou
+  aplicando a escolhida); botão `atualizar` do inspetor de git.
+- Ações rápidas/sem espera não ganham spinner: abrir aba, rodar script, instalar/remover agente,
+  gerenciar scripts, marcar notificações e copiar/colar.
+
+## 11. Acessibilidade
 
 O que existe:
 

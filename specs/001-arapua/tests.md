@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (137 testes, `crates/core-state/src/`)
+## core-state (142 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -66,7 +66,9 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Notificações: selecionar a aba reconhece só ela; trocar de aba no teclado reconhece a que entrou na tela (o badge não gruda) | `event::tests::{selecionar_uma_aba_reconhece_so_a_dela, trocar_de_aba_no_teclado_reconhece_a_que_entrou_na_tela}` |
 | Notificações: `7501` na superfície na frente guarda o estado e não acende o badge; estado repetido não reacende o que já foi reconhecido | `event::tests::status_na_superficie_na_frente_nao_acende_o_badge`, `agente::tests::repetir_o_mesmo_estado_nao_reacende_o_badge_reconhecido` |
 | Notificações: presença na superfície na frente guarda o estado, não acende o badge e não notifica | `event::tests::presenca_na_superficie_na_frente_nao_acende_o_badge_nem_notifica` |
-| Notificações: presença que pede você espera o carrinho e o notify rico do mesmo evento substitui | `event::tests::{presenca_que_espera_vira_notificacao_depois_do_carrinho, notify_rico_substitui_a_notificacao_de_presenca}`, `agente::tests::presenca_que_pede_voce_volta_para_notificar` |
+| Notificações: presença que pede você espera o carrinho e o notify rico do mesmo evento substitui | `event::tests::{presenca_que_espera_vira_notificacao_depois_do_carrinho, notify_rico_substitui_a_notificacao_de_presenca, presenca_concluida_vira_notificacao_se_o_rico_faltar}`, `agente::tests::{presenca_que_pede_voce_volta_para_notificar, done_pede_notificacao_de_presenca_quando_muda}` |
+| Notificações: heartbeat (estado repetido) não notifica de novo e o pid novo substitui o antigo | `event::tests::repetir_estado_por_heartbeat_nao_notifica_de_novo`, `agente::tests::pid_novo_substitui_o_anterior` |
+| Responder à pergunta (`ui_prompt_end` → `busy`) tira o badge do cinza reconhecido | `event::tests::responder_a_pergunta_volta_para_trabalhando` |
 | Notificações: dois `OSC 9` seguidos não se perdem; a presença levada pelo carrinho guarda agente e canal | `notificacoes::tests::{duas_mensagens_seguidas_da_mesma_superficie_nao_se_perdem, presenca_segurada_leva_o_agente_e_o_canal}` |
 | Notificações: `OSC 9` segurado de aba que sumiu (worktree/repositório removido) é descartado | `event::tests::notificacao_segurada_de_aba_que_sumiu_e_descartada` |
 | Notificações: fechar aba de outra worktree não apaga o histórico dela; worktree que o git recusou apagar mantém as notificações | `event::tests::{fechar_aba_de_outra_worktree_nao_apaga_a_notificacao, apagar_worktree_que_o_git_recusou_mantem_o_historico}` |
@@ -160,18 +162,19 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 103 testes)
+## arapua (binário, 106 testes)
 
 | Funcionalidade | Teste |
 |---|---|
 | Chaves de agente e notificação ida e volta; retenção inválida cai no padrão e `0` é ilimitado | `settings::tests::{chaves_de_agente_e_notificacao_vao_e_voltem, retencao_invalida_cai_no_padrao_e_zero_e_ilimitado}` |
 | Largura da sidebar ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_da_sidebar_ida_e_volta_e_respeita_os_limites` |
-| Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate, OpenCode escolhe `plugin/`/`plugins/` | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_gate, opencode_usa_o_diretorio_que_existe}` |
+| Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate, OpenCode escolhe `plugin/`/`plugins/`; extensão do Pi cobre `ui_prompt_end`, erro, compaction e heartbeat | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_canal_certo, opencode_usa_o_diretorio_que_existe}` |
 | Instalador: o `Stop` do Claude e do Codex instala `done` (não `idle`) com notify rico | `agente::tests::fim_de_turno_vira_done_nos_hooks` |
 | Cores da marca: cada presença tem a sua cor (ocioso cinza, trabalhando/compactando azul, aguardando amarelo, concluído verde, erro vermelho) | `ui::agent_badge::tests::cor_e_so_o_estado` |
 | Tela de agentes: presença na máquina (só `PATH`) e estado da integração; pasta criada por nós não conta | `agente::tests::situacao_ve_presenca_na_maquina_e_o_que_e_nosso` |
 | Marca de cada agente existe no `AssetSource`; apelido (`claude-code`) cai na mesma marca; agente desconhecido não inventa ícone | `ui::icon::tests::marca_de_cada_agente_tem_asset` |
-| Todo `IconName` tem asset embutido em `assets.rs` (ícone novo sem entrada não desenha nada) | `ui::icon::tests::todo_icone_tem_asset_embutido` |
+| Todo `IconName` tem asset embutido em `assets.rs` (ícone novo sem entrada não desenha nada); o spinner de carregamento tem asset | `ui::icon::tests::todo_icone_tem_asset_embutido`, `ui::kit::spinner::tests::spinner_tem_asset` |
+| Trabalho de I/O em thread só conclui quando o canal entrega o resultado; thread que cai sem resultado vira erro | `app::tests::{trabalho_so_conclui_quando_a_thread_termina, trabalho_que_cai_sem_resultado_vira_erro}` |
 | Todo atalho padrão é um chord válido, sem repetição, com Ctrl e Alt, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::todo_padrao_tem_ctrl_e_alt`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Ciclo de worktrees resolve `Ctrl+Alt+↓` como próxima e `Ctrl+Alt+↑` como anterior, com setas no rótulo | `keymap::tests::ciclo_de_worktrees_tem_chord_proprio` |

@@ -336,8 +336,9 @@ pub fn interpretar_7501(corpo: &str) -> Option<Status> {
 
 /// Aplica um sinal de presença à lista de agentes da superfície.
 ///
-/// Devolve o estado novo quando ele pede você (`aguardando`/`erro`) — o que merece notificação,
-/// como em [`aplicar_status`].
+/// Devolve o estado novo quando ele merece notificação (`concluido`/`aguardando`/`erro`), como em
+/// [`aplicar_status`]. `concluido` entra no carrinho do notify rico: se o rico do mesmo evento
+/// chegar, ele substitui; se não chegar (ou estiver desligado), sobra o aviso de presença.
 pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) -> Option<Presenca> {
     let Sinal::Presenca {
         agente,
@@ -374,10 +375,12 @@ pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) -> Option<Presenca> {
                 }
                 registro.estado = estado;
             }
+            // Um processo por agente em cada aba: o pid novo substitui o antigo. Acumular
+            // históricos mantinha pid morto (que o kernel recicla) prendendo o badge no sweep.
             if let Some(pid) = pid
-                && !registro.pids.contains(pid)
+                && registro.pids.as_slice() != [*pid]
             {
-                registro.pids.push(*pid);
+                registro.pids = vec![*pid];
             }
         }
         None => {
@@ -388,7 +391,12 @@ pub fn aplicar(agentes: &mut Vec<Agente>, sinal: &Sinal) -> Option<Presenca> {
         }
     }
 
-    (mudou && matches!(estado, Presenca::Aguardando | Presenca::Erro)).then_some(estado)
+    (mudou
+        && matches!(
+            estado,
+            Presenca::Concluido | Presenca::Aguardando | Presenca::Erro
+        ))
+    .then_some(estado)
 }
 
 /// Aplica um status de programa (`OSC 7501`) ao registro da superfície.
@@ -992,6 +1000,32 @@ mod tests {
             None,
             "`done` é notificado pelo notify rico"
         );
+    }
+
+    #[test]
+    fn done_pede_notificacao_de_presenca_quando_muda() {
+        let mut agentes = Vec::new();
+
+        assert_eq!(aplicar(&mut agentes, &presenca("busy", None)), None);
+        assert_eq!(
+            aplicar(&mut agentes, &presenca("done", None)),
+            Some(Presenca::Concluido)
+        );
+        assert_eq!(
+            aplicar(&mut agentes, &presenca("done", None)),
+            None,
+            "repetir `done` (heartbeat) não notifica de novo"
+        );
+    }
+
+    #[test]
+    fn pid_novo_substitui_o_anterior() {
+        let mut agentes = Vec::new();
+
+        aplicar(&mut agentes, &presenca("busy", Some(10)));
+        aplicar(&mut agentes, &presenca("busy", Some(20)));
+
+        assert_eq!(agentes[0].pids, vec![20], "só o pid vivo fica no registro");
     }
 
     #[test]

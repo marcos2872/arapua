@@ -52,7 +52,10 @@ use crate::{
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
-        kit::{button::Variante, icon_button::icon_button_with_hint},
+        kit::{
+            button::Variante,
+            icon_button::{icon_button_with_hint, icon_button_with_hint_loading},
+        },
         menu::{
             ContaAction, ContaNoMenu, LinhaAction, MenuAction, RepoAction, ScriptMenuAction,
             ScriptNoMenu, TerminalAction, menu, menu_da_linha, menu_de_contas, menu_de_scripts,
@@ -272,6 +275,10 @@ pub struct Root {
     branches_due: Option<Instant>,
     /// O seletor de pasta foi pedido fora do render (demo) e precisa da janela.
     pedido_abrir_repositorio: bool,
+    /// O seletor de pasta do portal está aberto (ou processando o que devolveu).
+    abrindo_repositorio: bool,
+    /// I/O lento de botões (git) rodando fora da thread de UI; o laço de 8 ms recolhe.
+    trabalhos: Vec<Trabalho>,
     /// O botão `Run` pediu a lista de comandos (o cartão ancora no canto direito da janela).
     pedido_menu_de_scripts: bool,
     /// Worktree recém-criada cujo `setup` ainda não rodou, e o prazo para esperar a lista de
@@ -282,6 +289,9 @@ pub struct Root {
     /// Leitura do resumo do git rodando fora da thread de UI (o `git` leva ~10 ms e o tick é de
     /// 3 s: rodá-lo aqui derrubaria um quadro).
     resumo_thread: Option<std::sync::mpsc::Receiver<GitResumo>>,
+    /// O botão `atualizar` do inspetor pediu a leitura: o spinner só aparece nesse caso, não no
+    /// tick automático de 3 s (senão pisca a cada atualização de fundo).
+    resumo_manual: bool,
     /// Contas do `gh` na máquina, lidas em thread no boot e ao abrir o menu da conta.
     contas_gh: Vec<crate::github::Conta>,
     /// Token e identidade por login: só memória, nunca disco.
@@ -539,7 +549,12 @@ impl std::fmt::Debug for Root {
 #[derive(Debug, Clone)]
 enum Dialog {
     /// Confirmação de apagar worktree.
-    DeleteWorktree { id: WorktreeId, name: String },
+    DeleteWorktree {
+        id: WorktreeId,
+        name: String,
+        /// Erro da última tentativa (o diálogo fica aberto para tentar de novo).
+        erro: Option<String>,
+    },
     /// Confirmação de tirar o repositório do app.
     RemoveRepository {
         id: RepoId,
@@ -556,7 +571,125 @@ enum Dialog {
         base: usize,
         /// `name` ainda é a sugestão: a primeira tecla digitada a troca inteira.
         intocado: bool,
+        /// Erro da última tentativa (o diálogo fica aberto para corrigir o nome).
+        erro: Option<String>,
     },
+}
+
+/// Trabalho de I/O que saiu da thread de UI porque pode demorar (git em worktree grande, branches
+/// de repositório enorme). O resultado chega pelo canal e o laço de 8 ms despacha o evento.
+enum Trabalho {
+    /// `git worktree remove` + `git branch -D`.
+    ApagarWorktree {
+        id: Option<WorktreeId>,
+        nome: String,
+        rx: std::sync::mpsc::Receiver<Result<(), String>>,
+    },
+    /// `git worktree add`.
+    CriarWorktree {
+        repository: RepoId,
+        branch: String,
+        path: PathBuf,
+        rx: std::sync::mpsc::Receiver<Result<(), String>>,
+    },
+    /// `git branch` para abrir o diálogo de worktree nova.
+    ListarBranches {
+        repository: RepoId,
+        rx: std::sync::mpsc::Receiver<Vec<String>>,
+    },
+}
+
+/// O que um [`Trabalho`] devolveu.
+enum TrabalhoConcluido {
+    ApagarWorktree {
+        id: Option<WorktreeId>,
+        nome: String,
+        resultado: Result<(), String>,
+    },
+    CriarWorktree {
+        repository: RepoId,
+        branch: String,
+        path: PathBuf,
+        resultado: Result<(), String>,
+    },
+    ListarBranches {
+        repository: RepoId,
+        bases: Vec<String>,
+    },
+}
+
+/// O que um trabalho de I/O devolveu naquela passada do laço.
+enum Drenagem {
+    /// Ainda rodando: volta para a fila.
+    Pendente(Trabalho),
+    /// Terminou (com resultado ou com a thread caindo): o chamador despacha.
+    Concluido(TrabalhoConcluido),
+}
+
+/// Tenta recolher o resultado de um [`Trabalho`] sem bloquear.
+fn drenar_trabalho(trabalho: Trabalho) -> Drenagem {
+    use std::sync::mpsc::TryRecvError;
+
+    match trabalho {
+        Trabalho::ApagarWorktree { id, nome, rx } => match rx.try_recv() {
+            Ok(resultado) => Drenagem::Concluido(TrabalhoConcluido::ApagarWorktree {
+                id,
+                nome,
+                resultado,
+            }),
+            Err(TryRecvError::Empty) => {
+                Drenagem::Pendente(Trabalho::ApagarWorktree { id, nome, rx })
+            }
+            Err(TryRecvError::Disconnected) => {
+                Drenagem::Concluido(TrabalhoConcluido::ApagarWorktree {
+                    id,
+                    nome,
+                    resultado: Err("a remoção não terminou".to_owned()),
+                })
+            }
+        },
+        Trabalho::CriarWorktree {
+            repository,
+            branch,
+            path,
+            rx,
+        } => match rx.try_recv() {
+            Ok(resultado) => Drenagem::Concluido(TrabalhoConcluido::CriarWorktree {
+                repository,
+                branch,
+                path,
+                resultado,
+            }),
+            Err(TryRecvError::Empty) => Drenagem::Pendente(Trabalho::CriarWorktree {
+                repository,
+                branch,
+                path,
+                rx,
+            }),
+            Err(TryRecvError::Disconnected) => {
+                Drenagem::Concluido(TrabalhoConcluido::CriarWorktree {
+                    repository,
+                    branch,
+                    path,
+                    resultado: Err("a criação não terminou".to_owned()),
+                })
+            }
+        },
+        Trabalho::ListarBranches { repository, rx } => match rx.try_recv() {
+            Ok(bases) => {
+                Drenagem::Concluido(TrabalhoConcluido::ListarBranches { repository, bases })
+            }
+            Err(TryRecvError::Empty) => {
+                Drenagem::Pendente(Trabalho::ListarBranches { repository, rx })
+            }
+            Err(TryRecvError::Disconnected) => {
+                Drenagem::Concluido(TrabalhoConcluido::ListarBranches {
+                    repository,
+                    bases: Vec::new(),
+                })
+            }
+        },
+    }
 }
 
 impl Root {
@@ -651,10 +784,13 @@ impl Root {
             resumo_due: Some(Instant::now()),
             branches_due: Some(Instant::now()),
             pedido_abrir_repositorio: false,
+            abrindo_repositorio: false,
+            trabalhos: Vec::new(),
             pedido_menu_de_scripts: false,
             setup_pendente: None,
             status_sucesso: None,
             resumo_thread: None,
+            resumo_manual: false,
             contas_gh: Vec::new(),
             sessoes_gh: HashMap::new(),
             contas_por_repo: persistence::github::Contas::default(),
@@ -986,11 +1122,12 @@ impl Root {
                         root.liberar_notificacoes(cx);
                         root.varrer_agentes(cx);
                         root.receber_contas_gh(cx);
+                        root.atender_trabalhos(cx);
                         root.refresh_scripts();
                         root.refresh_branches(cx);
-                        root.refresh_inspetor();
+                        let resumo_mudou = root.refresh_inspetor();
                         root.atender_setup_pendente(cx);
-                        if root.pump_terminals(cx) || leu {
+                        if root.pump_terminals(cx) || leu || resumo_mudou {
                             cx.notify();
                         }
                     })
@@ -1586,9 +1723,10 @@ impl Root {
     /// `None` quando a PTY não sobe: a falha vai para a barra de status em vez de derrubar o app.
     fn terminal_for(&mut self, tab: TabId) -> Option<&mut terminal::Terminal> {
         if !self.terminals.contains_key(&tab.get()) {
-            // Acordar: o leitor passivo sai antes do novo cliente, senão os dois disputam o
-            // stream (`05` §2.3, item 8).
-            if self.watchers.remove(&tab.get()).is_some() {
+            // Acordar: o leitor passivo só sai depois de o novo cliente entrar; o `zmx` aceita
+            // mais de um cliente e o que o agente escrever na troca não se perde.
+            let watcher = self.watchers.remove(&tab.get());
+            if watcher.is_some() {
                 crate::log_info!(
                     "aba {} insistiu em ser desenhada: reatando sessão",
                     tab.get()
@@ -1639,8 +1777,12 @@ impl Root {
                         }
                     );
                     self.terminals.insert(tab.get(), terminal);
+                    drop(watcher);
                 }
                 Err(error) => {
+                    if let Some(watcher) = watcher {
+                        self.watchers.insert(tab.get(), watcher);
+                    }
                     self.state.last_error = Some(format!("falha ao abrir o terminal: {error}"));
                     return None;
                 }
@@ -1751,16 +1893,22 @@ impl Root {
             return;
         }
 
-        let Some(terminal) = self.terminals.remove(&tab) else {
+        if !self.terminals.contains_key(&tab) {
             return;
-        };
-        drop(terminal);
+        }
 
-        if let Some(watcher) = sessions::Watcher::abrir(tab) {
-            crate::log_info!("aba {tab} hibernou (sessão viva, sem renderizador)");
-            self.watchers.insert(tab, watcher);
-        } else {
-            crate::log_warn!("aba {tab} hibernou sem sessão para acompanhar");
+        // O leitor passivo entra antes de o renderizador sair: o `zmx` aceita mais de um cliente,
+        // então o que o agente escrever durante a troca ainda é visto.
+        let watcher = sessions::Watcher::abrir(tab);
+        if let Some(terminal) = self.terminals.remove(&tab) {
+            drop(terminal);
+        }
+        match watcher {
+            Some(watcher) => {
+                crate::log_info!("aba {tab} hibernou (sessão viva, sem renderizador)");
+                self.watchers.insert(tab, watcher);
+            }
+            None => crate::log_warn!("aba {tab} hibernou sem sessão para acompanhar"),
         }
 
         cx.notify();
@@ -2023,6 +2171,11 @@ impl Root {
             self.worktrees_recentes.retain(|recente| *recente != id);
             self.worktrees_recentes.insert(0, id);
             self.worktrees_recentes.truncate(WORKTREES_VIVAS);
+        }
+        if matches!(event, Event::Restore(_)) {
+            // Layout restaurado pode trazer pid de processo que já morreu: confere no próximo
+            // tick em vez de esperar os 30 s do sweep periódico.
+            self.ultima_varredura = None;
         }
         let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
@@ -2416,23 +2569,32 @@ impl Root {
                 path,
                 base,
             } => {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).ok();
-                }
-
-                match git_repo::create_worktree(&root, &path, &branch, &base) {
-                    Ok(()) => {
-                        self.status_sucesso = Some((
-                            format!("worktree {branch} criada"),
-                            Instant::now() + Duration::from_secs(4),
-                        ));
-                        vec![Event::ReloadWorktrees]
+                // `git worktree add` dispara hooks e copia/metadata do repo: em worktree grande
+                // passa de um quadro com folga, então sai da thread de UI e o diálogo mostra o
+                // spinner até o resultado voltar pelo laço de 8 ms.
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (root_thread, path_thread) = (root, path.clone());
+                let (branch_thread, base_thread) = (branch.clone(), base);
+                std::thread::spawn(move || {
+                    if let Some(parent) = path_thread.parent() {
+                        std::fs::create_dir_all(parent).ok();
                     }
-                    Err(error) => vec![Event::WorktreeCreateFailed {
-                        repository,
-                        message: error.to_string(),
-                    }],
-                }
+                    let resultado = git_repo::create_worktree(
+                        &root_thread,
+                        &path_thread,
+                        &branch_thread,
+                        &base_thread,
+                    )
+                    .map_err(|error| error.to_string());
+                    tx.send(resultado).ok();
+                });
+                self.trabalhos.push(Trabalho::CriarWorktree {
+                    repository,
+                    branch,
+                    path,
+                    rx,
+                });
+                Vec::new()
             }
             Command::SaveState => {
                 self.request_save();
@@ -2475,20 +2637,24 @@ impl Root {
                 Vec::new()
             }
             Command::RemoveWorktree { root, path, branch } => {
-                match git_repo::remove_worktree(&root, &path, branch.as_deref()) {
-                    Ok(()) => {
-                        let nome = path
-                            .file_name()
-                            .and_then(|nome| nome.to_str())
-                            .unwrap_or("worktree");
-                        self.status_sucesso = Some((
-                            format!("worktree {nome} removida"),
-                            Instant::now() + Duration::from_secs(4),
-                        ));
-                        vec![Event::ReloadWorktrees]
-                    }
-                    Err(error) => vec![Event::WorktreeDeleteFailed(error.to_string())],
-                }
+                // Apagar uma worktree grande (milhares de arquivos) leva segundos: na thread de UI
+                // congelava a janela sem feedback. O trabalho roda fora e o diálogo segue aberto
+                // com o botão em "Apagando…" até o resultado voltar.
+                let id = self.worktree_por_caminho(&path);
+                let nome = path
+                    .file_name()
+                    .and_then(|nome| nome.to_str())
+                    .unwrap_or("worktree")
+                    .to_owned();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let resultado = git_repo::remove_worktree(&root, &path, branch.as_deref())
+                        .map_err(|error| error.to_string());
+                    tx.send(resultado).ok();
+                });
+                self.trabalhos
+                    .push(Trabalho::ApagarWorktree { id, nome, rx });
+                Vec::new()
             }
             Command::LoadWorktrees { repository, path } => {
                 let kind = self
@@ -2837,6 +3003,11 @@ impl Root {
     }
 
     fn overlay_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        // Confirmação rodando: não fecha com Esc, não redigita e não dispara de novo.
+        if self.dialogo_em_andamento() {
+            return;
+        }
+
         if matches!(self.overlay, Some(Overlay::Paleta { .. })) {
             self.paleta_key(keystroke, cx);
             return;
@@ -2947,17 +3118,26 @@ impl Root {
             // Seta cima/baixo troca a base da worktree nova (o nome da branch vem do teclado).
             "up" | "down" => {
                 let passo = if keystroke.key == "up" { -1 } else { 1 };
-                if let Some(Dialog::NewWorktree { bases, base, .. }) = self.confirm_dialog_mut()
+                if let Some(Dialog::NewWorktree {
+                    bases, base, erro, ..
+                }) = self.confirm_dialog_mut()
                     && !bases.is_empty()
                 {
                     *base = (*base as i64 + passo).rem_euclid(bases.len() as i64) as usize;
+                    *erro = None;
                     cx.notify();
                 }
             }
             "left" | "right" | "home" | "end" | "backspace" => {
                 let mut caret = self.caret;
-                if let Some(Dialog::NewWorktree { name, intocado, .. }) = self.confirm_dialog_mut()
+                if let Some(Dialog::NewWorktree {
+                    name,
+                    intocado,
+                    erro,
+                    ..
+                }) = self.confirm_dialog_mut()
                 {
+                    *erro = None;
                     match keystroke.key.as_str() {
                         "left" => texto::recuar(name, &mut caret),
                         "right" => texto::avancar(name, &mut caret),
@@ -2977,9 +3157,14 @@ impl Root {
                 let entrada = colado.or_else(|| typed_char(keystroke));
                 let mut caret = self.caret;
                 if let Some(entrada) = entrada
-                    && let Some(Dialog::NewWorktree { name, intocado, .. }) =
-                        self.confirm_dialog_mut()
+                    && let Some(Dialog::NewWorktree {
+                        name,
+                        intocado,
+                        erro,
+                        ..
+                    }) = self.confirm_dialog_mut()
                 {
+                    *erro = None;
                     // A sugestão é um ponto de partida, não texto a emendar: a primeira tecla a
                     // troca inteira (senão `refactor-x` vira `refactor-xquiet-otter`).
                     if *intocado {
@@ -4159,18 +4344,24 @@ impl Root {
         self.resumo_thread = Some(rx);
     }
 
-    /// Recolhe o resumo que a thread terminou de ler.
-    fn receber_resumo(&mut self) {
+    /// Recolhe o resumo que a thread terminou de ler. `true` quando o estado mudou.
+    fn receber_resumo(&mut self) -> bool {
         let Some(rx) = &self.resumo_thread else {
-            return;
+            return false;
         };
         match rx.try_recv() {
             Ok(resumo) => {
                 self.resumo_thread = None;
+                self.resumo_manual = false;
                 self.resumo = Some(resumo);
+                true
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.resumo_thread = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.resumo_thread = None;
+                self.resumo_manual = false;
+                true
+            }
         }
     }
 
@@ -4207,13 +4398,19 @@ impl Root {
     }
 
     /// Tick do inspetor: relê o resumo e grava a recência vencida.
-    fn refresh_inspetor(&mut self) {
+    ///
+    /// Devolve `true` quando o resumo (ou o carregamento dele) mudou, para o laço pedir um
+    /// redesenho: é o que faz o spinner de "atualizando…" sair sozinho quando a thread termina.
+    fn refresh_inspetor(&mut self) -> bool {
         let agora = Instant::now();
-        self.receber_resumo();
+        let recebeu = self.receber_resumo();
+        let mut carregou = false;
         if self.resumo_due.is_some_and(|quando| quando <= agora)
             && self.inspector == Some(Painel::Git)
         {
+            let antes = self.resumo_thread.is_some();
             self.carregar_resumo();
+            carregou = self.resumo_thread.is_some() && !antes;
             self.resumo_due = Some(agora + RESUMO_TICK);
         }
 
@@ -4221,6 +4418,8 @@ impl Root {
             self.recencia_due = None;
             self.run(Command::SaveRecencia);
         }
+
+        recebeu || carregou
     }
 
     /// Repositório da worktree selecionada.
@@ -4273,6 +4472,7 @@ impl Root {
         let raiz = self.raiz_do_repo_selecionado()?;
         self.git_em_foco()?;
 
+        let carregando = self.contas_thread.is_some() || self.escolha_pendente.is_some();
         match self.contas_por_repo.login(&raiz) {
             Some(login) => Some(GithubChip {
                 login: login.to_owned().into(),
@@ -4280,6 +4480,7 @@ impl Root {
                 // A leitura pendente também não tem token: avisar aí mandaria rodar
                 // `gh auth login` para quem já está logado.
                 sem_token: self.contas_thread.is_none() && !self.sessoes_gh.contains_key(login),
+                carregando,
             }),
             None => self
                 .contas_gh
@@ -4289,6 +4490,7 @@ impl Root {
                     login: conta.login.clone().into(),
                     escolhida: false,
                     sem_token: false,
+                    carregando,
                 }),
         }
     }
@@ -4353,11 +4555,13 @@ impl Root {
                 self.contas_thread = None;
                 self.escolha_pendente = None;
                 crate::log_warn!("contas do gh indisponíveis: {erro}");
+                cx.notify();
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.contas_thread = None;
                 self.escolha_pendente = None;
+                cx.notify();
             }
         }
     }
@@ -4445,6 +4649,157 @@ impl Root {
         }
 
         cx.notify();
+    }
+
+    /// Há uma remoção de worktree rodando fora da thread de UI?
+    fn apagando_worktree(&self, id: WorktreeId) -> bool {
+        self.trabalhos.iter().any(|trabalho| {
+            matches!(trabalho, Trabalho::ApagarWorktree { id: Some(alvo), .. } if *alvo == id)
+        })
+    }
+
+    /// Há uma criação de worktree rodando fora da thread de UI?
+    fn criando_worktree(&self, repository: RepoId) -> bool {
+        self.trabalhos.iter().any(|trabalho| {
+            matches!(trabalho, Trabalho::CriarWorktree { repository: alvo, .. } if *alvo == repository)
+        })
+    }
+
+    /// As branches deste repositório estão sendo lidas para abrir o diálogo de worktree nova?
+    fn preparando_worktree(&self, repository: RepoId) -> bool {
+        self.trabalhos.iter().any(|trabalho| {
+            matches!(trabalho, Trabalho::ListarBranches { repository: alvo, .. } if *alvo == repository)
+        })
+    }
+
+    /// O diálogo aberto está executando a ação confirmada (não fecha nem redigita).
+    fn dialogo_em_andamento(&self) -> bool {
+        match &self.overlay {
+            Some(Overlay::Confirm(Dialog::DeleteWorktree { id, .. })) => {
+                self.apagando_worktree(*id)
+            }
+            Some(Overlay::Confirm(Dialog::NewWorktree { repository, .. })) => {
+                self.criando_worktree(*repository)
+            }
+            _ => false,
+        }
+    }
+
+    /// Recolhe o que as threads de git terminaram e despacha o resultado na thread de UI.
+    fn atender_trabalhos(&mut self, cx: &mut Context<Self>) {
+        let mut restantes = Vec::new();
+        let mut concluidos = Vec::new();
+
+        for trabalho in self.trabalhos.drain(..) {
+            match drenar_trabalho(trabalho) {
+                Drenagem::Pendente(trabalho) => restantes.push(trabalho),
+                Drenagem::Concluido(concluido) => concluidos.push(concluido),
+            }
+        }
+
+        self.trabalhos = restantes;
+        for concluido in concluidos {
+            self.concluir_trabalho(concluido, cx);
+        }
+    }
+
+    fn concluir_trabalho(&mut self, concluido: TrabalhoConcluido, cx: &mut Context<Self>) {
+        match concluido {
+            TrabalhoConcluido::ApagarWorktree {
+                id,
+                nome,
+                resultado,
+            } => match resultado {
+                Ok(()) => {
+                    self.status_sucesso = Some((
+                        format!("worktree {nome} removida"),
+                        Instant::now() + Duration::from_secs(4),
+                    ));
+                    if let Some(Overlay::Confirm(Dialog::DeleteWorktree { id: alvo, .. })) =
+                        &self.overlay
+                        && Some(*alvo) == id
+                    {
+                        self.overlay = None;
+                    }
+                    self.dispatch(Event::ReloadWorktrees, cx);
+                }
+                Err(mensagem) => {
+                    if let Some(Overlay::Confirm(Dialog::DeleteWorktree { id: alvo, erro, .. })) =
+                        &mut self.overlay
+                        && Some(*alvo) == id
+                    {
+                        *erro = Some(mensagem.clone());
+                    }
+                    self.dispatch(Event::WorktreeDeleteFailed(mensagem), cx);
+                }
+            },
+            TrabalhoConcluido::CriarWorktree {
+                repository,
+                branch,
+                path,
+                resultado,
+            } => match resultado {
+                Ok(()) => {
+                    self.status_sucesso = Some((
+                        format!("worktree {branch} criada"),
+                        Instant::now() + Duration::from_secs(4),
+                    ));
+                    if let Some(Overlay::Confirm(Dialog::NewWorktree {
+                        repository: alvo, ..
+                    })) = &self.overlay
+                        && *alvo == repository
+                    {
+                        self.overlay = None;
+                    }
+                    // O `setup` do repositório roda na primeira aba da worktree nova (`03` §4.1);
+                    // só agora a worktree existe de fato, então o prazo começa aqui.
+                    self.setup_pendente = Some((path, Instant::now() + SETUP_PRAZO));
+                    self.dispatch(Event::ReloadWorktrees, cx);
+                }
+                Err(mensagem) => {
+                    if let Some(Overlay::Confirm(Dialog::NewWorktree {
+                        repository: alvo,
+                        erro,
+                        ..
+                    })) = &mut self.overlay
+                        && *alvo == repository
+                    {
+                        *erro = Some(mensagem.clone());
+                    }
+                    self.dispatch(
+                        Event::WorktreeCreateFailed {
+                            repository,
+                            message: mensagem,
+                        },
+                        cx,
+                    );
+                }
+            },
+            TrabalhoConcluido::ListarBranches { repository, bases } => {
+                if self.dialogo_em_andamento()
+                    || !self
+                        .state
+                        .repositories
+                        .iter()
+                        .any(|repo| repo.id == repository)
+                {
+                    return;
+                }
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+                self.caret = usize::MAX;
+                self.confirm(Dialog::NewWorktree {
+                    repository,
+                    name: core_state::worktree_name(seed),
+                    bases,
+                    base: 0,
+                    intocado: true,
+                    erro: None,
+                });
+                cx.notify();
+            }
+        }
     }
 
     /// Linhas da seção `scripts` dos Ajustes: **só os globais** (`scripts.json` da config).
@@ -4770,6 +5125,10 @@ impl Root {
                 let escolhida = self
                     .raiz_do_repo_selecionado()
                     .and_then(|raiz| self.contas_por_repo.login(&raiz).map(str::to_owned));
+                let pendente = self
+                    .escolha_pendente
+                    .as_ref()
+                    .map(|(_, login)| login.as_str());
                 let contas: Vec<ContaNoMenu> = self
                     .contas_gh
                     .iter()
@@ -4777,6 +5136,7 @@ impl Root {
                         login: conta.login.clone(),
                         ativa: conta.ativa,
                         escolhida: escolhida.as_deref() == Some(conta.login.as_str()),
+                        carregando: pendente == Some(conta.login.as_str()),
                     })
                     .collect();
 
@@ -4789,12 +5149,20 @@ impl Root {
 
                 let weak = cx.weak_entity();
                 Some(
-                    menu_de_contas(&palette, *left, *top, &contas, autor, {
-                        move |action, _window, cx| {
-                            weak.update(cx, |root, cx| root.on_conta_action(action, cx))
-                                .ok();
-                        }
-                    })
+                    menu_de_contas(
+                        &palette,
+                        *left,
+                        *top,
+                        &contas,
+                        autor,
+                        self.contas_thread.is_some(),
+                        {
+                            move |action, _window, cx| {
+                                weak.update(cx, |root, cx| root.on_conta_action(action, cx))
+                                    .ok();
+                            }
+                        },
+                    )
                     .into_any_element(),
                 )
             }
@@ -5088,12 +5456,16 @@ impl Root {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         match pending {
-            Dialog::DeleteWorktree { id, name } => {
+            Dialog::DeleteWorktree { id, name, erro } => {
                 let id = *id;
+                let apagando = self.apagando_worktree(id);
                 let message =
                     format!("O diretório de {name} será removido do disco. Não dá para desfazer.");
-                let mut props = DialogProps::new("apagar worktree", &message, "Apagar");
+                let rotulo = if apagando { "Apagando…" } else { "Apagar" };
+                let mut props = DialogProps::new("apagar worktree", &message, rotulo);
                 props.confirmacao = Variante::Danger;
+                props.confirm_loading = apagando;
+                props.error = erro.clone().map(SharedString::from);
 
                 Some(
                     dialog(
@@ -5106,14 +5478,29 @@ impl Root {
                 )
             }
             Dialog::NewWorktree {
-                name, bases, base, ..
+                repository,
+                name,
+                bases,
+                base,
+                erro,
+                ..
             } => {
+                let repository = *repository;
+                let criando = self.criando_worktree(repository);
                 // O `▏` marca o cursor de verdade: desenhado no fim de tudo, o `←`/`→` mentiria.
-                let (antes, depois) = texto::dividir(name, self.caret);
-                let message = format!("branch: {antes}▏{depois}");
+                // Enquanto cria, o cursor não pisca: o campo está bloqueado.
+                let message = if criando {
+                    format!("branch: {name}")
+                } else {
+                    let (antes, depois) = texto::dividir(name, self.caret);
+                    format!("branch: {antes}▏{depois}")
+                };
                 let escolhida = bases.get(*base).map_or("HEAD", String::as_str);
 
-                let mut props = DialogProps::new("nova worktree", &message, "Criar");
+                let rotulo = if criando { "Criando…" } else { "Criar" };
+                let mut props = DialogProps::new("nova worktree", &message, rotulo);
+                props.confirm_loading = criando;
+                props.error = erro.clone().map(SharedString::from);
                 props.body = Some(
                     div()
                         .flex()
@@ -5134,10 +5521,14 @@ impl Root {
                                     nome.clone(),
                                     indice == *base,
                                     cx.listener(move |this, _, _, cx| {
-                                        if let Some(Dialog::NewWorktree { base, .. }) =
+                                        if this.criando_worktree(repository) {
+                                            return;
+                                        }
+                                        if let Some(Dialog::NewWorktree { base, erro, .. }) =
                                             this.confirm_dialog_mut()
                                         {
                                             *base = indice;
+                                            *erro = None;
                                             cx.notify();
                                         }
                                     }),
@@ -5206,18 +5597,25 @@ impl Root {
             return;
         };
 
+        if self.criando_worktree(repository) {
+            return;
+        }
+
         let name = name.trim().to_owned();
+        if name.is_empty() {
+            if let Some(Dialog::NewWorktree { erro, .. }) = self.confirm_dialog_mut() {
+                *erro = Some("a branch precisa de um nome".to_owned());
+            }
+            cx.notify();
+            return;
+        }
         // Sem branch nenhuma (repositório sem commit) o git resolve `HEAD` sozinho.
         let base = bases
             .get(base)
             .cloned()
             .unwrap_or_else(|| "HEAD".to_owned());
-        self.overlay = None;
-
-        if name.is_empty() {
-            self.state.last_error = Some("a branch precisa de um nome".to_owned());
-            cx.notify();
-            return;
+        if let Some(Dialog::NewWorktree { erro, .. }) = self.confirm_dialog_mut() {
+            *erro = None;
         }
 
         self.create_worktree_named(repository, name, base, cx);
@@ -5229,6 +5627,9 @@ impl Root {
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.dialogo_em_andamento() {
+            return;
+        }
         self.overlay = None;
         cx.notify();
     }
@@ -5266,6 +5667,9 @@ impl Root {
 
     /// Fecha a camada modal aberta.
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.dialogo_em_andamento() {
+            return;
+        }
         let Some(overlay) = &self.overlay else {
             return;
         };
@@ -5729,17 +6133,27 @@ impl Root {
         self.confirm(Dialog::DeleteWorktree {
             id,
             name: worktree.name.clone(),
+            erro: None,
         });
         cx.notify();
     }
 
     fn confirm_delete(&mut self, id: WorktreeId, cx: &mut Context<Self>) {
-        self.overlay = None;
+        if self.apagando_worktree(id) {
+            return;
+        }
+        if let Some(Dialog::DeleteWorktree { erro, .. }) = self.confirm_dialog_mut() {
+            *erro = None;
+        }
+        // O diálogo fica aberto com o botão em "Apagando…" até o git responder.
         self.dispatch(Event::DeleteWorktree(id), cx);
     }
 
     /// Abre o diálogo de nova worktree, com nome sugerido no formato `<adjetivo>-<animal>`
     /// e a base escolhida numa lista das branches do repositório (`03` §2.1).
+    ///
+    /// `git branch` roda fora da thread de UI (o botão `+` mostra o spinner até a lista chegar);
+    /// o diálogo abre com a última branch como base, ou `HEAD` sem repositório.
     fn create_worktree(&mut self, repository: RepoId, cx: &mut Context<Self>) {
         let Some(repo) = self
             .state
@@ -5750,22 +6164,18 @@ impl Root {
             return;
         };
 
-        // O nome sugerido vem do modo rápido (`03` §2.1); o usuário edita antes de criar.
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-        let bases = git_repo::branches(&repo.path).unwrap_or_default();
+        if self.preparando_worktree(repository) {
+            return;
+        }
 
-        // O cursor é um só no app: abrir o campo joga ele para o fim da sugestão, senão digitar
-        // insere no meio do nome que veio pronto.
-        self.caret = usize::MAX;
-        self.confirm(Dialog::NewWorktree {
-            repository,
-            name: core_state::worktree_name(seed),
-            bases,
-            base: 0,
-            intocado: true,
+        let path = repo.path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let bases = git_repo::branches(&path).unwrap_or_default();
+            tx.send(bases).ok();
         });
+        self.trabalhos
+            .push(Trabalho::ListarBranches { repository, rx });
         cx.notify();
     }
 
@@ -5788,10 +6198,7 @@ impl Root {
 
         let directory = branch.replace('/', "-");
         let path = worktrees_base_directory().join(&repo.name).join(directory);
-        // O `setup` do repositório roda na primeira aba da worktree nova (`03` §4.1); a worktree
-        // ainda não existe no estado, então o `setup` espera ela aparecer.
-        self.setup_pendente = Some((path.clone(), Instant::now() + SETUP_PRAZO));
-
+        // O `setup` (e o prazo da worktree) só começa quando o git termina: o trabalho é assíncrono.
         self.dispatch(
             Event::CreateWorktree {
                 repository,
@@ -5870,6 +6277,7 @@ impl Root {
                 self.inspector_filtro,
                 &linhas,
                 self.resumo.as_ref(),
+                self.resumo_thread.is_some() && self.resumo_manual,
                 move |action, window, cx| {
                     weak.update(cx, |root, cx| match action {
                         InspectorAction::Aba(painel) => root.alternar_inspetor(painel, cx),
@@ -5909,6 +6317,7 @@ impl Root {
                             cx.notify();
                         }
                         InspectorAction::Atualizar => {
+                            root.resumo_manual = true;
                             root.resumo_due = Some(Instant::now());
                             root.carregar_resumo();
                             cx.notify();
@@ -5988,6 +6397,7 @@ impl Root {
             sections.push(
                 sidebar::empty_state(
                     &palette,
+                    self.abrindo_repositorio,
                     cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.pick_repository(window, cx)
                     }),
@@ -6024,17 +6434,23 @@ impl Root {
             );
 
             if repository.kind == RepoKind::Git {
+                let preparando = self.preparando_worktree(repo_id);
                 header_actions.push(
                     div()
                         .invisible()
                         .group_hover("section-header", |style| style.visible())
-                        .child(icon_button_with_hint(
+                        .child(icon_button_with_hint_loading(
                             &palette,
                             gpui::ElementId::Name(
                                 format!("section-new-worktree-{}", repo_id.get()).into(),
                             ),
                             IconName::Plus,
-                            "Nova worktree",
+                            if preparando {
+                                "Carregando branches…"
+                            } else {
+                                "Nova worktree"
+                            },
+                            preparando,
                             cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
                         ))
                         .into_any_element(),
@@ -6093,6 +6509,7 @@ impl Root {
             &palette,
             self.sidebar_width,
             !self.state.repositories.is_empty(),
+            self.abrindo_repositorio,
             cx.listener(|this, _: &ClickEvent, window, cx| this.pick_repository(window, cx)),
             sections,
         )
@@ -6314,6 +6731,14 @@ impl Root {
 
     /// Abre o seletor de diretórios e adiciona o que for escolhido.
     fn pick_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.abrindo_repositorio {
+            return;
+        }
+        // O botão `+` mostra o spinner enquanto o portal está aberto e até o resultado virar
+        // `OpenRepository`; reabrir o portal com outro já aberto criaria dois pedidos.
+        self.abrindo_repositorio = true;
+        cx.notify();
+
         // O seletor abre na pasta do projeto em foco: o `prompt_for_paths` do GPUI não expõe
         // `current_folder`, então o pedido vai direto ao portal (mesmo `ashpd` que ele usa).
         let inicio = self
@@ -6361,15 +6786,13 @@ impl Root {
                 }
             };
 
-            if paths.is_empty() {
-                return;
-            }
-
             this.update_in(cx, |root, _, cx| {
+                root.abrindo_repositorio = false;
                 for path in paths {
                     let kind = classify(&path);
                     root.dispatch(Event::OpenRepository { path, kind }, cx);
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -7346,12 +7769,71 @@ pub fn assets() -> Assets {
 #[cfg(test)]
 mod tests {
     use super::{
-        SAVE_DEBOUNCE, SAVE_MAX_DELAY, candidatas, grid_size, indice_do_ciclo, proxima_gravacao,
-        repassar_mouse, tamanho_do_painel,
+        Drenagem, SAVE_DEBOUNCE, SAVE_MAX_DELAY, Trabalho, TrabalhoConcluido, candidatas,
+        drenar_trabalho, grid_size, indice_do_ciclo, proxima_gravacao, repassar_mouse,
+        tamanho_do_painel,
     };
     use crate::ui::terminal_view::CellMetrics;
     use core_state::{State, TabId};
     use std::collections::HashMap;
+
+    #[test]
+    fn trabalho_so_conclui_quando_a_thread_termina() {
+        let mut state = State::new();
+        let _ = core_state::update(
+            &mut state,
+            core_state::Event::OpenRepository {
+                path: std::path::PathBuf::from("/tmp/repo"),
+                kind: core_state::RepoKind::Git,
+            },
+        );
+        let repositorio = state.repositories[0].id;
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        // Ainda rodando: continua pendente, sem despachar nada.
+        assert!(matches!(
+            drenar_trabalho(Trabalho::ListarBranches {
+                repository: repositorio,
+                rx,
+            }),
+            Drenagem::Pendente(_)
+        ));
+
+        // A thread devolveu a lista: agora conclui com as bases.
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        tx2.send(vec!["main".to_owned(), "feat/x".to_owned()])
+            .expect("enviar");
+        match drenar_trabalho(Trabalho::ListarBranches {
+            repository: repositorio,
+            rx: rx2,
+        }) {
+            Drenagem::Concluido(TrabalhoConcluido::ListarBranches { repository, bases }) => {
+                assert_eq!(repository, repositorio);
+                assert_eq!(bases, vec!["main".to_owned(), "feat/x".to_owned()]);
+            }
+            _ => panic!("esperava branches concluídas"),
+        }
+        let _ = tx;
+    }
+
+    #[test]
+    fn trabalho_que_cai_sem_resultado_vira_erro() {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        drop(tx);
+
+        match drenar_trabalho(Trabalho::ApagarWorktree {
+            id: None,
+            nome: "api".to_owned(),
+            rx,
+        }) {
+            Drenagem::Concluido(TrabalhoConcluido::ApagarWorktree {
+                nome,
+                resultado: Err(_),
+                ..
+            }) => assert_eq!(nome, "api"),
+            _ => panic!("esperava erro de remoção interrompida"),
+        }
+    }
 
     #[test]
     fn ciclo_de_worktrees_da_volta_e_escolhe_a_primeira_sem_selecao() {

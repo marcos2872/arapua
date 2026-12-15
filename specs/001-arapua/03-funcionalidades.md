@@ -269,9 +269,19 @@ Regras do formato:
   `error`, `compacting`. `done` é "terminou o turno" (verde até você olhar); `idle` é
   ociosidade ou turno abortado (cinza). Evento desconhecido é descartado;
   `event`/`kind` repetidos no metadata invalidam a mensagem (não vale o “último ganha”).
-- `pid` só vai no fio quando o hook rodou no **mesmo host** (gate: `ARAPUA_SOCKET_PATH`
-  presente) e o pai resolveu; ele alimenta o sweep de liveness.
+- `pid` só vai no fio quando o hook rodou no **mesmo host** e o pai resolveu; ele alimenta o
+  sweep de liveness. No hook shell o gate é `ARAPUA_SOCKET_PATH`; no módulo do Pi, que roda na
+  aba local do app, o `process.pid` vai sempre que `ARAPUA_SURFACE_ID` está presente.
 - Emissão é no-op fora de uma superfície do app (gate `ARAPUA_SURFACE_ID`).
+- **Ciclo de vida do módulo do Pi:** `agent_start` → `busy`; `ui_prompt_start` →
+  `awaiting_input` (com notify rico carregando o título da pergunta); **`ui_prompt_end`**
+  devolve para `busy` (run ativo) ou `idle` (fora de run) — sem isso a pergunta deixa o badge
+  preso em “aguardando” reconhecido enquanto o agente trabalha; `message_end` guarda o erro do
+  último turno e `agent_settled` emite `error` (falha), `idle` (abortado) ou `done`;
+  `compaction_start`/`compaction_end` viram `compacting`/`busy` ou `idle`.
+- **Heartbeat:** o módulo do Pi reemite o estado atual (só presença, sem notify rico) a cada
+  5 s. O app ignora estado repetido (não notifica nem reacende o badge reconhecido), então uma
+  transição perdida por app fechado, hibernação ou troca do leitor passivo converge sozinha.
 - `retomar` (base64) é o comando que reabre a conversa do agente depois de um reboot:
   `pi --session <id>` no `session_start` do Pi, `claude --resume <id>` no `SessionStart`
   do Claude. Fica na aba (persistido no `state.json`) e é o argv do `zmx attach` na volta.
@@ -334,6 +344,10 @@ então o payload é seguro para o `printf` e para o parser.
   `blocked` ou `error`, no máximo uma vez a cada 3 s por superfície; `blocked` ganha
   corpo conforme o tipo (`permission`, `question`, `auth`). Repetir o mesmo estado não
   notifica de novo.
+- **Presença (`concluído`/`aguardando`/`erro`)** entra no mesmo carrinho de 0,5 s do `OSC 9`:
+  o notify rico do mesmo evento substitui (com o corpo real); se o rico não chegar (ou estiver
+  desligado), fica o aviso de presença (“terminou o turno”, “aguardando você”, “programa com
+  erro”). Estado repetido (heartbeat, reenvio de `ui_prompt_start`) não notifica de novo.
 - Retenção por worktree: 100/200/500/1000/ilimitado (padrão 200). Ao estourar, as mais
   antigas caem.
 - "Silenciar para a superfície ativa": se a superfície que emitiu está focada e visível,

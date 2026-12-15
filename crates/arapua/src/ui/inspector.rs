@@ -15,6 +15,7 @@ use crate::{
     ui::kit::{
         button::{Button, Tamanho, Variante},
         chip,
+        spinner::spinner,
     },
 };
 
@@ -110,6 +111,7 @@ pub struct GitResumo {
 }
 
 /// Desenha o inspetor. Deve ser o último filho de um `flex_row`.
+#[allow(clippy::too_many_arguments)]
 pub fn inspector(
     palette: &Palette,
     width: f32,
@@ -117,6 +119,7 @@ pub fn inspector(
     filtro: Filtro,
     notificacoes: &[NotificacaoLinha],
     git: Option<&GitResumo>,
+    git_carregando: bool,
     on_action: impl Fn(InspectorAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -144,7 +147,7 @@ pub fn inspector(
         Painel::Notificacoes => {
             notificacoes_elemento(&palette, filtro, notificacoes, on_action.clone())
         }
-        Painel::Git => git_elemento(&palette, git, on_action.clone()),
+        Painel::Git => git_elemento(&palette, git, git_carregando, on_action.clone()),
     };
 
     div()
@@ -409,15 +412,26 @@ fn notificacoes_elemento(
 fn git_elemento(
     palette: &Palette,
     git: Option<&GitResumo>,
+    carregando: bool,
     on_action: Rc<impl Fn(InspectorAction, &mut Window, &mut App) + 'static>,
 ) -> AnyElement {
     let Some(git) = git else {
-        return div()
+        let mut linha = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(theme::SPACE_S))
             .p(px(theme::SPACE_M))
             .text_xs()
-            .text_color(rgb(palette.text_muted))
-            .child("verificando…")
-            .into_any_element();
+            .text_color(rgb(palette.text_muted));
+        if carregando {
+            linha = linha.child(spinner(
+                ElementId::Name("inspetor-git-verificando".into()),
+                theme::ICON_SIZE_SM,
+                rgb(palette.text_muted),
+            ));
+        }
+        return linha.child("verificando…").into_any_element();
     };
 
     let mut linhas: Vec<AnyElement> = vec![
@@ -485,6 +499,32 @@ fn git_elemento(
     }
 
     let on_action = on_action.clone();
+    let atualizar = if carregando {
+        div()
+            .id("inspetor-git-atualizar")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(theme::SPACE_XS))
+            .text_xs()
+            .text_color(rgb(palette.text_muted))
+            .child(spinner(
+                ElementId::Name("inspetor-git-atualizar-spinner".into()),
+                theme::ICON_SIZE_SM,
+                rgb(palette.text_muted),
+            ))
+            .child("atualizando…")
+    } else {
+        div()
+            .id("inspetor-git-atualizar")
+            .text_xs()
+            .text_color(rgb(palette.accent))
+            .cursor_pointer()
+            .on_click(move |_: &ClickEvent, window, cx| {
+                on_action(InspectorAction::Atualizar, window, cx);
+            })
+            .child("atualizar")
+    };
     div()
         .flex()
         .flex_col()
@@ -493,17 +533,7 @@ fn git_elemento(
         .gap(px(theme::SPACE_S))
         .p(px(theme::SPACE_S))
         .children(linhas)
-        .child(
-            div()
-                .id("inspetor-git-atualizar")
-                .text_xs()
-                .text_color(rgb(palette.accent))
-                .cursor_pointer()
-                .on_click(move |_: &ClickEvent, window, cx| {
-                    on_action(InspectorAction::Atualizar, window, cx);
-                })
-                .child("atualizar"),
-        )
+        .child(atualizar)
         .into_any_element()
 }
 

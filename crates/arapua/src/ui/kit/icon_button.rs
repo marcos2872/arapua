@@ -9,6 +9,7 @@ use crate::{
     theme::{self, Palette},
     ui::{
         icon::{IconName, icon},
+        kit::spinner::spinner,
         tooltip,
     },
 };
@@ -32,6 +33,49 @@ pub fn icon_button_with_hint(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     icon_button(palette, id, name, on_click).tooltip(tooltip::hint(hint, *palette))
+}
+
+/// Igual ao `icon_button`, com dica e estado de carregamento: o ícone vira spinner e o clique
+/// não dispara enquanto a ação está em andamento.
+pub fn icon_button_with_hint_loading(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    name: IconName,
+    hint: impl Into<gpui::SharedString>,
+    carregando: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = *palette;
+    let id = id.into();
+    let spinner_id = ElementId::Name(format!("{id}-spinner").into());
+    let cor = rgb(palette.text_muted);
+    let mut botao = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(theme::CONTROL_HEIGHT))
+        .rounded(px(theme::RADIUS_SM))
+        .text_color(cor)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+    botao = if carregando {
+        botao
+            .cursor_default()
+            .child(spinner(spinner_id, theme::ICON_SIZE, cor))
+    } else {
+        botao
+            .hover(|style| {
+                style
+                    .bg(rgb(palette.surface_hover))
+                    .text_color(rgb(palette.text))
+            })
+            .cursor_pointer()
+            .child(icon(name, theme::ICON_SIZE, cor))
+            .on_click(on_click)
+    };
+
+    botao.tooltip(tooltip::hint(hint, palette))
 }
 
 /// Igual ao `icon_button`, com a cor do ícone explícita (estado ativo, por exemplo).

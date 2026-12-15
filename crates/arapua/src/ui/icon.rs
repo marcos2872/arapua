@@ -61,6 +61,8 @@ pub enum IconName {
     Pi,
     /// GitHub (conta do projeto na barra de título).
     GitHub,
+    /// Indicador de carregamento (arco girando; o giro fica no componente `spinner`).
+    Spinner,
 }
 
 impl IconName {
@@ -95,6 +97,7 @@ impl IconName {
             IconName::OpenCode => "icons/agent-opencode.svg",
             IconName::Pi => "icons/agent-pi.svg",
             IconName::GitHub => "icons/github.svg",
+            IconName::Spinner => "icons/spinner.svg",
         }
     }
 
@@ -164,6 +167,7 @@ mod tests {
             IconName::OpenCode,
             IconName::Pi,
             IconName::GitHub,
+            IconName::Spinner,
         ];
 
         for icone in todos {
