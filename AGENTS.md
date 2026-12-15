@@ -100,8 +100,9 @@ Mapa de `crates/arapua/src` (um arquivo por assunto, nada de `mod.rs` gordo):
 | Arquivo | Papel |
 |---|---|
 | `main.rs` | despacho por `argv`: subcomando/URL é o CLI (`control::cli`), sem argumento é a janela; boot do `Application` |
-| `app.rs` | `Root`: dono do `State`, das telas, dos terminais e dos arrastos (≈2k linhas — é o arquivo grande do repo) |
+| `app.rs` | `Root`: dono do `State`, das telas, dos terminais e dos arrastos (≈1,8 mil linhas; o resto do módulo está em `app/`) |
 | `app/controle.rs` | filho de `app`: atende o socket, traduz `control::Acao` → `core_state::Event` e monta o env `ARAPUA_*` das sessões |
+| `app/*.rs` | filhos de `app`: `eventos` (teclado, atalhos, scripts), `sessao` (PTY, presença, hibernação), `telas` (menu, Sobre, Configurações, diálogos, sidebar, layout), `render` (quadro), `paleta`, `acoes`, `integracoes` (scripts, git, GitHub, trabalhos), `superficie` (desenho do terminal, mouse e seleção) e `texto` (edição de campo) |
 | `agente.rs` | instalador dos agentes (`arapua agents`): script `sh`, plugin do OpenCode, extensão do Pi e o merge nos JSON de hook |
 | `actions.rs` | ações de teclado (`actions!` do GPUI), sem payload |
 | `keymap.rs` | registro dos atalhos: nome, rótulo, chord padrão, `apply`/`resolve` |
