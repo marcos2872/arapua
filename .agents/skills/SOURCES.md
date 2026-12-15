@@ -6,7 +6,7 @@ Cópias locais, não submodules. Reinstalar = repetir o clone e copiar a pasta d
 |---|---|---|---|
 | frontend-design | https://github.com/anthropics/skills | `c82f95b` | Apache-2.0 (`frontend-design/LICENSE.txt`) |
 | web-design-guidelines | https://github.com/vercel-labs/agent-skills | `5a37a63` | **sem LICENSE no repo** |
-| impeccable | https://github.com/pbakaus/impeccable | `fd00b34` | Apache-2.0 (`impeccable/LICENSE`) |
+| impeccable | https://github.com/pbakaus/impeccable | `b055b78` | Apache-2.0 (`impeccable/LICENSE`) |
 
 ## Como atualizar
 
