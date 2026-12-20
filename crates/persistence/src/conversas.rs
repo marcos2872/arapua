@@ -629,6 +629,49 @@ fn arquivo_da_conversa(
         .max_by_key(|arquivo| quando_do_arquivo(arquivo))
 }
 
+/// Uso local mais recente de um agente cujo diretório pertence a `diretorio` (OpenCode).
+///
+/// É o plano B quando a aba não tem `retomada` (o plugin do OpenCode não reporta id de sessão):
+/// consulta o banco local só pela pasta da worktree, sem rede.
+#[must_use]
+pub fn uso_do_diretorio(home: &Path, agente: &str, diretorio: &Path) -> Option<Uso> {
+    if agente != "opencode" {
+        return None;
+    }
+    let db = home
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db");
+    if !db.is_file() {
+        return None;
+    }
+    let caminho = diretorio.display().to_string().replace('\'', "''");
+    let consulta = format!(
+        "SELECT tokens_input+tokens_output+tokens_reasoning+tokens_cache_read+tokens_cache_write \
+         FROM session_v2 \
+         WHERE (directory = '{caminho}' OR directory LIKE '{caminho}/%') \
+           AND tokens_input+tokens_output+tokens_reasoning+tokens_cache_read+tokens_cache_write > 0 \
+         ORDER BY time_updated DESC LIMIT 1;"
+    );
+    let saida = Command::new("sqlite3")
+        .arg("-readonly")
+        .arg(&db)
+        .arg(consulta)
+        .output()
+        .ok()?;
+    if !saida.status.success() {
+        return None;
+    }
+    let tokens: u64 = String::from_utf8_lossy(&saida.stdout).trim().parse().ok()?;
+    (tokens > 0).then(|| Uso {
+        agente: agente.to_owned(),
+        tokens,
+        contexto: None,
+        modelo: None,
+    })
+}
+
 /// Lê o uso local da conversa de um agente; nunca faz rede.
 #[must_use]
 pub fn uso(home: &Path, agente: &str, id: &str, indicadas: &[Conversa]) -> Option<Uso> {
@@ -799,6 +842,34 @@ mod tests {
         assert_eq!(uso.tokens, 1000);
         assert_eq!(uso.contexto, Some(100000));
         assert_eq!(uso.rotulo(), "1,0k/100,0k");
+    }
+
+    #[test]
+    fn uso_do_diretorio_opencode_pega_a_sessao_mais_recente_do_projeto() {
+        if Command::new("sqlite3").arg("-version").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("dir");
+        let db_dir = dir.path().join(".local/share/opencode");
+        std::fs::create_dir_all(&db_dir).expect("pasta");
+        let db = db_dir.join("opencode.db");
+        let sql = "CREATE TABLE session_v2 (id text, directory text, tokens_input integer, tokens_output integer, tokens_reasoning integer, tokens_cache_read integer, tokens_cache_write integer, time_updated integer);\
+                   INSERT INTO session_v2 VALUES ('a','/repo',100,10,0,0,0,1);\
+                   INSERT INTO session_v2 VALUES ('b','/repo/wt',200,20,0,0,0,2);\
+                   INSERT INTO session_v2 VALUES ('c','/outro',999,0,0,0,0,3);";
+        let status = Command::new("sqlite3")
+            .arg(&db)
+            .arg(sql)
+            .status()
+            .expect("criar banco");
+        assert!(status.success());
+
+        let uso = uso_do_diretorio(dir.path(), "opencode", Path::new("/repo")).expect("uso");
+        assert_eq!(
+            uso.tokens, 220,
+            "a sessão mais recente do projeto/prefixo vence"
+        );
+        assert_eq!(uso_do_diretorio(dir.path(), "pi", Path::new("/repo")), None);
     }
 
     #[test]

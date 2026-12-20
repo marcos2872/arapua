@@ -69,6 +69,7 @@ pub fn sensivel(acao: &Acao) -> bool {
     matches!(
         acao,
         Acao::ApagarWorktree(_)
+            | Acao::Agendar { .. }
             | Acao::Difundir { .. }
             | Acao::EnviarTexto { .. }
             | Acao::NovaAba {
@@ -163,6 +164,14 @@ mod tests {
         assert!(sensivel(&Acao::Difundir {
             texto: "oi".into(),
             todos: false
+        }));
+        assert!(sensivel(&Acao::Agendar {
+            worktree: std::path::PathBuf::from("/tmp/wt"),
+            nome: None,
+            script: Some("test".into()),
+            prompt: None,
+            atraso_segundos: Some(60),
+            apos_falha: false,
         }));
         assert!(sensivel(&Acao::NovaAba {
             worktree: None,

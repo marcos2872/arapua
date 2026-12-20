@@ -3,7 +3,7 @@
 //! `specs/001-arapua/fase-5-plano.md` §4.3: a tradução `control::Acao` → `core_state::Event`
 //! mora aqui e em nenhum outro lugar. `crates/control` não conhece o domínio nem o GPUI.
 
-use super::{Dialog, Overlay, Root, classify};
+use super::{Dialog, Overlay, Root, agenda, classify};
 use crate::ui::settings::Section;
 use core_state::{Axis, Direction, Event, Layout, PaneId, RepoKind, TabId, WorktreeId};
 use gpui::Context;
@@ -300,6 +300,29 @@ impl Root {
                 self.dispatch(Event::RemoveRepository(repo), cx);
                 None
             }
+            control::Acao::Agendar {
+                worktree,
+                nome,
+                script,
+                prompt,
+                atraso_segundos,
+                apos_falha,
+            } => {
+                return self.agendar_externo(
+                    agenda::NovoAgendamento {
+                        worktree,
+                        nome,
+                        script,
+                        prompt,
+                        atraso_segundos,
+                        apos_falha,
+                    },
+                    cx,
+                );
+            }
+            control::Acao::CancelarAgendamento { id } => {
+                return self.cancelar_agendamento_externo(&id, cx);
+            }
             control::Acao::CriarWorktree {
                 repositorio,
                 branch,
@@ -511,6 +534,7 @@ impl Root {
                         .collect(),
                 )
             }
+            control::Consulta::Agenda => control::Resposta::Agenda(self.agenda_para_consulta()),
         }
     }
 
@@ -692,17 +716,13 @@ impl Root {
             .map(|(repo, worktree)| (repo.path.as_path(), worktree.path.as_path()));
         let github = local.and_then(|(raiz, _)| self.sessao_do_repo(raiz));
 
-        let mut ambiente = ambiente_da_sessao(
+        ambiente_da_sessao(
             aba.get(),
             local,
             github,
             self.control.as_ref().map(|servidor| servidor.caminho()),
             std::env::current_exe().ok(),
-        );
-        if let Some((raiz, _)) = local {
-            ambiente.extend(self.ambiente_das_contas(raiz));
-        }
-        ambiente
+        )
     }
 }
 
@@ -761,6 +781,36 @@ fn resumo_da_acao(acao: &control::Acao) -> String {
                 "da worktree ativa"
             }
         ),
+        control::Acao::Agendar {
+            worktree,
+            script,
+            prompt,
+            apos_falha,
+            atraso_segundos,
+            ..
+        } => {
+            let acao = script
+                .as_deref()
+                .map(|id| format!("rodar o script `{id}`"))
+                .or_else(|| {
+                    prompt
+                        .as_deref()
+                        .map(|texto| format!("enviar o prompt `{}`", texto_resumido(texto)))
+                })
+                .unwrap_or_else(|| "rodar uma ação".to_owned());
+            let quando = if *apos_falha {
+                "quando um script do projeto falhar".to_owned()
+            } else {
+                format!("daqui a {} s", atraso_segundos.unwrap_or_default())
+            };
+            format!(
+                "Um pedido externo quer {acao} na worktree {} ({quando}).",
+                worktree.display()
+            )
+        }
+        control::Acao::CancelarAgendamento { id } => {
+            format!("Um pedido externo quer cancelar o agendamento `{id}`.")
+        }
         control::Acao::EnviarTexto { texto, .. } => format!(
             "Um pedido externo quer digitar `{}` e pressionar Enter na aba focada.",
             texto_resumido(texto)

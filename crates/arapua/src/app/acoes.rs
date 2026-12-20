@@ -215,6 +215,20 @@ impl Root {
             event,
             Event::SelectTab(_) | Event::SelectWorktree(_) | Event::CloseTab(_)
         );
+        let evento_muda_uso = matches!(
+            &event,
+            Event::NewTab(_)
+                | Event::CloseTab(_)
+                | Event::SelectTab(_)
+                | Event::SplitPane(..)
+                | Event::SelectWorktree(_)
+        );
+        let retomada_antes = tab_antes
+            .and_then(|tab| self.aba(tab))
+            .and_then(|aba| aba.retomada.clone());
+        let agentes_antes = tab_antes
+            .and_then(|tab| self.aba(tab))
+            .map(|aba| aba.agents.clone());
         let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
         self.avisar_novas_notificacoes();
@@ -264,7 +278,26 @@ impl Root {
         }
         self.abrir_card_de_demo();
 
+        let aba_mudou = self.focused_tab() != tab_antes;
+        let retomada_depois = self
+            .focused_tab()
+            .and_then(|tab| self.aba(tab))
+            .and_then(|aba| aba.retomada.clone());
+        let agentes_depois = self
+            .focused_tab()
+            .and_then(|tab| self.aba(tab))
+            .map(|aba| aba.agents.clone());
+        let agente_mudou = retomada_depois != retomada_antes || agentes_depois != agentes_antes;
+        let mut uso_mudou = false;
+        if evento_muda_uso || aba_mudou || agente_mudou {
+            uso_mudou = self.uso_ativo.take().is_some();
+            self.uso_rx = None;
+            self.uso_alvo_pendente = None;
+            self.uso_due = None;
+        }
+
         let mudou = core_state::assinatura_ui(&self.state) != visivel_antes
+            || uso_mudou
             || self.trabalhos.len() != trabalhos_antes
             || self.scripts_por_aba.len() != scripts_antes
             || self.notificacoes_popover != popover_antes

@@ -179,6 +179,9 @@ pub fn parse(url: &str) -> Result<Acao, Erro> {
             let caminho = decodificar_id(id)?;
             acao_da_worktree(&caminho, resto, &query)
         }
+        ["agenda", "cancel", id] => Ok(Acao::CancelarAgendamento {
+            id: desescapar(id)?,
+        }),
         // Rotas planas: o CLI manda assim (os ids de aba e painel são globais).
         ["tab", resto @ ..] => acao_da_aba(resto, &query, None),
         ["pane", resto @ ..] => acao_do_painel(resto, &query),
@@ -221,6 +224,34 @@ fn acao_da_worktree(caminho: &Path, resto: &[&str], query: &Query) -> Result<Aca
         }),
         ["tab", acao @ ..] => acao_da_aba(acao, query, Some(caminho.to_path_buf())),
         ["pane", acao @ ..] => acao_do_painel(acao, query),
+        ["agenda"] => {
+            let script = query
+                .texto("script")
+                .filter(|texto| !texto.trim().is_empty());
+            let prompt = query
+                .texto("prompt")
+                .filter(|texto| !texto.trim().is_empty());
+            if script.is_some() == prompt.is_some() {
+                return Err(Erro::Deeplink(
+                    "`worktree …/agenda` precisa de script= ou prompt= (só um)".to_owned(),
+                ));
+            }
+            let apos_falha = query.texto("on").as_deref() == Some("failure");
+            let atraso_segundos = query.numero("after")?;
+            if !apos_falha && atraso_segundos.is_none() {
+                return Err(Erro::Deeplink(
+                    "`worktree …/agenda` precisa de after=<segundos> ou on=failure".to_owned(),
+                ));
+            }
+            Ok(Acao::Agendar {
+                worktree: caminho.to_path_buf(),
+                nome: query.texto("name"),
+                script,
+                prompt,
+                atraso_segundos,
+                apos_falha,
+            })
+        }
         [] => Err(Erro::Deeplink(
             "falta a ação da worktree (select, archive, tab/new, …)".to_owned(),
         )),
@@ -434,6 +465,39 @@ pub fn codificar(acao: &Acao) -> String {
         Acao::FecharAba(aba) => aba_url(&mut url, *aba, "close", &[]),
         Acao::RenomearAba { aba, titulo } => {
             aba_url(&mut url, *aba, "rename", &[("title", titulo.clone())]);
+        }
+        Acao::Agendar {
+            worktree,
+            nome,
+            script,
+            prompt,
+            atraso_segundos,
+            apos_falha,
+        } => {
+            url.push_str("worktree/");
+            url.push_str(&codificar_id(worktree));
+            url.push_str("/agenda");
+            let mut query: Vec<(&str, String)> = Vec::new();
+            if let Some(nome) = nome {
+                query.push(("name", nome.clone()));
+            }
+            if let Some(script) = script {
+                query.push(("script", script.clone()));
+            }
+            if let Some(prompt) = prompt {
+                query.push(("prompt", prompt.clone()));
+            }
+            if let Some(atraso) = atraso_segundos {
+                query.push(("after", atraso.to_string()));
+            }
+            if *apos_falha {
+                query.push(("on", "failure".to_owned()));
+            }
+            push_query(&mut url, &query);
+        }
+        Acao::CancelarAgendamento { id } => {
+            url.push_str("agenda/cancel/");
+            url.push_str(&escapar(id));
         }
         Acao::EnviarTexto { aba, texto } => {
             aba_url(&mut url, *aba, "send", &[("input", texto.clone())]);
@@ -743,6 +807,22 @@ mod tests {
     }
 
     #[test]
+    fn agenda_recusa_acao_ambigua_ou_sem_gatilho() {
+        assert!(
+            parse(&url_de_worktree("agenda?prompt=oi")).is_err(),
+            "sem gatilho"
+        );
+        assert!(
+            parse(&url_de_worktree("agenda?script=test&prompt=oi&after=60")).is_err(),
+            "script e prompt juntos"
+        );
+        assert!(
+            parse(&url_de_worktree("agenda?on=failure")).is_err(),
+            "sem script nem prompt"
+        );
+    }
+
+    #[test]
     fn codificar_e_o_inverso_de_parse() {
         let acoes = [
             Acao::AbrirJanela { worktree: None },
@@ -817,6 +897,25 @@ mod tests {
                 branch: "feat/nova".into(),
                 base: Some("main".into()),
                 prompt: Some("corrija o teste".into()),
+            },
+            Acao::Agendar {
+                worktree: PathBuf::from(WORKTREE),
+                nome: Some("testes".into()),
+                script: Some("test".into()),
+                prompt: None,
+                atraso_segundos: Some(1800),
+                apos_falha: false,
+            },
+            Acao::Agendar {
+                worktree: PathBuf::from(WORKTREE),
+                nome: None,
+                script: None,
+                prompt: Some("revise o diff".into()),
+                atraso_segundos: None,
+                apos_falha: true,
+            },
+            Acao::CancelarAgendamento {
+                id: "ag-1-0".into(),
             },
         ];
 

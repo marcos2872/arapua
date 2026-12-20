@@ -87,13 +87,18 @@ fi
 # pipe (o agente escreve e fecha): com stdin de terminal — invocação manual do hook — ele ficaria
 # esperando, e a espera era o que segurava o `session_start` por um segundo.
 retomada=""
-if [ "$agente" = claude ] && [ "$evento" = SessionStart ] && [ ! -t 0 ]; then
+retomada_comando=""
+case "$agente" in
+    claude) retomada_comando="claude --resume" ;;
+    codex) retomada_comando="codex resume" ;;
+esac
+if [ -n "$retomada_comando" ] && [ "$evento" = SessionStart ] && [ ! -t 0 ]; then
     json=$(cat 2>/dev/null)
     id=$(printf '%s' "$json" \
         | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
         | head -n 1)
     if [ -n "$id" ] && command -v base64 >/dev/null 2>&1; then
-        retomada=";retomar=$(printf 'claude --resume %s' "$id" | base64 | tr -d '\n')"
+        retomada=";retomar=$(printf '%s %s' "$retomada_comando" "$id" | base64 | tr -d '\n')"
     fi
     rastro "retomada=${retomada:+sim}"
 fi

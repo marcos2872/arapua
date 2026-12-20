@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use crate::Erro;
 use crate::deeplink;
-use crate::proto::{self, Acao, Consulta, Eixo, Origem, PaneInfo, Pedido, Resposta, TabInfo};
+use crate::proto::{
+    self, Acao, AgendaInfo, Consulta, Eixo, Origem, PaneInfo, Pedido, Resposta, TabInfo,
+};
 use crate::socket;
 
 /// Orçamento padrão de espera do app (`03` §10.1).
@@ -31,6 +33,10 @@ uso: arapua <comando> [opções]
   tab rename [<id>] --title <t>
   tab send [<id>] -i <texto>                   digita e dá Enter
   broadcast -i <texto> [--all]                  envia o texto a todos os agentes vivos
+  agenda list                                  TSV: id, nome, worktree, ação, quando
+  agenda add -w <worktree> (--script <id> | --prompt <texto>)
+             [--after <tempo>|--on-failure] [--name <nome>]
+  agenda cancel <id>                           tira um agendamento da fila
   agent report --agent <id> --event <evento>    presença de agente sem tty (OpenCode)
                [--cwd <dir>] [--pid <n>]
   pane list [-f] [--worktree <id>]             TSV: id, focado, abas
@@ -66,7 +72,7 @@ pub fn e_comando(argv: &[String]) -> bool {
     match argv.first().map(String::as_str) {
         Some(
             "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "repo" | "worktree"
-            | "broadcast" | "settings" | "help" | "-h" | "--help",
+            | "broadcast" | "agenda" | "settings" | "help" | "-h" | "--help",
         ) => true,
         // Qualquer flag é do CLI: sem isso, `arapua --versao` abriria uma janela por engano.
         Some(flag) if flag.starts_with('-') => true,
@@ -144,6 +150,10 @@ struct Opcoes {
     branch: Option<String>,
     base: Option<String>,
     prompt: Option<String>,
+    script: Option<String>,
+    after: Option<u64>,
+    on_failure: bool,
+    name: Option<String>,
     repo: Option<String>,
     agent: Option<String>,
     event: Option<String>,
@@ -182,6 +192,10 @@ fn analisar(argv: &[String]) -> Result<Opcoes, Erro> {
             "--branch" => opcoes.branch = Some(valor(item)?),
             "--base" => opcoes.base = Some(valor(item)?),
             "--prompt" => opcoes.prompt = Some(valor(item)?),
+            "--script" => opcoes.script = Some(valor(item)?),
+            "--after" => opcoes.after = Some(duracao(&valor(item)?)?),
+            "--on-failure" => opcoes.on_failure = true,
+            "--name" => opcoes.name = Some(valor(item)?),
             "--repo" => opcoes.repo = Some(valor(item)?),
             "--agent" => opcoes.agent = Some(valor(item)?),
             "--event" => opcoes.event = Some(valor(item)?),
@@ -209,6 +223,31 @@ fn numero(texto: &str, opcao: &str) -> Result<u64, Erro> {
     texto
         .parse()
         .map_err(|_| Erro::Comando(format!("`{opcao}` espera um número, não `{texto}`")))
+}
+
+/// Duração curta para agenda: segundos nus ou sufixo `s`, `m`, `h`, `d` (`30m`, `2h`, `1d`).
+fn duracao(texto: &str) -> Result<u64, Erro> {
+    let texto = texto.trim();
+    let (numero, multiplicador) = match texto.as_bytes().last().copied() {
+        Some(b's') => (&texto[..texto.len() - 1], 1_u64),
+        Some(b'm') => (&texto[..texto.len() - 1], 60),
+        Some(b'h') => (&texto[..texto.len() - 1], 3_600),
+        Some(b'd') => (&texto[..texto.len() - 1], 86_400),
+        _ => (texto, 1),
+    };
+    let valor: u64 = numero.parse().map_err(|_| {
+        Erro::Comando(format!(
+            "`--after` precisa de tempo como 30m, 2h ou 1d: `{texto}`"
+        ))
+    })?;
+    if valor == 0 {
+        return Err(Erro::Comando(
+            "`--after` precisa de um tempo maior que zero".to_owned(),
+        ));
+    }
+    valor
+        .checked_mul(multiplicador)
+        .ok_or_else(|| Erro::Comando("`--after` passou do limite".to_owned()))
 }
 
 /// Traduz o subcomando no pedido que vai para o socket.
@@ -305,6 +344,61 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
             Some(outro) => {
                 return Err(Erro::Comando(format!(
                     "subcomando de `worktree` desconhecido: `{outro}`"
+                )));
+            }
+        },
+        "agenda" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => return Ok(Pedido::Consulta(Consulta::Agenda)),
+            Some("add") => {
+                let caminho = worktree(opcoes)?.ok_or_else(|| {
+                    Erro::Comando("`agenda add` precisa de --worktree <worktree>".to_owned())
+                })?;
+                let script = opcoes
+                    .script
+                    .clone()
+                    .filter(|valor| !valor.trim().is_empty());
+                let prompt = opcoes
+                    .prompt
+                    .clone()
+                    .filter(|valor| !valor.trim().is_empty());
+                if script.is_some() == prompt.is_some() {
+                    return Err(Erro::Comando(
+                        "`agenda add` precisa de --script <id> ou --prompt <texto> (só um)"
+                            .to_owned(),
+                    ));
+                }
+                if !opcoes.on_failure && opcoes.after.is_none() {
+                    return Err(Erro::Comando(
+                        "`agenda add` precisa de --after <tempo> (ex.: 30m) ou --on-failure"
+                            .to_owned(),
+                    ));
+                }
+                Acao::Agendar {
+                    worktree: caminho,
+                    nome: opcoes.name.clone(),
+                    script,
+                    prompt,
+                    atraso_segundos: opcoes.after,
+                    apos_falha: opcoes.on_failure,
+                }
+            }
+            Some("cancel") => {
+                let id = opcoes
+                    .pos
+                    .get(2)
+                    .filter(|id| !id.trim().is_empty())
+                    .cloned()
+                    .ok_or_else(|| Erro::Comando("`agenda cancel` precisa de <id>".to_owned()))?;
+                Acao::CancelarAgendamento { id }
+            }
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `agenda` (list, add, cancel)".to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `agenda` desconhecido: `{outro}`"
                 )));
             }
         },
@@ -614,7 +708,22 @@ fn mostrar(resposta: Resposta, so_focada: bool) -> Saida {
             }
             Saida::Codigo(0)
         }
+        Resposta::Agenda(lista) => {
+            for info in lista {
+                println!("{}", linha_de_agendamento(&info));
+            }
+            Saida::Codigo(0)
+        }
     }
+}
+
+/// Linha de TSV de um agendamento (`id`, nome, worktree, ação, quando).
+#[must_use]
+pub fn linha_de_agendamento(info: &AgendaInfo) -> String {
+    format!(
+        "{}\t{}\t{}\t{}\t{}",
+        info.id, info.nome, info.worktree, info.acao, info.quando
+    )
 }
 
 /// Linha de TSV de uma aba (`id`, focada, título).
@@ -1057,6 +1166,95 @@ mod broadcast_cli_tests {
 
     fn argv(itens: &[&str]) -> Vec<String> {
         itens.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn agenda_add_list_e_cancel_viram_pedido() {
+        let opcoes = analisar(&argv(&[
+            "agenda",
+            "add",
+            "--worktree",
+            "/repo/wt",
+            "--script",
+            "test",
+            "--after",
+            "2h",
+            "--name",
+            "testes",
+        ]))
+        .expect("opções");
+        assert_eq!(
+            montar("agenda", &opcoes).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::Agendar {
+                    worktree: PathBuf::from("/repo/wt"),
+                    nome: Some("testes".into()),
+                    script: Some("test".into()),
+                    prompt: None,
+                    atraso_segundos: Some(7200),
+                    apos_falha: false,
+                },
+                origem: Origem::Cli,
+            }
+        );
+
+        let falha = analisar(&argv(&[
+            "agenda",
+            "add",
+            "-w",
+            "/repo/wt",
+            "--prompt",
+            "revise",
+            "--on-failure",
+        ]))
+        .expect("opções");
+        assert!(matches!(
+            montar("agenda", &falha).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::Agendar {
+                    apos_falha: true,
+                    atraso_segundos: None,
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let lista = analisar(&argv(&["agenda", "list"])).expect("opções");
+        assert_eq!(
+            montar("agenda", &lista).expect("pedido"),
+            Pedido::Consulta(Consulta::Agenda)
+        );
+        let cancelar = analisar(&argv(&["agenda", "cancel", "ag-1-0"])).expect("opções");
+        assert_eq!(
+            montar("agenda", &cancelar).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::CancelarAgendamento {
+                    id: "ag-1-0".into()
+                },
+                origem: Origem::Cli,
+            }
+        );
+
+        assert!(
+            analisar(&argv(&[
+                "agenda", "add", "-w", "/x", "--prompt", "oi", "--after", "0"
+            ]))
+            .is_err()
+        );
+        assert!(
+            analisar(&argv(&[
+                "agenda", "add", "-w", "/x", "--prompt", "oi", "--after", "2w"
+            ]))
+            .is_err()
+        );
+        assert!(
+            montar(
+                "agenda",
+                &analisar(&argv(&["agenda", "add", "-w", "/x", "--prompt", "oi"])).expect("opções")
+            )
+            .is_err()
+        );
     }
 
     #[test]

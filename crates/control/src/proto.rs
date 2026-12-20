@@ -87,6 +87,26 @@ pub enum Acao {
         /// `true` = todos os projetos da janela; `false` = worktree ativa.
         todos: bool,
     },
+    /// Enfileira um agendamento simples numa worktree (horário ou após falha de script).
+    Agendar {
+        /// Worktree onde a ação roda (a branch sai dela).
+        worktree: PathBuf,
+        /// Rótulo opcional na fila.
+        nome: Option<String>,
+        /// Id do script (`scripts.json`) a rodar.
+        script: Option<String>,
+        /// Prompt enviado ao agente padrão (exclusivo com `script`).
+        prompt: Option<String>,
+        /// Atraso em segundos a partir de agora (obrigatório sem `apos_falha`).
+        atraso_segundos: Option<u64>,
+        /// Dispara quando um script do mesmo projeto falhar.
+        apos_falha: bool,
+    },
+    /// Cancela um agendamento pendente pelo id.
+    CancelarAgendamento {
+        /// Id devolvido por `agenda list`.
+        id: String,
+    },
     /// Digita o texto na aba e dá Enter (`03` §10.1: feito para prompt de agente).
     EnviarTexto {
         /// Aba alvo.
@@ -195,6 +215,8 @@ pub enum Consulta {
         /// Caminho da worktree.
         worktree: Option<PathBuf>,
     },
+    /// Fila de agendamentos pendente.
+    Agenda,
 }
 
 /// Pedido completo, com a origem (que a política consulta).
@@ -286,6 +308,21 @@ pub struct TabInfo {
     pub title: String,
 }
 
+/// Um agendamento na resposta de consulta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgendaInfo {
+    /// Id curto do agendamento.
+    pub id: String,
+    /// Rótulo exibido.
+    pub nome: String,
+    /// Caminho percent-encoded da worktree (id público).
+    pub worktree: String,
+    /// Ação (`script:<id>` ou `prompt:<texto>`).
+    pub acao: String,
+    /// Gatilho (`<unix>` ou `falha`).
+    pub quando: String,
+}
+
 /// Um painel na resposta de consulta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneInfo {
@@ -313,6 +350,8 @@ pub enum Resposta {
     Tabs(Vec<TabInfo>),
     /// Painéis.
     Panes(Vec<PaneInfo>),
+    /// Agendamentos pendentes.
+    Agenda(Vec<AgendaInfo>),
     /// Não deu: a mensagem vai para o stderr do CLI.
     Erro(String),
 }
@@ -377,6 +416,19 @@ struct TabWire {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct AgendaWire {
+    id: String,
+    #[serde(default)]
+    nome: String,
+    #[serde(default)]
+    worktree: String,
+    #[serde(default)]
+    acao: String,
+    #[serde(default)]
+    quando: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct PaneWire {
     id: u64,
     #[serde(default)]
@@ -400,6 +452,8 @@ struct RespostaWire {
     tabs: Option<Vec<TabWire>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     panes: Option<Vec<PaneWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agenda: Option<Vec<AgendaWire>>,
 }
 
 /// Serializa o pedido como uma linha JSON (sem o `\n`).
@@ -420,11 +474,12 @@ pub fn codificar_pedido(pedido: &Pedido) -> String {
                     Consulta::Worktrees => "worktrees",
                     Consulta::Tabs { .. } => "tabs",
                     Consulta::Panes { .. } => "panes",
+                    Consulta::Agenda => "agenda",
                 }
                 .to_owned(),
             ),
             params: match consulta {
-                Consulta::Repos | Consulta::Worktrees => None,
+                Consulta::Repos | Consulta::Worktrees | Consulta::Agenda => None,
                 Consulta::Tabs { worktree } | Consulta::Panes { worktree } => {
                     worktree.as_ref().map(|caminho| Params {
                         worktree: Some(deeplink::codificar_id(caminho)),
@@ -467,6 +522,7 @@ pub fn decodificar_pedido(linha: &str) -> Result<Pedido, Erro> {
                 "worktrees" => Ok(Pedido::Consulta(Consulta::Worktrees)),
                 "tabs" => Ok(Pedido::Consulta(Consulta::Tabs { worktree })),
                 "panes" => Ok(Pedido::Consulta(Consulta::Panes { worktree })),
+                "agenda" => Ok(Pedido::Consulta(Consulta::Agenda)),
                 outro => Err(Erro::Json(format!("consulta desconhecida: `{outro}`"))),
             }
         }
@@ -549,6 +605,22 @@ pub fn codificar_resposta(resposta: &Resposta) -> String {
             ),
             ..RespostaWire::default()
         },
+        Resposta::Agenda(lista) => RespostaWire {
+            ok: true,
+            agenda: Some(
+                lista
+                    .iter()
+                    .map(|info| AgendaWire {
+                        id: info.id.clone(),
+                        nome: info.nome.clone(),
+                        worktree: info.worktree.clone(),
+                        acao: info.acao.clone(),
+                        quando: info.quando.clone(),
+                    })
+                    .collect(),
+            ),
+            ..RespostaWire::default()
+        },
     };
 
     serde_json::to_string(&wire).unwrap_or_default()
@@ -618,6 +690,21 @@ pub fn decodificar_resposta(linha: &str) -> Result<Resposta, Erro> {
         ));
     }
 
+    if let Some(lista) = wire.agenda {
+        return Ok(Resposta::Agenda(
+            lista
+                .into_iter()
+                .map(|info| AgendaInfo {
+                    id: info.id,
+                    nome: info.nome,
+                    worktree: info.worktree,
+                    acao: info.acao,
+                    quando: info.quando,
+                })
+                .collect(),
+        ));
+    }
+
     if wire.ok {
         Ok(Resposta::Ok { id: wire.id })
     } else {
@@ -658,6 +745,17 @@ mod tests {
                 arquivada: true,
             },
             Acao::ApagarWorktree(PathBuf::from("/home/ana/api/.worktrees/x")),
+            Acao::Agendar {
+                worktree: PathBuf::from("/home/ana/api/.worktrees/x"),
+                nome: Some("rotina".into()),
+                script: None,
+                prompt: Some("rode testes".into()),
+                atraso_segundos: Some(3600),
+                apos_falha: false,
+            },
+            Acao::CancelarAgendamento {
+                id: "ag-1-0".into(),
+            },
         ];
 
         for acao in acoes {
@@ -714,6 +812,12 @@ mod tests {
                 worktree: Some(PathBuf::from("/home/ana/api"))
             })
         );
+
+        let agenda = codificar_pedido(&Pedido::Consulta(Consulta::Agenda));
+        assert_eq!(
+            decodificar_pedido(&agenda).expect("pedido"),
+            Pedido::Consulta(Consulta::Agenda)
+        );
     }
 
     #[test]
@@ -750,6 +854,13 @@ mod tests {
                 branch: Some("main".into()),
                 status: Status::Pinned,
                 focused: false,
+            }]),
+            Resposta::Agenda(vec![super::AgendaInfo {
+                id: "ag-1-0".into(),
+                nome: "testes".into(),
+                worktree: "%2Fhome%2Fana".into(),
+                acao: "script:test".into(),
+                quando: "falha".into(),
             }]),
         ];
 

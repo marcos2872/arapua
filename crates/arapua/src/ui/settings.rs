@@ -2,6 +2,7 @@
 //!
 //! Só desenha: o estado mora no `Settings` do `Root` e cada interação volta como [`SettingsAction`].
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -151,15 +152,6 @@ pub enum SettingsAction {
     RemoverScriptGlobal(String),
     /// Liga/desliga o chip de uso de tokens na barra de status.
     MostrarUsoTokens(bool),
-    /// Escolhe a conta do agente para o projeto ativo (`""` = padrão do agente).
-    ContaAgente {
-        /// Agente dono da conta.
-        agente: &'static str,
-        /// Nome da conta ou vazio para o padrão.
-        conta: String,
-    },
-    /// Cria a próxima conta numerada do agente e a seleciona no projeto ativo.
-    NovaContaAgente(&'static str),
     /// Instala a skill conhecida no agente.
     InstalarSkill(&'static str),
     /// Remove a skill conhecida do agente.
@@ -182,6 +174,8 @@ pub enum SettingsAction {
     CancelarAgendamento(String),
     /// Executa um agendamento da fila agora.
     ExecutarAgendamento(String),
+    /// Seleciona a worktree/branch onde o agendamento roda.
+    AgendaAlvo(PathBuf),
 }
 
 /// Chaves booleanas de notificação/agente editáveis na tela.
@@ -241,17 +235,21 @@ pub struct AgentRow {
     pub mcp_instalado: bool,
 }
 
-/// Linha de escolha de conta de agente para o projeto ativo.
+/// Opção do seletor de projeto/worktree da agenda.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContaDeAgenteRow {
-    /// Agente dono.
-    pub agente: &'static str,
-    /// Contas cadastradas.
-    pub contas: Vec<String>,
-    /// Conta selecionada no projeto ativo (`None` = padrão).
-    pub selecionada: Option<String>,
-    /// Nome do projeto ativo, quando há um.
-    pub projeto: Option<String>,
+pub struct AgendaAlvoRow {
+    /// Caminho da worktree (alvo da ação).
+    pub caminho: PathBuf,
+    /// Nome do projeto/repositório.
+    pub projeto: String,
+    /// Nome da worktree.
+    pub worktree: String,
+    /// Branch em checkout, quando existe.
+    pub branch: Option<String>,
+    /// Worktree arquivada.
+    pub arquivada: bool,
+    /// É a escolhida no formulário.
+    pub selecionado: bool,
 }
 
 /// Linha da fila de agendamentos, já formatada pelo app.
@@ -324,8 +322,8 @@ pub struct SettingsProps<'a> {
     pub tray_enabled: bool,
     /// Chip de uso de tokens/contexto na barra de status.
     pub show_token_usage: bool,
-    /// Contas de agente por projeto.
-    pub contas_agente: &'a [ContaDeAgenteRow],
+    /// Worktrees disponíveis para o seletor da agenda.
+    pub agenda_alvos: &'a [AgendaAlvoRow],
     /// Fila de agendamentos pendente.
     pub agendamentos: &'a [AgendamentoRow],
     /// O agendamento escolhido é prompt (senão script).
@@ -1445,7 +1443,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     )
                 };
 
-                let mut bloco = div()
+                let bloco = div()
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -1475,95 +1473,6 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                             .child(mcp),
                     );
 
-                if let Some(contas) = props
-                    .contas_agente
-                    .iter()
-                    .find(|linha| linha.agente == agente.nome)
-                {
-                    if contas.projeto.is_none() {
-                        bloco = bloco.child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child("conta do projeto: abra um repositório para escolher"),
-                        );
-                    } else {
-                        let mut escolha = segmented(format!("conta-{}", agente.nome));
-                        {
-                            let on_action = on_action.clone();
-                            let nome = agente.nome;
-                            escolha = escolha.child(choice(
-                                palette,
-                                format!("conta-{}-padrao", agente.nome),
-                                "padrão",
-                                contas.selecionada.is_none(),
-                                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                    on_action(
-                                        SettingsAction::ContaAgente {
-                                            agente: nome,
-                                            conta: String::new(),
-                                        },
-                                        window,
-                                        cx,
-                                    )
-                                },
-                            ));
-                        }
-                        for conta in &contas.contas {
-                            let on_action = on_action.clone();
-                            let nome = agente.nome;
-                            let valor = conta.clone();
-                            let atual = contas.selecionada.as_deref() == Some(conta.as_str());
-                            let chave = format!("conta-{}-{conta}", agente.nome);
-                            escolha = escolha.child(choice(
-                                palette,
-                                chave,
-                                conta.clone(),
-                                atual,
-                                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                    on_action(
-                                        SettingsAction::ContaAgente {
-                                            agente: nome,
-                                            conta: valor.clone(),
-                                        },
-                                        window,
-                                        cx,
-                                    )
-                                },
-                            ));
-                        }
-                        let nova = {
-                            let on_action = on_action.clone();
-                            let nome = agente.nome;
-                            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                                on_action(SettingsAction::NovaContaAgente(nome), window, cx)
-                            }
-                        };
-                        bloco = bloco.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(div().text_xs().text_color(rgb(palette.text_muted)).child(
-                                    format!(
-                                        "conta do projeto ({}):",
-                                        contas.projeto.clone().unwrap_or_default()
-                                    ),
-                                ))
-                                .child(escolha)
-                                .child(choice(
-                                    palette,
-                                    format!("conta-{}-nova", agente.nome),
-                                    "+ nova conta",
-                                    false,
-                                    nova,
-                                )),
-                        );
-                    }
-                }
-
                 column = column.child(bloco);
             }
 
@@ -1580,6 +1489,58 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .text_color(rgb(palette.text_muted))
                     .child("fila simples por worktree; um disparo só, cancelável antes de rodar"),
             );
+
+            let mut alvos = div()
+                .id(ElementId::Name("settings-agenda-alvos".into()))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1()
+                .h(px(150.0))
+                .w_full()
+                .overflow_y_scroll()
+                .p(px(theme::SPACE_XS))
+                .rounded(px(theme::RADIUS_SM))
+                .border_1()
+                .border_color(rgb(palette.border));
+            if props.agenda_alvos.is_empty() {
+                alvos = alvos.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child("nenhum projeto/worktree aberto"),
+                );
+            }
+            for (indice, alvo) in props.agenda_alvos.iter().enumerate() {
+                let mut rotulo = format!("{} · {}", alvo.projeto, alvo.worktree);
+                if let Some(branch) = &alvo.branch {
+                    rotulo.push_str(&format!(" ({branch})"));
+                }
+                if alvo.arquivada {
+                    rotulo.push_str(" · arquivada");
+                }
+                let caminho = alvo.caminho.clone();
+                let on_action = on_action.clone();
+                alvos = alvos.child(choice(
+                    palette,
+                    format!("agenda-worktree-{indice}"),
+                    rotulo,
+                    alvo.selecionado,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgendaAlvo(caminho.clone()), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "agenda-worktree",
+                "projeto / worktree",
+                alvos.into_any_element(),
+                Some(
+                    "o agendamento roda nesta worktree/branch; a seleção da sidebar não muda"
+                        .into(),
+                ),
+            ));
 
             if props.agendamentos.is_empty() {
                 column = column.child(

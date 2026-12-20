@@ -7,7 +7,6 @@ pub mod agenda;
 pub mod agentes;
 pub mod arquivo;
 pub mod caminhos;
-pub mod contas_agente;
 pub mod conversas;
 pub mod estado;
 pub mod extras;

@@ -34,7 +34,6 @@ mod acoes;
 mod agenda;
 mod atencao;
 mod busca;
-mod contas;
 mod controle;
 mod conversas;
 mod eventos;
@@ -197,8 +196,8 @@ pub struct Root {
     uso_rx: Option<std::sync::mpsc::Receiver<Option<persistence::UsoTokens>>>,
     /// Quando reler o uso de tokens.
     uso_due: Option<Instant>,
-    /// Contas de agente por projeto (`contas_agentes.json`).
-    contas_agentes: persistence::contas_agente::ContasAgentes,
+    /// Alvo da leitura de uso em andamento (para descartar resultado de aba antiga).
+    uso_alvo_pendente: Option<conversas::AlvoUso>,
     /// Fila persistida de agendamentos simples.
     agenda: persistence::agenda::Agenda,
     /// Quando verificar horários de agendamento.
@@ -213,6 +212,8 @@ pub struct Root {
     agenda_gatilho_falha: bool,
     /// Atraso inicial do agendamento por horário, em segundos.
     agenda_atraso: u64,
+    /// Worktree escolhida no seletor da agenda (`None` = a selecionada na sidebar).
+    agenda_alvo: Option<PathBuf>,
     /// Maior id de notificação já avisado no desktop (evita repetir no próximo quadro).
     ultima_notificacao_id: u64,
     /// Última leitura do fallback de presença (título/tela/processo).
@@ -1040,10 +1041,6 @@ impl Root {
         if let Some(aviso) = aviso_conversas {
             crate::log_warn!("{aviso}");
         }
-        let (contas_agentes, aviso_contas) = persistence::contas_agente::ContasAgentes::carregar();
-        if let Some(aviso) = aviso_contas {
-            crate::log_warn!("{aviso}");
-        }
         let agenda = Self::carregar_agenda();
         let mut state = State::new();
         state
@@ -1079,7 +1076,7 @@ impl Root {
             uso_ativo: None,
             uso_rx: None,
             uso_due: None,
-            contas_agentes,
+            uso_alvo_pendente: None,
             agenda,
             agenda_due: None,
             agenda_draft: String::new(),
@@ -1087,6 +1084,7 @@ impl Root {
             agenda_tipo_prompt: true,
             agenda_gatilho_falha: false,
             agenda_atraso: 300,
+            agenda_alvo: None,
             ultima_notificacao_id: 0,
             fallback_check: None,
             tarefa_pendente: None,

@@ -117,6 +117,38 @@ fn ferramentas() -> Value {
             }
         },
         {
+            "name": "arapua_agenda_list",
+            "description": "Lista a fila de agendamentos pendente (TSV: id, nome, worktree, ação, quando).",
+            "inputSchema": vazio
+        },
+        {
+            "name": "arapua_agenda_add",
+            "description": "Agenda um script ou um prompt (agente padrão) numa worktree, por atraso ou após falha de script. Use o caminho da worktree (veja arapua_worktrees).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "worktree": {"type": "string", "description": "Caminho da worktree onde a ação roda"},
+                    "script": {"type": "string", "description": "Id do script em scripts.json (exclui prompt)"},
+                    "prompt": {"type": "string", "description": "Prompt enviado ao agente padrão (exclui script)"},
+                    "delay": {"type": "string", "description": "Atraso antes de rodar: 30s, 10m, 2h, 1d (padrão 5m)"},
+                    "on_failure": {"type": "boolean", "description": "Dispara quando um script do projeto falhar (ignora delay)"},
+                    "name": {"type": "string", "description": "Rótulo opcional na fila"}
+                },
+                "required": ["worktree"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "arapua_agenda_cancel",
+            "description": "Cancela um agendamento pendente pelo id devolvido por arapua_agenda_list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+                "required": ["id"],
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "arapua_worktree_select",
             "description": "Seleciona uma worktree pelo caminho.",
             "inputSchema": {
@@ -128,7 +160,7 @@ fn ferramentas() -> Value {
         },
         {
             "name": "arapua_settings",
-            "description": "Abre Configurações numa seção opcional (geral, terminal, atalhos, agentes, scripts, dev).",
+            "description": "Abre Configurações numa seção opcional (geral, terminal, atalhos, agentes, scripts, agenda, dev).",
             "inputSchema": {
                 "type": "object",
                 "properties": {"section": {"type": "string"}},
@@ -196,6 +228,38 @@ fn argv_da_ferramenta(nome: &str, args: &Value) -> Option<Vec<String>> {
                 argv.push("--all".to_owned());
             }
         }
+        "arapua_agenda_list" => argv.extend(["agenda", "list"].map(str::to_owned)),
+        "arapua_agenda_add" => {
+            let worktree = texto_arg(args, "worktree")?;
+            let script = texto_arg(args, "script");
+            let prompt = texto_arg(args, "prompt");
+            if script.is_some() == prompt.is_some() {
+                return None;
+            }
+            argv.extend(["agenda", "add", "-w", &worktree].map(str::to_owned));
+            if let Some(nome) = texto_arg(args, "name") {
+                argv.push("--name".to_owned());
+                argv.push(nome);
+            }
+            if let Some(script) = script {
+                argv.push("--script".to_owned());
+                argv.push(script);
+            } else {
+                argv.push("--prompt".to_owned());
+                argv.push(prompt?);
+            }
+            if bool_arg(args, "on_failure") {
+                argv.push("--on-failure".to_owned());
+            } else {
+                let delay = texto_arg(args, "delay").unwrap_or_else(|| "5m".to_owned());
+                argv.push("--after".to_owned());
+                argv.push(delay);
+            }
+        }
+        "arapua_agenda_cancel" => {
+            let id = texto_arg(args, "id")?;
+            argv.extend(["agenda", "cancel", &id].map(str::to_owned));
+        }
         "arapua_worktree_select" => {
             let caminho = texto_arg(args, "path")?;
             argv.extend(["worktree", "select", &caminho].map(str::to_owned));
@@ -223,13 +287,20 @@ fn chamar_ferramenta(id: Value, params: &Value, executar: Executor<'_>) -> Strin
         return erro(id, -32602, &format!("ferramenta desconhecida: {nome}"));
     };
     match executar(&argv) {
-        Ok(saida) => resposta(
-            id,
-            json!({
-                "content": [{"type": "text", "text": saida}],
-                "isError": false
-            }),
-        ),
+        Ok(saida) => {
+            let saida = if saida.trim().is_empty() {
+                "ok".to_owned()
+            } else {
+                saida
+            };
+            resposta(
+                id,
+                json!({
+                    "content": [{"type": "text", "text": saida}],
+                    "isError": false
+                }),
+            )
+        }
         Err(erro_cli) => resposta(
             id,
             json!({
@@ -359,6 +430,8 @@ mod tests {
         assert!(nomes.contains(&"arapua_worktrees"));
         assert!(nomes.contains(&"arapua_tab_send"));
         assert!(nomes.contains(&"arapua_broadcast"));
+        assert!(nomes.contains(&"arapua_agenda_add"));
+        assert!(nomes.contains(&"arapua_agenda_cancel"));
     }
 
     #[test]
@@ -371,6 +444,18 @@ mod tests {
         let valor: Value = serde_json::from_str(&ok).expect("json");
         assert_eq!(valor["result"]["isError"], false);
         assert_eq!(valor["result"]["content"][0]["text"], "tab send 7 -i oi");
+
+        let agenda = lidar_linha(
+            r#"{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"arapua_agenda_add","arguments":{"worktree":"/repo/wt","prompt":"rode os testes","delay":"2h","name":"testes"}}}"#,
+            &mut executar_falso,
+        )
+        .expect("resposta");
+        let valor: Value = serde_json::from_str(&agenda).expect("json");
+        assert_eq!(valor["result"]["isError"], false);
+        assert_eq!(
+            valor["result"]["content"][0]["text"],
+            "agenda add -w /repo/wt --name testes --prompt rode os testes --after 2h"
+        );
 
         let falha = lidar_linha(
             r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"arapua_repos","arguments":{}}}"#,

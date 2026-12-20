@@ -34,7 +34,15 @@ sobre o próprio terminal. As variáveis `ARAPUA_WORKTREE_PATH`, `ARAPUA_TAB_ID`
 - `arapua tab list` / `arapua tab new [-i <texto>] [--title <título>]` / `arapua tab send -i <texto>`
 - `arapua pane list` / `arapua pane split -d h|v` / `arapua pane focus -d next|prev`
 - `arapua broadcast -i <texto> [--all]`
-- `arapua settings [geral|terminal|atalhos|agentes|scripts|dev]`
+- `arapua agenda list`
+- `arapua agenda add -w <worktree> --script <id> --after 30m` (ou `--on-failure`)
+- `arapua agenda add -w <worktree> --prompt "texto" --after 2h`
+- `arapua agenda cancel <id>`
+- `arapua settings [geral|terminal|atalhos|agentes|scripts|agenda|dev]`
+
+Pelo MCP local (`arapua mcp`, ferramentas `arapua_*`), use `arapua_worktrees` para descobrir o
+caminho da worktree e `arapua_agenda_add` para agendar (com `script` ou `prompt`, `delay` como
+`30m`/`2h`/`1d`, ou `on_failure: true`), `arapua_agenda_list` e `arapua_agenda_cancel`.
 
 Não imprima segredos no terminal; comandos que digitam em PTYs passam pela política de ações
 automatizadas do app.

@@ -7,7 +7,26 @@ use super::*;
 use persistence::{Conversa, IndiceConversas, UsoTokens};
 
 const CONVERSAS_TICK: Duration = Duration::from_secs(300);
-const USO_TICK: Duration = Duration::from_secs(3);
+const USO_TICK: Duration = Duration::from_secs(1);
+
+/// De onde ler o uso de tokens da aba focada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AlvoUso {
+    /// Conversa com id conhecido (hook/retomada ou índice).
+    Conversa {
+        /// Agente dono.
+        agente: String,
+        /// Id da sessão do agente.
+        id: String,
+    },
+    /// OpenCode sem id na aba: a sessão mais recente daquele diretório.
+    Diretorio {
+        /// Agente dono (`opencode`).
+        agente: String,
+        /// Diretório da worktree/aba.
+        diretorio: PathBuf,
+    },
+}
 
 impl Root {
     /// Drena/agenda a varredura das conversas dos agentes.
@@ -148,6 +167,7 @@ impl Root {
                 cx.notify();
             }
             self.uso_rx = None;
+            self.uso_alvo_pendente = None;
             return;
         }
 
@@ -155,14 +175,24 @@ impl Root {
             match rx.try_recv() {
                 Ok(uso) => {
                     self.uso_rx = None;
-                    if self.uso_ativo != uso {
-                        self.uso_ativo = uso;
+                    let pendente = self.uso_alvo_pendente.take();
+                    // A aba pode ter mudado enquanto a leitura rodava: descarta o resultado velho
+                    // e deixa o próximo tick ler o alvo atual sem esperar o intervalo.
+                    if pendente.is_some() && pendente == self.alvo_do_uso() {
+                        if self.uso_ativo != uso {
+                            self.uso_ativo = uso;
+                            cx.notify();
+                        }
+                    } else {
+                        self.uso_ativo = None;
+                        self.uso_due = Some(Instant::now());
                         cx.notify();
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.uso_rx = None;
+                    self.uso_alvo_pendente = None;
                 }
             }
         }
@@ -173,7 +203,7 @@ impl Root {
         }
         self.uso_due = Some(agora + USO_TICK);
 
-        let Some((agente, id)) = self.alvo_do_uso() else {
+        let Some(alvo) = self.alvo_do_uso() else {
             if self.uso_ativo.take().is_some() {
                 cx.notify();
             }
@@ -183,23 +213,36 @@ impl Root {
             return;
         };
         let conversas = self.conversas.clone();
+        let alvo_thread = alvo.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let uso = persistence::conversas::uso(&home, &agente, &id, &conversas);
+            let uso = match alvo_thread {
+                AlvoUso::Conversa { agente, id } => {
+                    persistence::conversas::uso(&home, &agente, &id, &conversas)
+                }
+                AlvoUso::Diretorio { agente, diretorio } => {
+                    persistence::conversas::uso_do_diretorio(&home, &agente, &diretorio)
+                }
+            };
             tx.send(uso).ok();
         });
+        self.uso_alvo_pendente = Some(alvo);
         self.uso_rx = Some(rx);
     }
 
-    /// Agente e id da conversa da aba focada: `retomada` ou a conversa recente do projeto.
-    fn alvo_do_uso(&self) -> Option<(String, String)> {
+    /// Alvo de leitura da aba focada: `retomada`, conversa recente do projeto ou OpenCode por
+    /// diretório (quando o plugin não reporta id de sessão).
+    fn alvo_do_uso(&self) -> Option<AlvoUso> {
         let tab = self.focused_tab()?;
         let aba = self.aba(tab)?;
         if let Some(retomada) = &aba.retomada
             && let Some(argv) = agente::retomada_argv(&retomada.agente, &retomada.comando)
             && let Some(id) = argv.get(2)
         {
-            return Some((retomada.agente.clone(), id.clone()));
+            return Some(AlvoUso::Conversa {
+                agente: retomada.agente.clone(),
+                id: id.clone(),
+            });
         }
         if aba.agents.is_empty() {
             return None;
@@ -211,13 +254,28 @@ impl Root {
             .map(|registro| registro.id.as_str())
             .filter(|id| !id.is_empty())
             .collect();
-        self.conversas
+        if let Some(conversa) = self
+            .conversas
             .iter()
             .filter(|conversa| {
                 conversa.cwd.starts_with(&raiz) && agentes.contains(&conversa.agente.as_str())
             })
             .max_by_key(|conversa| conversa.quando)
-            .map(|conversa| (conversa.agente.clone(), conversa.id.clone()))
+        {
+            return Some(AlvoUso::Conversa {
+                agente: conversa.agente.clone(),
+                id: conversa.id.clone(),
+            });
+        }
+        if agentes.contains(&"opencode")
+            && let Some(diretorio) = self.worktree_directory(tab).or(Some(raiz))
+        {
+            return Some(AlvoUso::Diretorio {
+                agente: "opencode".to_owned(),
+                diretorio,
+            });
+        }
+        None
     }
 
     /// Chip da barra de status (`None` quando desligado ou sem leitura ainda).

@@ -1,11 +1,27 @@
 //! Agendamentos simples (`T735`): fila persistida, disparo por horário ou falha de script.
 
 use super::*;
-use crate::ui::settings::AgendamentoRow;
+use crate::ui::settings::{AgendaAlvoRow, AgendamentoRow};
 use core_state::agenda::{AcaoAgenda, Agendamento, Gatilho};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static SEQUENCIA: AtomicU64 = AtomicU64::new(0);
+
+/// Dados de um agendamento pedido pelo CLI/MCP.
+pub(super) struct NovoAgendamento {
+    /// Worktree onde a ação roda.
+    pub worktree: PathBuf,
+    /// Rótulo opcional.
+    pub nome: Option<String>,
+    /// Id do script (exclusivo com `prompt`).
+    pub script: Option<String>,
+    /// Prompt enviado ao agente padrão (exclusivo com `script`).
+    pub prompt: Option<String>,
+    /// Atraso em segundos (obrigatório sem `apos_falha`).
+    pub atraso_segundos: Option<u64>,
+    /// Dispara após falha de script do projeto.
+    pub apos_falha: bool,
+}
 
 fn unix_agora() -> i64 {
     std::time::SystemTime::now()
@@ -34,6 +50,188 @@ fn resumo_quando(gatilho: &Gatilho, agora: i64) -> String {
 }
 
 impl Root {
+    /// Worktree escolhida no seletor da agenda, ou a selecionada na sidebar.
+    pub(super) fn worktree_da_agenda(&self) -> Option<WorktreeId> {
+        if let Some(caminho) = &self.agenda_alvo
+            && let Some(id) = self
+                .state
+                .repositories
+                .iter()
+                .flat_map(|repo| repo.worktrees.iter())
+                .find(|worktree| &worktree.path == caminho)
+                .map(|worktree| worktree.id)
+        {
+            return Some(id);
+        }
+        self.state.selected_worktree
+    }
+
+    /// Opções de projeto/worktree/branch do seletor da tela de agenda.
+    pub(super) fn agenda_alvos_da_tela(&self) -> Vec<AgendaAlvoRow> {
+        let selecionado = self.worktree_da_agenda();
+        let mut linhas = Vec::new();
+        for repo in &self.state.repositories {
+            for worktree in &repo.worktrees {
+                linhas.push(AgendaAlvoRow {
+                    caminho: worktree.path.clone(),
+                    projeto: repo.name.clone(),
+                    worktree: worktree.name.clone(),
+                    branch: worktree.branch.clone(),
+                    arquivada: worktree.archived,
+                    selecionado: selecionado == Some(worktree.id),
+                });
+            }
+        }
+        linhas
+    }
+
+    /// Valida e grava um agendamento; devolve o id criado.
+    fn adicionar_agendamento(
+        &mut self,
+        projeto: PathBuf,
+        worktree: PathBuf,
+        nome: Option<String>,
+        acao: AcaoAgenda,
+        gatilho: Gatilho,
+    ) -> String {
+        let agora = unix_agora();
+        let id = format!("ag-{agora}-{}", SEQUENCIA.fetch_add(1, Ordering::Relaxed));
+        let nome = nome
+            .map(|valor| valor.trim().to_owned())
+            .filter(|valor| !valor.is_empty())
+            .unwrap_or_else(|| match &acao {
+                AcaoAgenda::Script { script } => format!("script: {script}"),
+                AcaoAgenda::Prompt { texto, .. } => {
+                    let curto: String = texto.chars().take(42).collect();
+                    format!("prompt: {curto}")
+                }
+            });
+        self.agenda.itens.push(Agendamento {
+            id: id.clone(),
+            nome,
+            projeto,
+            worktree,
+            acao,
+            gatilho,
+            criado: agora,
+        });
+        self.salvar_agenda();
+        id
+    }
+
+    /// Scripts efetivos de um repositório lidos do disco (para validar agenda de outra worktree).
+    fn scripts_do_repo(&self, raiz: &Path) -> Vec<core_state::script::Efetivo> {
+        let repo = persistence::scripts::carregar(raiz)
+            .map(|lido| lido.scripts)
+            .unwrap_or_default();
+        let globais = persistence::scripts::carregar_globais()
+            .map(|lido| lido.scripts)
+            .unwrap_or_default();
+        core_state::script::efetivos(&repo, &globais)
+    }
+
+    /// Cria um agendamento vindo do CLI/MCP (`arapua agenda add`).
+    pub(super) fn agendar_externo(
+        &mut self,
+        pedido: NovoAgendamento,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<u64>, String> {
+        let id_worktree = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|candidata| candidata.path.as_path() == pedido.worktree.as_path())
+            .map(|worktree| worktree.id)
+            .ok_or_else(|| format!("worktree desconhecida: {}", pedido.worktree.display()))?;
+        let Some((projeto, caminho)) = self
+            .state
+            .worktree_location(id_worktree)
+            .map(|(repo, wt)| (repo.path.clone(), wt.path.clone()))
+        else {
+            return Err(format!(
+                "worktree desconhecida: {}",
+                pedido.worktree.display()
+            ));
+        };
+        let script = pedido.script.filter(|valor| !valor.trim().is_empty());
+        let prompt = pedido.prompt.filter(|valor| !valor.trim().is_empty());
+        if script.is_some() == prompt.is_some() {
+            return Err("informe --script <id> ou --prompt <texto> (só um)".to_owned());
+        }
+        let acao = if let Some(script) = script {
+            if !self
+                .scripts_do_repo(&projeto)
+                .iter()
+                .any(|efetivo| efetivo.script.id == script)
+            {
+                return Err(format!("script `{script}` não existe neste repositório"));
+            }
+            AcaoAgenda::Script { script }
+        } else {
+            AcaoAgenda::Prompt {
+                texto: prompt.expect("prompt validado"),
+                agente: None,
+            }
+        };
+        let gatilho = if pedido.apos_falha {
+            Gatilho::AposFalha
+        } else {
+            let atraso = pedido
+                .atraso_segundos
+                .filter(|segundos| *segundos > 0)
+                .ok_or_else(|| "informe --after <tempo> ou --on-failure".to_owned())?;
+            Gatilho::Horario {
+                unix: unix_agora() + atraso as i64,
+            }
+        };
+        let id = self.adicionar_agendamento(projeto, caminho, pedido.nome, acao, gatilho);
+        self.status_sucesso = Some((
+            format!("agendamento {id} adicionado à fila"),
+            Instant::now() + Duration::from_secs(3),
+        ));
+        cx.notify();
+        Ok(None)
+    }
+
+    /// Cancela um agendamento pelo CLI/MCP.
+    pub(super) fn cancelar_agendamento_externo(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<u64>, String> {
+        if !core_state::agenda::remover(&mut self.agenda.itens, id) {
+            return Err(format!("agendamento não encontrado: {id}"));
+        }
+        self.salvar_agenda();
+        cx.notify();
+        Ok(None)
+    }
+
+    /// Lista para a consulta `agenda` do socket/CLI/MCP.
+    pub(super) fn agenda_para_consulta(&self) -> Vec<control::AgendaInfo> {
+        core_state::agenda::em_ordem(&self.agenda.itens)
+            .into_iter()
+            .filter_map(|indice| self.agenda.itens.get(indice))
+            .map(|item| control::AgendaInfo {
+                id: item.id.clone(),
+                nome: item.nome.clone(),
+                worktree: control::deeplink::codificar_id(&item.worktree),
+                acao: match &item.acao {
+                    AcaoAgenda::Script { script } => format!("script:{script}"),
+                    AcaoAgenda::Prompt { texto, .. } => {
+                        let curto: String = texto.chars().take(120).collect();
+                        format!("prompt:{curto}")
+                    }
+                },
+                quando: match item.gatilho {
+                    Gatilho::Horario { unix } => unix.to_string(),
+                    Gatilho::AposFalha => "falha".to_owned(),
+                },
+            })
+            .collect()
+    }
+
     /// Linhas da tela de Configurações → agenda.
     pub(super) fn agendamentos_da_tela(&self) -> Vec<AgendamentoRow> {
         let agora = unix_agora();
@@ -115,8 +313,9 @@ impl Root {
             cx.notify();
             return;
         }
-        let Some(worktree_id) = self.state.selected_worktree else {
-            self.state.last_error = Some("agendamento: selecione uma worktree primeiro".to_owned());
+        let Some(worktree_id) = self.worktree_da_agenda() else {
+            self.state.last_error =
+                Some("agendamento: selecione um projeto/worktree primeiro".to_owned());
             cx.notify();
             return;
         };
@@ -139,8 +338,7 @@ impl Root {
             )
         } else {
             if !self
-                .state
-                .scripts
+                .scripts_do_repo(&projeto)
                 .iter()
                 .any(|efetivo| efetivo.script.id == alvo)
             {
@@ -158,25 +356,14 @@ impl Root {
             )
         };
 
-        let agora = unix_agora();
         let gatilho = if self.agenda_gatilho_falha {
             Gatilho::AposFalha
         } else {
             Gatilho::Horario {
-                unix: agora + self.agenda_atraso as i64,
+                unix: unix_agora() + self.agenda_atraso as i64,
             }
         };
-        let id = format!("ag-{agora}-{}", SEQUENCIA.fetch_add(1, Ordering::Relaxed));
-        self.agenda.itens.push(Agendamento {
-            id: id.clone(),
-            nome,
-            projeto,
-            worktree,
-            acao,
-            gatilho,
-            criado: agora,
-        });
-        self.salvar_agenda();
+        let id = self.adicionar_agendamento(projeto, worktree, Some(nome), acao, gatilho);
         self.agenda_draft.clear();
         self.agenda_editando = false;
         self.status_sucesso = Some((

@@ -1248,17 +1248,13 @@ impl Root {
             SettingsAction::MostrarUsoTokens(ligado) => {
                 self.settings.show_token_usage = ligado;
                 self.uso_due = None;
+                self.uso_rx = None;
+                self.uso_alvo_pendente = None;
                 if !ligado {
                     self.uso_ativo = None;
                 }
                 self.save_settings();
                 cx.notify();
-            }
-            SettingsAction::ContaAgente { agente, conta } => {
-                self.definir_conta_agente(agente, &conta, cx);
-            }
-            SettingsAction::NovaContaAgente(agente) => {
-                self.nova_conta_agente(agente, cx);
             }
             SettingsAction::InstalarSkill(nome) => {
                 self.aplicar_extra_agente(nome, persistence::extras::Operacao::InstalarSkill, cx);
@@ -1298,6 +1294,10 @@ impl Root {
             }
             SettingsAction::ExecutarAgendamento(id) => {
                 self.disparar_agendamento(&id, cx);
+            }
+            SettingsAction::AgendaAlvo(caminho) => {
+                self.agenda_alvo = Some(caminho);
+                cx.notify();
             }
         }
     }
@@ -1339,7 +1339,7 @@ impl Root {
 
         let weak = cx.weak_entity();
         let presets_agente = presets_de_agente();
-        let contas_agente = self.contas_da_tela();
+        let agenda_alvos = self.agenda_alvos_da_tela();
         let agendamentos = self.agendamentos_da_tela();
         settings_screen(
             &palette,
@@ -1371,7 +1371,7 @@ impl Root {
                 auto_prune_days: self.settings.auto_prune_days,
                 tray_enabled: self.settings.tray_enabled,
                 show_token_usage: self.settings.show_token_usage,
-                contas_agente: &contas_agente,
+                agenda_alvos: &agenda_alvos,
                 agendamentos: &agendamentos,
                 agenda_tipo_prompt: self.agenda_tipo_prompt,
                 agenda_gatilho_falha: self.agenda_gatilho_falha,
