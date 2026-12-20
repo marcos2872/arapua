@@ -307,6 +307,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | `/proc/<pid>/stat` do processo em primeiro plano | `terminal::pty::tests::stat_do_proc_separa_comm_com_espacos` |
 | Cópia de arquivos locais ignorados para worktree nova | `git_repo::tests::worktree_nova_herda_so_arquivos_locais_ignorados`, `git_repo::tests::wildcard_de_arquivo_local_casa_nome_e_caminho` |
 | Chaves novas de notificação/som/não perturbe/cópia local/fonte do terminal | `arapua::settings::tests::notificacao_do_sistema_som_e_fonte_do_terminal_vao_e_voltam` |
+| `config.json` gerado é JSON válido e `load_de` preserva todas as chaves; todos os temas de terminal ida e volta; escapes de caminho | `arapua::settings::tests::{config_gerado_e_json_valido_e_load_de_preserva_tudo, todos_os_temas_de_terminal_sobrevivem_ao_config, caminho_com_aspas_sobrevive}` |
 | CLI e deeplinks de `repo`, `worktree new/list` e `settings` | `control::cli::tests::repo_worktree_e_settings_viram_pedido`, `control::deeplink::tests::rotas_de_repo_e_worktree_novo` |
 | Temas de terminal: todas as paletas distintas e roundtrip do nome | `terminal::palette::tests::paletas_diferem_entre_si` |
 

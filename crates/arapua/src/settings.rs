@@ -305,7 +305,7 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"terminal_font\": {terminal_font},\n  \"font_size\": {},,\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"terminal_font\": {terminal_font},\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
   \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
@@ -518,14 +518,57 @@ fn boolean_of(text: &str, key: &str) -> Option<bool> {
     }
 }
 
-/// Escapa `\` e `"` para caber numa string JSON.
+/// Escapa `\` e `"` e os controles que não podem aparecer crus numa string JSON.
 fn escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
+    let mut escapa = String::with_capacity(text.len());
+    for caractere in text.chars() {
+        match caractere {
+            '\\' => escapa.push_str("\\\\"),
+            '"' => escapa.push_str("\\\""),
+            '\n' => escapa.push_str("\\n"),
+            '\r' => escapa.push_str("\\r"),
+            '\t' => escapa.push_str("\\t"),
+            c if c.is_control() => escapa.push_str(&format!("\\u{:04x}", c as u32)),
+            c => escapa.push(c),
+        }
+    }
+    escapa
 }
 
 /// Desfaz o escape mínimo do que gravamos.
 fn unescape(text: &str) -> String {
-    text.replace("\\\"", "\"").replace("\\\\", "\\")
+    let mut texto = String::with_capacity(text.len());
+    let mut caracteres = text.chars();
+    while let Some(caractere) = caracteres.next() {
+        if caractere != '\\' {
+            texto.push(caractere);
+            continue;
+        }
+        match caracteres.next() {
+            Some('"') => texto.push('"'),
+            Some('\\') => texto.push('\\'),
+            Some('n') => texto.push('\n'),
+            Some('r') => texto.push('\r'),
+            Some('t') => texto.push('\t'),
+            Some('u') => {
+                let hex: String = caracteres.by_ref().take(4).collect();
+                if let Ok(codigo) = u32::from_str_radix(&hex, 16)
+                    && let Some(decodificado) = char::from_u32(codigo)
+                {
+                    texto.push(decodificado);
+                } else {
+                    texto.push_str("\\u");
+                    texto.push_str(&hex);
+                }
+            }
+            Some(outro) => {
+                texto.push('\\');
+                texto.push(outro);
+            }
+            None => texto.push('\\'),
+        }
+    }
+    texto
 }
 
 #[cfg(test)]
@@ -627,6 +670,65 @@ mod tests {
     }
 
     #[test]
+    fn config_gerado_e_json_valido_e_load_de_preserva_tudo() {
+        let mut settings = Settings {
+            theme: ThemePref::Dark,
+            terminal_theme: TerminalTheme::TokyoNight,
+            terminal_font: Some("Fira Code".to_owned()),
+            font_size: 17.0,
+            app_font_size: 18.0,
+            sidebar_width: 340.0,
+            inspector: InspectorPref::Git,
+            inspector_width: 480.0,
+            file_manager: Some("superfile".to_owned()),
+            default_path: Some(PathBuf::from("/home/marcos/projetos")),
+            show_fps: true,
+            resume_sessions: false,
+            automated_action_policy: control::Politica::Never,
+            agent_presence_badges: false,
+            in_app_notifications: false,
+            mute_notifications_for_active_surface: false,
+            rich_agent_notifications: false,
+            notification_retention: 500,
+            system_notifications: false,
+            notification_sound: true,
+            do_not_disturb: true,
+            copy_local_files: false,
+            ..Settings::default()
+        };
+        settings.shortcuts.set(Shortcut::NewTab, "ctrl-alt-j");
+
+        let texto = settings.to_json();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&texto).is_ok(),
+            "config.json precisa ser JSON válido:\n{texto}"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join("config.json");
+        std::fs::write(&caminho, &texto).expect("escrever");
+        let (lido, gravavel, aviso) = Settings::load_de(&caminho);
+
+        assert_eq!(lido, settings);
+        assert!(gravavel);
+        assert_eq!(aviso, None);
+        assert!(!dir.path().join("config.json.corrupt").exists());
+    }
+
+    #[test]
+    fn todos_os_temas_de_terminal_sobrevivem_ao_config() {
+        for tema in TerminalTheme::ALL {
+            let settings = Settings {
+                terminal_theme: tema,
+                ..Settings::default()
+            };
+            let texto = settings.to_json();
+            assert!(serde_json::from_str::<serde_json::Value>(&texto).is_ok());
+            assert_eq!(Settings::parse(&texto).terminal_theme, tema);
+        }
+    }
+
+    #[test]
     fn politica_de_acao_automatizada_ida_e_volta() {
         for politica in control::Politica::ALL {
             let settings = Settings {
@@ -697,11 +799,16 @@ mod tests {
     #[test]
     fn caminho_com_aspas_sobrevive() {
         let settings = Settings {
-            default_path: Some(PathBuf::from("/tmp/minha \"pasta\"")),
+            default_path: Some(PathBuf::from("/tmp/minha \"pasta\"\n\t\\fim")),
             ..Settings::default()
         };
 
-        assert_eq!(Settings::parse(&settings.to_json()), settings);
+        let texto = settings.to_json();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&texto).is_ok(),
+            "escapes precisam gerar JSON válido:\n{texto}"
+        );
+        assert_eq!(Settings::parse(&texto), settings);
     }
 
     #[test]
