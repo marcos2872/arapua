@@ -858,7 +858,7 @@ impl Root {
             self.commit_font();
         }
         self.agenda_editando = false;
-        self.agenda_seletor = agenda::SeletorAgenda::Fechado;
+        self.agenda_select_aberto = agenda::SeletorAgenda::Fechado;
         if editando_caminho {
             self.commit_default_path(cx);
         }
@@ -1132,7 +1132,7 @@ impl Root {
                     self.commit_manager();
                 }
                 self.agenda_editando = false;
-                self.agenda_seletor = agenda::SeletorAgenda::Fechado;
+                self.agenda_select_aberto = agenda::SeletorAgenda::Fechado;
                 self.overlay = Some(Overlay::Settings {
                     section,
                     editing_path: false,
@@ -1297,14 +1297,14 @@ impl Root {
             SettingsAction::ExecutarAgendamento(id) => {
                 self.disparar_agendamento(&id, cx);
             }
-            SettingsAction::AgendaAbrirSeletor => self.abrir_seletor_agenda(cx),
+            SettingsAction::AgendaAbrirSeletorProjeto => self.abrir_select_projeto(cx),
+            SettingsAction::AgendaAbrirSeletorWorktree => self.abrir_select_worktree(cx),
             SettingsAction::AgendaSelecionarProjeto(caminho) => {
                 self.selecionar_projeto_agenda(caminho, cx);
             }
             SettingsAction::AgendaAlvo(caminho) => {
                 self.selecionar_worktree_agenda(caminho, cx);
             }
-            SettingsAction::AgendaVoltarProjetos => self.voltar_projetos_agenda(cx),
         }
     }
 
@@ -1347,11 +1347,11 @@ impl Root {
         let presets_agente = presets_de_agente();
         let agenda_projetos = self.agenda_projetos_da_tela();
         let agenda_alvos = self.agenda_alvos_da_tela();
-        let agenda_rotulo = self.agenda_rotulo();
-        let agenda_mostrando_projetos = self.agenda_seletor == agenda::SeletorAgenda::Projetos;
-        let agenda_mostrando_worktrees =
-            matches!(self.agenda_seletor, agenda::SeletorAgenda::Worktrees(_));
-        let agenda_projeto_aberto = self.agenda_projeto_aberto();
+        let agenda_projeto_rotulo = self.agenda_projeto_rotulo();
+        let agenda_worktree_rotulo = self.agenda_worktree_rotulo();
+        let agenda_worktree_habilitado = self.agenda_worktree_habilitado();
+        let agenda_projeto_aberto = self.agenda_select_aberto == agenda::SeletorAgenda::Projeto;
+        let agenda_worktree_aberto = self.agenda_select_aberto == agenda::SeletorAgenda::Worktree;
         let agendamentos = self.agendamentos_da_tela();
         settings_screen(
             &palette,
@@ -1385,10 +1385,11 @@ impl Root {
                 show_token_usage: self.settings.show_token_usage,
                 agenda_projetos: &agenda_projetos,
                 agenda_alvos: &agenda_alvos,
-                agenda_rotulo,
-                agenda_mostrando_projetos,
-                agenda_mostrando_worktrees,
+                agenda_projeto_rotulo,
+                agenda_worktree_rotulo,
+                agenda_worktree_habilitado,
                 agenda_projeto_aberto,
+                agenda_worktree_aberto,
                 agendamentos: &agendamentos,
                 agenda_tipo_prompt: self.agenda_tipo_prompt,
                 agenda_gatilho_falha: self.agenda_gatilho_falha,

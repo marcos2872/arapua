@@ -7,16 +7,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SEQUENCIA: AtomicU64 = AtomicU64::new(0);
 
-/// Etapa do seletor de projeto/worktree da tela de agenda.
+/// Qual select da tela de agenda está aberto.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) enum SeletorAgenda {
-    /// Fechado: mostra só o botão com a escolha atual.
+    /// Nenhum select aberto.
     #[default]
     Fechado,
-    /// Escolhendo o projeto.
-    Projetos,
-    /// Escolhendo a worktree de um projeto (caminho da raiz do repositório).
-    Worktrees(PathBuf),
+    /// Lista de projetos aberta.
+    Projeto,
+    /// Lista de worktrees do projeto aberta.
+    Worktree,
 }
 
 /// Dados de um agendamento pedido pelo CLI/MCP.
@@ -62,7 +62,24 @@ fn resumo_quando(gatilho: &Gatilho, agora: i64) -> String {
 }
 
 impl Root {
-    /// Worktree escolhida no seletor da agenda, ou a selecionada na sidebar.
+    /// Projeto atual da agenda: o escolhido no primeiro select, senão o da worktree da sidebar.
+    fn projeto_da_agenda(&self) -> Option<&core_state::Repository> {
+        if let Some(caminho) = &self.agenda_projeto
+            && let Some(repo) = self
+                .state
+                .repositories
+                .iter()
+                .find(|repo| &repo.path == caminho)
+        {
+            return Some(repo);
+        }
+        self.state
+            .selected_worktree
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo)
+    }
+
+    /// Worktree escolhida nos selects da agenda (ou a selecionada na sidebar).
     pub(super) fn worktree_da_agenda(&self) -> Option<WorktreeId> {
         if let Some(caminho) = &self.agenda_alvo
             && let Some(id) = self
@@ -75,15 +92,25 @@ impl Root {
         {
             return Some(id);
         }
+        if let Some(repo) = self.agenda_projeto.as_ref().and_then(|caminho| {
+            self.state
+                .repositories
+                .iter()
+                .find(|repo| &repo.path == caminho)
+        }) {
+            return repo
+                .worktrees
+                .iter()
+                .find(|worktree| worktree.is_main)
+                .or_else(|| repo.worktrees.first())
+                .map(|worktree| worktree.id);
+        }
         self.state.selected_worktree
     }
 
-    /// Projetos abertos para a primeira etapa do seletor de agenda.
+    /// Projetos abertos para o primeiro select da agenda.
     pub(super) fn agenda_projetos_da_tela(&self) -> Vec<AgendaProjetoRow> {
-        let atual = self
-            .worktree_da_agenda()
-            .and_then(|id| self.state.worktree_location(id))
-            .map(|(repo, _)| repo.path.clone());
+        let atual = self.projeto_da_agenda().map(|repo| repo.path.clone());
         self.state
             .repositories
             .iter()
@@ -96,71 +123,93 @@ impl Root {
             .collect()
     }
 
-    /// Worktrees do projeto aberto na segunda etapa do seletor.
+    /// Worktrees do projeto atual para o segundo select da agenda.
     pub(super) fn agenda_alvos_da_tela(&self) -> Vec<AgendaAlvoRow> {
         let selecionado = self.worktree_da_agenda();
-        let SeletorAgenda::Worktrees(projeto) = &self.agenda_seletor else {
+        let Some(repo) = self.projeto_da_agenda() else {
             return Vec::new();
         };
-        let mut linhas = Vec::new();
-        for repo in &self.state.repositories {
-            if &repo.path != projeto {
-                continue;
-            }
-            for worktree in &repo.worktrees {
-                linhas.push(AgendaAlvoRow {
-                    caminho: worktree.path.clone(),
-                    projeto: repo.name.clone(),
-                    worktree: worktree.name.clone(),
-                    branch: worktree.branch.clone(),
-                    arquivada: worktree.archived,
-                    selecionado: selecionado == Some(worktree.id),
-                });
-            }
-        }
-        linhas
-    }
-
-    /// Rótulo do botão do seletor: `projeto · worktree (branch)` ou o convite para escolher.
-    pub(super) fn agenda_rotulo(&self) -> String {
-        let Some(id) = self.worktree_da_agenda() else {
-            return "selecionar projeto/worktree…".to_owned();
-        };
-        let Some((repo, worktree)) = self.state.worktree_location(id) else {
-            return "selecionar projeto/worktree…".to_owned();
-        };
-        let branch = worktree
-            .branch
-            .as_deref()
-            .map(|branch| format!(" · {branch}"))
-            .unwrap_or_default();
-        format!("{} · {}{branch}", repo.name, worktree.name)
-    }
-
-    /// Nome do projeto cuja lista de worktrees está aberta, quando for o caso.
-    pub(super) fn agenda_projeto_aberto(&self) -> Option<String> {
-        let SeletorAgenda::Worktrees(projeto) = &self.agenda_seletor else {
-            return None;
-        };
-        self.state
-            .repositories
+        repo.worktrees
             .iter()
-            .find(|repo| &repo.path == projeto)
-            .map(|repo| repo.name.clone())
+            .map(|worktree| AgendaAlvoRow {
+                caminho: worktree.path.clone(),
+                projeto: repo.name.clone(),
+                worktree: worktree.name.clone(),
+                branch: worktree.branch.clone(),
+                principal: worktree.is_main,
+                arquivada: worktree.archived,
+                selecionado: selecionado == Some(worktree.id),
+            })
+            .collect()
     }
 
-    /// Abre/fecha o seletor de projeto/worktree.
-    pub(super) fn abrir_seletor_agenda(&mut self, cx: &mut Context<Self>) {
-        self.agenda_seletor = if self.agenda_seletor == SeletorAgenda::Fechado {
-            SeletorAgenda::Projetos
+    /// Rótulo do primeiro select (projeto).
+    pub(super) fn agenda_projeto_rotulo(&self) -> String {
+        self.projeto_da_agenda().map_or_else(
+            || "selecione o projeto…".to_owned(),
+            |repo| repo.name.clone(),
+        )
+    }
+
+    /// Rótulo do segundo select (worktree/branch).
+    pub(super) fn agenda_worktree_rotulo(&self) -> String {
+        let Some(repo) = self.projeto_da_agenda() else {
+            return "selecione o projeto…".to_owned();
+        };
+        let Some(id) = self.worktree_da_agenda() else {
+            return "branch padrão".to_owned();
+        };
+        let Some((dono, worktree)) = self.state.worktree_location(id) else {
+            return "branch padrão".to_owned();
+        };
+        if dono.id != repo.id {
+            return "branch padrão".to_owned();
+        }
+        if worktree.is_main {
+            worktree.branch.as_deref().map_or_else(
+                || "branch padrão".to_owned(),
+                |branch| format!("branch padrão · {branch}"),
+            )
         } else {
+            let branch = worktree
+                .branch
+                .as_deref()
+                .map(|branch| format!(" · {branch}"))
+                .unwrap_or_default();
+            format!("{}{branch}", worktree.name)
+        }
+    }
+
+    /// O segundo select só habilita quando o projeto tem mais de uma worktree (além da padrão).
+    pub(super) fn agenda_worktree_habilitado(&self) -> bool {
+        self.projeto_da_agenda()
+            .is_some_and(|repo| repo.worktrees.len() > 1)
+    }
+
+    /// Abre/fecha o select de projeto.
+    pub(super) fn abrir_select_projeto(&mut self, cx: &mut Context<Self>) {
+        self.agenda_select_aberto = if self.agenda_select_aberto == SeletorAgenda::Projeto {
             SeletorAgenda::Fechado
+        } else {
+            SeletorAgenda::Projeto
         };
         cx.notify();
     }
 
-    /// Escolhe um projeto: com uma worktree só, seleciona a branch padrão direto; com mais de uma,
-    /// abre a lista das worktrees dele.
+    /// Abre/fecha o select de worktree (travado quando só existe a branch padrão).
+    pub(super) fn abrir_select_worktree(&mut self, cx: &mut Context<Self>) {
+        if !self.agenda_worktree_habilitado() {
+            return;
+        }
+        self.agenda_select_aberto = if self.agenda_select_aberto == SeletorAgenda::Worktree {
+            SeletorAgenda::Fechado
+        } else {
+            SeletorAgenda::Worktree
+        };
+        cx.notify();
+    }
+
+    /// Escolhe o projeto; com uma worktree só (branch padrão), seleciona-a direto.
     pub(super) fn selecionar_projeto_agenda(&mut self, caminho: PathBuf, cx: &mut Context<Self>) {
         let Some(repo) = self
             .state
@@ -170,33 +219,31 @@ impl Root {
         else {
             return;
         };
-        if repo.worktrees.len() <= 1 {
-            self.agenda_alvo = repo.worktrees.first().map(|worktree| worktree.path.clone());
-            self.agenda_seletor = SeletorAgenda::Fechado;
-        } else {
-            self.agenda_seletor = SeletorAgenda::Worktrees(caminho);
-        }
+        self.agenda_projeto = Some(repo.path.clone());
+        self.agenda_alvo = repo
+            .worktrees
+            .iter()
+            .find(|worktree| worktree.is_main)
+            .or_else(|| repo.worktrees.first())
+            .map(|worktree| worktree.path.clone());
+        self.agenda_select_aberto = SeletorAgenda::Fechado;
         cx.notify();
     }
 
-    /// Escolhe a worktree da agenda e fecha o seletor.
+    /// Escolhe a worktree do projeto atual no segundo select.
     pub(super) fn selecionar_worktree_agenda(&mut self, caminho: PathBuf, cx: &mut Context<Self>) {
-        let existe = self
+        let Some((repo, worktree)) = self
             .state
             .repositories
             .iter()
-            .flat_map(|repo| repo.worktrees.iter())
-            .any(|worktree| worktree.path == caminho);
-        if existe {
-            self.agenda_alvo = Some(caminho);
-            self.agenda_seletor = SeletorAgenda::Fechado;
-            cx.notify();
-        }
-    }
-
-    /// Volta da lista de worktrees para a lista de projetos.
-    pub(super) fn voltar_projetos_agenda(&mut self, cx: &mut Context<Self>) {
-        self.agenda_seletor = SeletorAgenda::Projetos;
+            .flat_map(|repo| repo.worktrees.iter().map(move |worktree| (repo, worktree)))
+            .find(|(_, worktree)| worktree.path == caminho)
+        else {
+            return;
+        };
+        self.agenda_projeto = Some(repo.path.clone());
+        self.agenda_alvo = Some(worktree.path.clone());
+        self.agenda_select_aberto = SeletorAgenda::Fechado;
         cx.notify();
     }
 

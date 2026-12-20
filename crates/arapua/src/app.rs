@@ -212,10 +212,12 @@ pub struct Root {
     agenda_gatilho_falha: bool,
     /// Atraso inicial do agendamento por horário, em segundos.
     agenda_atraso: u64,
-    /// Worktree escolhida no seletor da agenda (`None` = a selecionada na sidebar).
+    /// Projeto escolhido no primeiro select da agenda (`None` = o da sidebar).
+    agenda_projeto: Option<PathBuf>,
+    /// Worktree escolhida no segundo select da agenda (`None` = a da sidebar/padrão).
     agenda_alvo: Option<PathBuf>,
-    /// Etapa aberta do seletor de projeto/worktree da agenda.
-    agenda_seletor: agenda::SeletorAgenda,
+    /// Select da agenda aberto (projeto, worktree ou nenhum).
+    agenda_select_aberto: agenda::SeletorAgenda,
     /// Maior id de notificação já avisado no desktop (evita repetir no próximo quadro).
     ultima_notificacao_id: u64,
     /// Última leitura do fallback de presença (título/tela/processo).
@@ -1086,8 +1088,9 @@ impl Root {
             agenda_tipo_prompt: true,
             agenda_gatilho_falha: false,
             agenda_atraso: 300,
+            agenda_projeto: None,
             agenda_alvo: None,
-            agenda_seletor: agenda::SeletorAgenda::Fechado,
+            agenda_select_aberto: agenda::SeletorAgenda::Fechado,
             ultima_notificacao_id: 0,
             fallback_check: None,
             tarefa_pendente: None,
