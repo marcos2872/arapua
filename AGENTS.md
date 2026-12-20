@@ -35,16 +35,16 @@ a lista viva).
 | `make coverage-check` | mesmo comando, mas falha abaixo de 80% de linhas e ignora `crates/arapua/src` (UI não roda sem display) — é o portão do job `coverage` no CI |
 | `make clean` | `cargo clean` |
 
-Testes individualizados (`make test` roda os 487):
+Testes individualizados (`make test` roda os 510):
 
 ```sh
-cargo test -p control               # socket, protocolo, deeplinks, CLI, política, trava (52)
-cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (137)
+cargo test -p control               # socket, protocolo, deeplinks, CLI, política, trava (57)
+cargo test -p core-state            # estado, layout, eventos, presença, notificações, nomes (143)
 cargo test -p git-repo              # worktrees com git real (16)
-cargo test -p persistence           # XDG, leitura tolerante, state.json, routes.json, hooks (60)
+cargo test -p persistence           # XDG, leitura tolerante, state.json, routes.json, hooks (64)
 cargo test -p sessions              # zmx, frames do socket, OSC (38)
-cargo test -p terminal              # PTY, grade, paleta, teclado, seleção, scanner (73)
-cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (106)
+cargo test -p terminal              # PTY, grade, paleta, teclado, seleção, scanner (74)
+cargo test -p arapua                # métrica da grade, tema, config, atalhos, instalador (118)
 ```
 
 Cada teste por nome está mapeado em `specs/001-arapua/tests.md`.
@@ -77,7 +77,7 @@ domínio) — números de referência e armadilhas em `docs/desempenho.md`; rece
 
 ## Arquitetura
 
-Cargo workspace com quatro crates (`Cargo.toml` → `members`):
+Cargo workspace com sete crates (`Cargo.toml` → `members`):
 
 ```text
 crates/
@@ -275,8 +275,8 @@ terminal; trocar a worktree selecionada troca o layout ativo.
   `ARAPUA_WORKTREE_PATH`, `ARAPUA_REPO_ID`, `ARAPUA_ROOT_PATH`, `ARAPUA_SOCKET_PATH`,
   `ARAPUA_CLI_PATH`. É o contexto que faz `arapua tab new` acertar o worktree da aba.
 - **Política de ação automatizada**: `settings.automated_action_policy` (padrão `cliOnly`) decide se
-  a ação sensível (`control::sensivel`: apagar worktree) pergunta antes. Origem `cli` é a conexão no
-  socket; `deeplink` é URL vinda de fora.
+  a ação sensível (`control::sensivel`: apagar worktree e digitar texto numa PTY) pergunta antes.
+  Origem `cli` é a conexão no socket; `deeplink` é URL vinda de fora.
 
 ## Convenções
 

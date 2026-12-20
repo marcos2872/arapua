@@ -3,7 +3,7 @@
 Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 (`fmt-check` + `clippy -D warnings` + `cargo test --workspace`).
 
-## core-state (142 testes, `crates/core-state/src/`)
+## core-state (143 testes, `crates/core-state/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -47,7 +47,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | `OSC 7` guarda o diretório da aba (é onde ela reabre) e é persistido; caminho relativo é ignorado | `diretorio_do_shell_fica_na_aba_e_e_persistido` |
 | Presença grava o comando de retomada na aba e o limpa quando o agente sai | `presenca_guarda_e_limpa_o_comando_de_retomada` |
 | `retomar=` do `OSC 3008` vem em base64 | `agente::tests::retomada_do_osc_3008_vem_em_base64` |
-| Comando de retomada recusado fora do próprio agente, com metacaractere de shell ou longo | `agente::tests::retomada_recusa_comando_que_nao_e_do_agente` |
+| Comando de retomada recusado fora do próprio agente, com metacaractere de shell, flags extras ou longo | `agente::tests::retomada_recusa_comando_que_nao_e_do_agente` |
 | Comando de retomada vira argv pela mesma validação (vem do disco no boot) | `agente::tests::argv_da_retomada_vem_da_validacao_do_comando` |
 | Maior id percorre a árvore inteira | `maior_id_percorre_a_arvore_inteira` |
 
@@ -72,7 +72,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Responder à pergunta (`ui_prompt_end` → `busy`) tira o badge do cinza reconhecido | `event::tests::responder_a_pergunta_volta_para_trabalhando` |
 | Notificações: dois `OSC 9` seguidos não se perdem; a presença levada pelo carrinho guarda agente e canal | `notificacoes::tests::{duas_mensagens_seguidas_da_mesma_superficie_nao_se_perdem, presenca_segurada_leva_o_agente_e_o_canal}` |
 | Notificações: `OSC 9` segurado de aba que sumiu (worktree/repositório removido) é descartado | `event::tests::notificacao_segurada_de_aba_que_sumiu_e_descartada` |
-| Notificações: fechar aba de outra worktree não apaga o histórico dela; worktree que o git recusou apagar mantém as notificações | `event::tests::{fechar_aba_de_outra_worktree_nao_apaga_a_notificacao, apagar_worktree_que_o_git_recusou_mantem_o_historico}` |
+| Notificações: fechar aba de outra worktree fecha a aba guardada e limpa o histórico, sem mexer no layout ativo; worktree que o git recusou apagar mantém as notificações | `event::tests::{fechar_aba_de_outra_worktree_fecha_e_limpa_a_notificacao, apagar_worktree_que_o_git_recusou_mantem_o_historico}` |
 | Worktree: a branch do disco vira linha da sidebar sem trocar o id (o `git checkout` no terminal não avisa) | `event::tests::branch_da_worktree_atualiza_a_linha_da_sidebar` |
 | Worktree: remover o repositório da tela troca para a worktree que sobrou e não deixa layout fantasma no mapa | `event::tests::remover_o_repositorio_da_tela_troca_para_a_worktree_que_sobrou` |
 | Salto para notificação troca de worktree e recarrega os scripts do repositório novo | `event::tests::salto_para_notificacao_troca_de_worktree_e_recarrega_os_scripts` |
@@ -104,7 +104,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Resumo do git: repo limpo, linhas do índice × árvore separadas, não rastreado e conflito, pasta comum = `None` | `tests::{resumo_de_repo_limpo_mostra_a_branch_e_zeros, resumo_conta_linhas_do_indice_e_da_arvore_separadamente, resumo_conta_conflito_e_nao_rastreado, resumo_de_pasta_comum_e_none}` |
 
-## terminal (73 testes, `crates/terminal/src/`)
+## terminal (74 testes, `crates/terminal/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -144,7 +144,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Tecla sem saída não escreve nada | `screen::tests::tecla_sem_saida_nao_escreve_nada` |
 | Bracketed paste segue o modo do app | `screen::tests::bracket_paste_segue_o_modo_do_app` |
 | Resposta ao DA1 e ao kitty keyboard | `screen::tests::responde_ao_da1`, `screen::tests::responde_ao_kitty_keyboard` |
-| Posição do cursor (CPR) e cores do tema (OSC 11) | `screen::tests::responde_a_posicao_do_cursor`, `screen::tests::responde_as_cores_do_tema` |
+| Posição do cursor (CPR), cores do tema (OSC 11) e esquema claro/escuro (CSI ?996n) | `screen::tests::{responde_a_posicao_do_cursor, responde_as_cores_do_tema, responde_ao_esquema_claro_e_escuro}` |
 | Paleta ANSI é a da xterm (não a do Ghostty) | `screen::tests::paleta_ansi_e_a_da_xterm` |
 | Resize igual não faz trabalho | `screen::tests::resize_avisa_quando_nada_mudou` |
 | Mouse vai para a célula sob o ponteiro (e clampa na última) | `screen::tests::{mouse_vai_para_a_celula_sob_o_ponteiro, mouse_fora_da_grade_cai_na_ultima_celula, mouse_sem_tracking_nao_escreve}` |
@@ -163,19 +163,20 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 
 | Script roda numa PTY (`$SHELL -c`), a saída chega na grade e `encerrada()` traz o código | `tests::{spawn_comando_roda_a_linha_e_encerra_com_codigo, spawn_comando_traz_o_codigo_de_saida_da_falha, processo_vivo_nao_tem_codigo_de_saida}` |
 
-## arapua (binário, 106 testes)
+## arapua (binário, 118 testes)
 
 | Funcionalidade | Teste |
 |---|---|
 | Chaves de agente e notificação ida e volta; retenção inválida cai no padrão e `0` é ilimitado | `settings::tests::{chaves_de_agente_e_notificacao_vao_e_voltem, retencao_invalida_cai_no_padrao_e_zero_e_ilimitado}` |
 | Largura da sidebar ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_da_sidebar_ida_e_volta_e_respeita_os_limites` |
-| Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate, OpenCode escolhe `plugin/`/`plugins/`; extensão do Pi cobre `ui_prompt_end`, erro, compaction e heartbeat | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_canal_certo, opencode_usa_o_diretorio_que_existe}` |
+| Instalador: os quatro agentes têm destino, o script/módulos levam marcador e gate (sem log em `/tmp`), OpenCode escolhe `plugin/`/`plugins/`; extensão do Pi cobre `ui_prompt_end`, erro, compaction e heartbeat | `agente::tests::{os_quatro_agentes_tem_destino, script_e_modulos_levam_o_marcador_e_o_canal_certo, opencode_usa_o_diretorio_que_existe}` |
+| Instalador: arquivo de hook existente ilegível/não-UTF-8 não é sobrescrito; OpenCode desatualizado reporta desatualizado; script órfão só sai sem integração | `agente::tests::{instalador_nao_sobrescreve_arquivo_existente_ilegivel, opencode_desatualizado_nao_e_reportado_como_instalado, script_orfao_e_removido_so_quando_nao_sobra_integracao}` |
 | Instalador: o `Stop` do Claude e do Codex instala `done` (não `idle`) com notify rico | `agente::tests::fim_de_turno_vira_done_nos_hooks` |
 | Cores da marca: cada presença tem a sua cor (ocioso cinza, trabalhando/compactando azul, aguardando amarelo, concluído verde, erro vermelho) | `ui::agent_badge::tests::cor_e_so_o_estado` |
 | Tela de agentes: presença na máquina (só `PATH`) e estado da integração; pasta criada por nós não conta | `agente::tests::situacao_ve_presenca_na_maquina_e_o_que_e_nosso` |
 | Marca de cada agente existe no `AssetSource`; apelido (`claude-code`) cai na mesma marca; agente desconhecido não inventa ícone | `ui::icon::tests::marca_de_cada_agente_tem_asset` |
 | Todo `IconName` tem asset embutido em `assets.rs` (ícone novo sem entrada não desenha nada); o spinner de carregamento tem asset | `ui::icon::tests::todo_icone_tem_asset_embutido`, `ui::kit::spinner::tests::spinner_tem_asset` |
-| Trabalho de I/O em thread só conclui quando o canal entrega o resultado; thread que cai sem resultado vira erro | `app::tests::{trabalho_so_conclui_quando_a_thread_termina, trabalho_que_cai_sem_resultado_vira_erro}` |
+| Trabalho de I/O em thread só conclui quando o canal entrega o resultado; thread que cai sem resultado vira erro (inclusive leitura de worktrees) | `app::tests::{trabalho_so_conclui_quando_a_thread_termina, trabalho_que_cai_sem_resultado_vira_erro, leitura_de_worktrees_que_cai_sem_resultado_vira_erro}` |
 | Todo atalho padrão é um chord válido, sem repetição, com Ctrl e Alt, e resolve | `keymap::tests::todo_padrao_e_um_chord_valido`, `keymap::tests::todo_padrao_tem_ctrl_e_alt`, `keymap::tests::padroes_nao_se_repetem`, `keymap::tests::resolve_acha_cada_atalho_pelo_chord` |
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Ciclo de worktrees resolve `Ctrl+Alt+↓` como próxima e `Ctrl+Alt+↑` como anterior, com setas no rótulo | `keymap::tests::ciclo_de_worktrees_tem_chord_proprio` |
@@ -188,6 +189,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | SGR 2 (dim) mistura as cores | `ui::terminal_view::tests::blend_do_dim_fica_no_meio`, `ui::terminal_view::tests::mistura_zero_mantem_a_cor` |
 | Cache do desenho da linha: só remonta quando a linha, a seleção, o cursor ou a fase de pisca mudam | `ui::terminal_view::tests::cache_da_linha_so_remonta_o_que_mudou` |
 | Configuração: ida e volta do JSON, arquivo parcial, lixo, chave desconhecida | `settings::tests::json_ida_e_volta`, `settings::tests::arquivo_parcial_usa_default_no_que_falta`, `settings::tests::lixo_nao_derruba_o_app`, `settings::tests::valor_desconhecido_cai_no_default_da_chave` |
+| Configuração corrompida é rotacionada; ilegível não é regravada; `NaN`/infinito em medidas cai no padrão | `settings::tests::{config_corrompida_e_rotacionada_e_ilegivel_nao_grava, nan_e_infinito_caem_no_default_em_vez_de_envenenar_medidas}` |
 | `cwd` e `retomada` da aba vêm do `state.json` (o que sobrevive a um reboot) | `estado::tests::cwd_e_retomada_da_aba_vem_do_arquivo` |
 | Caminho com aspas sobrevive; fonte limitada ao intervalo | `settings::tests::caminho_com_aspas_sobrevive`, `settings::tests::fonte_e_limitada_ao_intervalo` |
 | Tema escuro e claro com contraste de texto (WCAG AA nos pares funcionais) | `theme::tests::texto_e_fundo_tem_contraste_nas_duas_variantes` |
@@ -204,6 +206,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Kit: estado da linha decide cor e fundo; linha padrão nasce com a altura de lista | `ui::kit::list::tests::{estado_decide_cor_e_fundo, linha_padrao_tem_altura_de_lista_e_texto_normal}` |
 | Kit: medidas coerentes (controle pequeno menor que o padrão, espaço múltiplo de 2) | `theme::tests::medidas_do_kit_sao_coerentes` |
 | Colar num campo de texto deixa tudo em uma linha (quebra e tab viram espaço; vazio não cola) | `app::tests::colagem_vira_uma_linha` |
+| Edição do campo de comando do script usa cursor e colagem no mesmo caminho dos dois modais | `app::tests::edicao_do_campo_de_script_respeita_cursor_e_colagem` |
 | Cursor de campo anda por caractere (acento tem dois bytes), insere e apaga na posição, grampeia nas pontas | `app::texto::tests::{cursor_anda_por_caractere_nao_por_byte, inserir_no_meio_e_apagar_antes_do_cursor, cursor_fora_do_texto_e_grampeado}` |
 | Gerenciador de arquivos: `null` = padrão do sistema, ida e volta, vazio cai no padrão | `settings::tests::gerenciador_de_arquivos_ida_e_volta_e_vazio_e_o_padrao` |
 | Largura do inspetor ida e volta; valor fora da faixa cai no limite | `settings::tests::largura_do_inspetor_ida_e_volta_e_respeita_os_limites` |
@@ -211,10 +214,11 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Item de palette desabilitado carrega o motivo e não executa | `app::tests::item_desabilitado_carrega_o_motivo` |
 | Gravação do layout: espera o debounce e não é adiada por arrasto contínuo | `app::tests::{gravacao_espera_o_debounce, gravacao_nao_e_adiada_para_sempre_com_arrasto_continuo}` |
 | Escritor em segundo plano: tarefas em ordem e erro de gravação no canal | `app::gravador::tests::{tarefas_rodam_em_ordem_e_o_drop_espera_a_fila, erro_de_gravacao_chega_pelo_canal}` |
-| Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador não hiberna | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick}` |
+| Hibernação: só aba oculta e antiga; worktree recente fica viva; sem renderizador/sem `zmx` não hiberna (scripts e TUIs ficam vivas) | `app::tests::{hiberna_so_aba_oculta_e_antiga, worktree_recente_nao_hiberna, aba_sem_terminal_nao_entra_na_hibernacao, aba_sem_registro_de_visibilidade_nao_hiberna_no_primeiro_tick, aba_sem_sessao_zmx_nao_e_candidata_a_hibernar}` |
 | Política de ação automatizada: ida e volta no arquivo; valor desconhecido cai em `cliOnly` | `settings::tests::{politica_de_acao_automatizada_ida_e_volta, politica_desconhecida_cai_no_padrao}` |
 | Env da sessão: caminhos percent-encoded; sem worktree/socket fica só o contexto da aba | `app::controle::tests::{ambiente_leva_caminhos_percent_encoded, sem_worktree_ou_socket_so_o_contexto_da_aba}` |
 | Env da sessão se identifica (`TERM_PROGRAM` + versão do emulador): é o que faz superfile/yazi/chafa desenharem imagem | `app::controle::tests::sessao_se_identifica_para_quem_desenha_imagem` |
+| Confirmação de ação externa: resumo em uma linha, sem controle e truncado | `app::controle::tests::resumo_de_acao_externa_nao_quebra_o_dialogo` |
 | Atlas das imagens: expulsão é LRU e nunca a textura do quadro | `terminal_images::tests::excedente_e_o_mais_antigo_e_nunca_a_textura_do_quadro` |
 | Atlas das imagens: orçamento em bytes, não em número de texturas | `terminal_images::tests::orcamento_em_bytes_conta_o_peso_e_nao_o_numero_de_texturas` |
 | Atlas das imagens: reinserir a mesma chave troca a textura, sem somar o peso duas vezes | `terminal_images::tests::reinserir_a_mesma_chave_nao_soma_o_peso_duas_vezes` |
@@ -225,7 +229,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Conta do GitHub por projeto: o parse do `gh auth status` (login e ativa), sem conta e inválido; identidade com email do perfil e cair no `noreply`; sem `id` não inventa email | `github::tests::{contas_de_json_le_login_e_ativa, contas_de_json_sem_conta_fica_vazio, contas_de_json_invalido_e_erro, identidade_usa_o_email_do_perfil_quando_existe, identidade_sem_email_cai_no_noreply_da_conta, identidade_sem_id_nao_inventa_email}` |
 | `GH_TOKEN` e `GIT_AUTHOR_*`/`GIT_COMMITTER_*` da conta escolhida entram no ambiente da sessão; sem identidade só o token | `ambiente_leva_a_conta_do_github_do_projeto`, `sem_identidade_so_o_token_entra` |
 
-## persistence (60 testes, `crates/persistence/src/`)
+## persistence (64 testes, `crates/persistence/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
@@ -233,7 +237,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Arquivo ausente ≠ ilegível (ilegível nunca é sobrescrito) | `arquivo::tests::{arquivo_ausente_nao_e_erro, arquivo_ilegivel_nao_e_sobrescrito}` |
 | Corrompido vai para `*.corrupt` com os bytes; rotação não sobrescreve anterior | `arquivo::tests::{arquivo_corrompido_vai_para_corrupt_e_o_padrao_vale, rotacao_nao_sobrescreve_corrupt_anterior, rotacao_de_arquivo_inexistente_nao_cria_nada}` |
 | `schemaVersion` mais nova é somente leitura e não é rotacionada | `arquivo::tests::{versao_mais_nova_e_somente_leitura, versao_mais_nova_que_nao_decodifica_nao_e_rotacionada}` |
-| Escrita atômica cria diretório, não deixa `.tmp` e preserva symlink | `arquivo::tests::{escrita_cria_o_diretorio_e_troca_o_conteudo, escrita_preserva_symlink_de_dotfiles, escrita_json_ida_e_volta}` |
+| Escrita atômica cria diretório, não deixa `.tmp` e preserva symlink; temporário é único; modo seguro recusa symlink no destino e no pai | `arquivo::tests::{escrita_cria_o_diretorio_e_troca_o_conteudo, escrita_preserva_symlink_de_dotfiles, escrita_json_ida_e_volta, escrita_usa_temporario_unico_e_nao_deixa_sobra, escrita_segura_recusa_symlink_no_destino_e_no_pai}` |
 | `state.json`: ida e volta, registro ruim descartado, campo desconhecido ignorado, futura só lê | `estado::tests::{ida_e_volta_completa, registro_que_nao_decodifica_e_descartado_sem_derrubar_o_arquivo, campo_desconhecido_e_ignorado, versao_mais_nova_nao_pode_ser_regravada, arquivo_corrompido_avisa_e_preserva_os_bytes, arquivo_ausente_vem_como_padrao_grauavel}` |
 | `state.json`: `bootId` é aditivo (arquivo sem ele continua legível) | `estado::tests::arquivo_sem_boot_id_continua_legivel` |
 | `routes.json`: ida e volta (com e sem `expanded`, que ausente lê como tudo colapsado), chave desconhecida, adicionar sem duplicar, avisos | `rotas::tests::{ida_e_volta_do_json, chave_local_ausente_fica_vazia, chave_expanded_ausente_le_como_tudo_colapsado, chave_desconhecida_e_ignorada, adicionar_nao_duplica_e_remover_tira, carregar_de_arquivo_ausente_devolve_vazio_sem_aviso, salvar_e_carregar_de_fazem_ida_e_volta, carregar_de_arquivo_corrompido_avisa_e_preserva_os_bytes, carregar_de_arquivo_ilegivel_avisa_e_nao_grava_por_cima}` |
@@ -244,6 +248,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Hooks em JSON: `remove` só tira o nosso, JSON inválido é erro sem escrever, três estados de instalação, comando com marcador | `agentes::tests::{remove_so_o_que_e_nosso, json_invalido_e_erro_sem_texto_novo, estado_distingue_instalado_de_atualizado_e_de_ausente, comando_leva_o_marcador_e_o_script}` |
 
 | Scripts: ausente ≠ vazio, JSON torto, script inválido descartado, id repetido fica com o primeiro, ida e volta, exemplo carrega | `scripts::tests::{arquivo_ausente_nao_e_lista_vazia, json_quebrado_nao_derruba_e_nao_inventa_script, script_invalido_e_descartado_sem_derrubar_os_outros, id_repetido_fica_com_o_primeiro, ida_e_volta_no_repositorio, exemplo_do_botao_carrega_sem_problema}` |
+| Scripts do repo preservam JSON corrompido em `.corrupt`, recusam symlink no arquivo e gravam exemplo de volta | `scripts::tests::{adicionar_em_arquivo_torto_preserva_os_bytes_e_nao_reescreve, scripts_do_repo_nao_seguem_symlink, exemplo_grava_e_le_de_volta}` |
 | Recência: ausente = vazia, ida e volta, arquivo torto, teto e repetidos | `recencia::tests::{arquivo_ausente_e_recencia_vazia, ida_e_volta, arquivo_torto_vira_recencia_vazia, repetido_e_excedente_ficam_de_fora}` |
 | Gerenciador de comandos no arquivo: adicionar preserva o que já estava (inclusive campo desconhecido), remove só o pedido, atualiza o de mesmo id | `scripts::tests::{adicionar_preserva_o_que_ja_estava_no_arquivo, adicionar_cria_o_arquivo_quando_nao_existe, remover_tira_so_o_script_pedido, atualizar_troca_o_script_de_mesmo_id}` |
 
@@ -264,21 +269,22 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | OSC: sequência partida, gigante descartada, CSI/escape ignorados, código desconhecido | `osc::tests::{sequencia_partida_entre_chamadas, sequencia_gigante_e_descartada_sem_engolir_a_seguinte, csi_e_escape_solto_sao_ignorados, escape_dentro_da_sequencia_nao_termina_errado, codigo_desconhecido_nao_gera_evento}` |
 | Leitor passivo contra socket de mentira: título, tags ignoradas, socket ausente | `passivo::tests::{le_titulo_de_sessao_dormente, frames_de_outras_tags_nao_viram_evento, socket_que_nao_existe_nao_derruba_o_app}` |
 
-## control (52 testes, `crates/control/src/`)
+## control (57 testes, `crates/control/src/`)
 
 | Funcionalidade | Teste |
 |---|---|
 | Deeplink: rotas de worktree, de aba e de painel; abrir janela e configurações | `deeplink::tests::{rotas_de_worktree, aba_nova_lê_input_titulo_painel_e_fundo, ações_de_aba_com_e_sem_alvo, ações_de_painel, abrir_janela_e_configuracoes}` |
 | Deeplink: percent-encoding ida e volta (com `/`, espaço e acento); inválido é erro | `deeplink::tests::{id_percent_encoded_ida_e_volta, escape_do_que_nao_e_reservado, percent_encoding_invalido_e_erro}` |
-| Deeplink: rota desconhecida, id não numérico, `send` sem `input` | `deeplink::tests::rota_desconhecida_e_erro_com_o_nome` |
+| Deeplink: rota desconhecida, id não numérico, `send` sem `input`, `pid` acima de `u32` é erro | `deeplink::tests::{rota_desconhecida_e_erro_com_o_nome, pid_acima_de_u32_e_recusado_em_vez_de_truncar}` |
 | Deeplink: `codificar` é o inverso de `parse` para todas as ações | `deeplink::tests::codificar_e_o_inverso_de_parse` |
 | Fio: ação vira deeplink e volta igual; origem vem no pedido; consulta com caminho encoded | `proto::tests::{acao_vira_deeplink_no_fio_e_volta_igual, origem_vem_no_fio_e_ausente_vale_cli, consulta_de_abas_leva_o_caminho_percent_encoded}` |
 | Fio: consulta desconhecida, pedido vazio e JSON torto são erro; resposta ida e volta por página | `proto::tests::{consulta_desconhecida_e_erro_com_o_nome, pedido_vazio_ou_json_torto_e_erro, resposta_ida_e_volta_para_cada_pagina}` |
 | Socket: `XDG_RUNTIME_DIR` ganha do `/tmp/arapua-<uid>`; relativo é ignorado | `socket::tests::runtime_dir_ganha_do_tmp` |
 | Socket: caminho acima de `sun_path` é recusado; nome `pid-<n>` reconhecido | `socket::tests::{caminho_longo_demais_e_recusado, nome_de_pid_e_reconhecido}` |
 | Socket: limpeza apaga pid morto e preserva o vivo; diretório ausente não quebra | `socket::tests::{limpeza_apaga_socket_de_processo_morto_e_preserva_o_vivo, diretorio_inexistente_nao_quebra_a_limpeza}` |
-| Socket: dono é o mais recente; linha vai e volta; linha acima do teto é erro | `socket::tests::{dono_e_o_socket_mais_recente, linha_vai_e_volta_sem_o_terminador, linha_acima_do_teto_e_erro}` |
-| Instância única: a segunda vê o dono e a trava é liberada na saída; trava de pid morto é roubada | `socket::tests::{trava_de_instancia_bloqueia_a_segunda_e_libera_na_saida, trava_de_processo_morto_e_roubada}` |
+| Socket: dono é o mais recente; linha vai e volta; linha no teto é aceita e acima dele é erro | `socket::tests::{dono_e_o_socket_mais_recente, linha_vai_e_volta_sem_o_terminador, linha_exatamente_no_teto_e_aceita, linha_acima_do_teto_e_erro}` |
+| Socket: diretório do socket é `0700` e recusa symlink | `socket::tests::preparar_cria_0700_e_recusa_symlink` |
+| Instância única: a segunda vê o dono e a trava é liberada na saída; trava de pid morto é roubada; trava vazia recente não é roubada; drop não remove trava alheia | `socket::tests::{trava_de_instancia_bloqueia_a_segunda_e_libera_na_saida, trava_de_processo_morto_e_roubada, trava_vazia_recente_nao_e_roubada, drop_nao_remove_trava_de_outro_dono}` |
 | Servidor: pedido vai e volta pela conexão; consulta chega como consulta | `servidor::tests::{pedido_vai_e_volta_pela_conexao, querys_chegam_como_consulta}` |
 | Servidor: pedido inválido responde erro sem chegar na UI; `Drop` apaga o socket; caminho longo recusa subir | `servidor::tests::{pedido_invalido_responde_erro_sem_chegar_na_ui, fechar_o_servidor_apaga_o_socket, caminho_longo_demais_recusa_subir}` |
 | CLI: primeiro argumento decide o modo (subcomando, URL, flag) | `cli::tests::primeiro_argumento_decide_o_modo` |
@@ -287,8 +293,8 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | CLI: TSV de lista; `surface` avisa a substituição; comando desconhecido e ajuda | `cli::tests::{tsv_de_lista, surface_avisa_a_substituicao, comando_desconhecido_mostra_o_uso, ajuda_sai_zero}` |
 | CLI: socket explícito é o dono; fala com o servidor e recebe o id; erro do app volta | `cli::tests::{socket_explicito_e_o_dono, cli_fala_com_o_servidor_e_recebe_o_id, servidor_calado_devolve_erro_do_app}` |
 | CLI: quem não responde estoura o orçamento; pedido serializado volta igual | `cli::tests::{quem_nao_responde_estoura_o_orcamento, pedido_serializado_no_fio_volta_como_acao}` |
-| Política: matriz 3 × 2 (política × origem) só para ação sensível | `politica::tests::politica_e_origem_decidem_a_confirmacao` |
-| Política: ação comum nunca pergunta; só apagar worktree é sensível; nome ida e volta | `politica::tests::{acao_comum_nunca_espera_confirmacao, so_apagar_worktree_e_sensivel, nome_da_politica_ida_e_volta}` |
+| Política: matriz 3 × 2 (política × origem) para apagar e digitar texto | `politica::tests::politica_e_origem_decidem_a_confirmacao` |
+| Política: ação comum nunca pergunta; apagar e digitar são sensíveis; nome ida e volta | `politica::tests::{acao_comum_nunca_espera_confirmacao, apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao, nome_da_politica_ida_e_volta}` |
 
 ## Desempenho (`#[ignore]`, `make bench` e `make quadro`)
 

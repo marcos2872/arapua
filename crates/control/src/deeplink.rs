@@ -137,16 +137,23 @@ pub fn parse(url: &str) -> Result<Acao, Erro> {
                 .map(decodificar_id)
                 .transpose()?,
         }),
-        ["agent", agente, evento] => Ok(Acao::PresencaDeAgente {
-            agente: desescapar(agente)?,
-            evento: desescapar(evento)?,
-            cwd: query
-                .texto("cwd")
-                .as_deref()
-                .map(decodificar_id)
-                .transpose()?,
-            pid: query.numero("pid")?.map(|pid| pid as u32),
-        }),
+        ["agent", agente, evento] => {
+            let pid = query
+                .numero("pid")?
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|_| Erro::Deeplink("`pid` fora do intervalo".to_owned()))?;
+            Ok(Acao::PresencaDeAgente {
+                agente: desescapar(agente)?,
+                evento: desescapar(evento)?,
+                cwd: query
+                    .texto("cwd")
+                    .as_deref()
+                    .map(decodificar_id)
+                    .transpose()?,
+                pid,
+            })
+        }
         ["settings"] => Ok(Acao::AbrirConfiguracoes { secao: None }),
         ["settings", secao] => Ok(Acao::AbrirConfiguracoes {
             secao: Some(desescapar(secao)?),
@@ -609,6 +616,23 @@ mod tests {
             parse("arapua://settings/atalhos").expect("rota"),
             Acao::AbrirConfiguracoes {
                 secao: Some("atalhos".into())
+            }
+        );
+    }
+
+    #[test]
+    fn pid_acima_de_u32_e_recusado_em_vez_de_truncar() {
+        assert!(
+            parse("arapua://agent/opencode/busy?pid=4294967296").is_err(),
+            "pid não pode truncar para outro processo"
+        );
+        assert_eq!(
+            parse("arapua://agent/opencode/busy?pid=42").expect("pid válido"),
+            Acao::PresencaDeAgente {
+                agente: "opencode".into(),
+                evento: "busy".into(),
+                cwd: None,
+                pid: Some(42),
             }
         );
     }

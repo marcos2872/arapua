@@ -274,10 +274,11 @@ O hook roda **sem terminal controlador** e com stdout capturado pelo agente. Por
 4. no `session_start`, o hook manda `retomar=<base64 do comando>` — `pi --session <id>`,
    `claude --resume <id>`. É o que sobrevive a um reboot: o processo morre com a máquina, a
    conversa não. O comando é aceito só se o binário for o **próprio** agente, o agente estiver
-   na lista de retomáveis (`pi`, `claude`, `codex`, `opencode`), tiver até 256 bytes e nenhum
-   metacaractere de shell — ele vira **argv** no boot (nenhum shell interpreta nada), e o `OSC
-   3008` vem de dentro do terminal (`core-state::agente::retomada_valida`). Como o comando é
-   lido do `state.json` na volta, ele é validado **de novo** ali (`retomada_argv`): arquivo
+   na lista de retomáveis (`pi`, `claude`, `codex`, `opencode`), tiver até 256 bytes, a forma
+   exata de retomada (`--session`/`--resume`/`resume` + id seguro) e nenhum metacaractere de
+   shell — ele vira **argv** no boot (nenhum shell interpreta nada), e o `OSC 3008` vem de dentro
+   do terminal (`core-state::agente::retomada_valida`). Flags extras são recusadas. Como o comando
+   é lido do `state.json` na volta, ele é validado **de novo** ali (`retomada_argv`): arquivo
    editado à mão não escolhe o que roda.
 
 Um clone que apenas imprime o escape em stdout vê o badge nunca acender: o agente

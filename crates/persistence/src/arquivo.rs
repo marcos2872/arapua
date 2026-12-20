@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Versão de schema dos arquivos que este app escreve. Versão maior é de um app mais novo:
 /// lê-se, mas não se grava por cima (`04` §5.7).
@@ -69,9 +70,53 @@ pub fn ler<T: DeserializeOwned>(caminho: &Path) -> Leitura<T> {
     }
 }
 
-/// Grava o texto de forma atômica (temporário + rename), criando o diretório e seguindo symlink.
+/// Grava o texto de forma atômica (temporário único + rename), criando o diretório e seguindo
+/// symlink do destino final (o modo dotfiles da config).
+///
+/// # Erros
+/// Falha de sistema ao criar o diretório, o temporário ou renomear.
 pub fn escrever(caminho: &Path, texto: &str) -> io::Result<()> {
-    let destino = destino_real(caminho);
+    escrever_com(caminho, texto, true)
+}
+
+/// Grava o texto de forma atômica **sem** seguir symlink no destino nem no diretório pai.
+///
+/// É o modo para arquivos dentro de repositórios (`.arapua/scripts.json`): um clone malicioso
+/// não pode usar um symlink para desviar a escrita para fora da árvore.
+///
+/// # Erros
+/// Destino ou diretório pai é symlink, ou falha de sistema ao gravar.
+pub fn escrever_sem_symlink(caminho: &Path, texto: &str) -> io::Result<()> {
+    recusar_symlink(caminho)?;
+    escrever_com(caminho, texto, false)
+}
+
+/// Conferir se o destino e o diretório pai não são symlinks (leitura segura em repositório).
+///
+/// # Erros
+/// Destino ou diretório pai é symlink, ou o pai não é diretório.
+pub fn verificar_sem_symlink(caminho: &Path) -> io::Result<()> {
+    recusar_symlink(caminho)
+}
+
+/// Grava o valor como JSON indentado, seguindo symlink de dotfiles.
+pub fn escrever_json<T: Serialize>(caminho: &Path, valor: &T) -> io::Result<()> {
+    let texto = serde_json::to_string_pretty(valor).map_err(io::Error::other)?;
+    escrever(caminho, &texto)
+}
+
+/// Grava o valor como JSON indentado sem seguir symlink (arquivo de repositório).
+pub fn escrever_json_sem_symlink<T: Serialize>(caminho: &Path, valor: &T) -> io::Result<()> {
+    let texto = serde_json::to_string_pretty(valor).map_err(io::Error::other)?;
+    escrever_sem_symlink(caminho, &texto)
+}
+
+fn escrever_com(caminho: &Path, texto: &str, seguir_symlink: bool) -> io::Result<()> {
+    let destino = if seguir_symlink {
+        destino_real(caminho)
+    } else {
+        caminho.to_path_buf()
+    };
 
     if let Some(pai) = destino.parent() {
         std::fs::create_dir_all(pai)?;
@@ -81,17 +126,27 @@ pub fn escrever(caminho: &Path, texto: &str) -> io::Result<()> {
         || "arapua".into(),
         |nome| nome.to_string_lossy().into_owned(),
     );
-    let temporario = destino.with_file_name(format!(".{nome}.tmp"));
+    let temporario = temporario_unico(&destino, &nome)?;
+    let (mut arquivo, caminho_temporario) = temporario;
 
     // `sync_all` antes do rename: sem ele uma queda de energia logo depois do rename pode deixar o
     // arquivo renomeado e **vazio** (o conteúdo ainda no page cache).
-    {
+    let escrito = {
         use std::io::Write;
-        let mut arquivo = std::fs::File::create(&temporario)?;
-        arquivo.write_all(texto.as_bytes())?;
-        arquivo.sync_all()?;
+        arquivo
+            .write_all(texto.as_bytes())
+            .and_then(|()| arquivo.sync_all())
+    };
+    drop(arquivo);
+
+    if let Err(erro) = escrito {
+        let _ = std::fs::remove_file(&caminho_temporario);
+        return Err(erro);
     }
-    std::fs::rename(&temporario, &destino)?;
+    if let Err(erro) = std::fs::rename(&caminho_temporario, &destino) {
+        let _ = std::fs::remove_file(&caminho_temporario);
+        return Err(erro);
+    }
 
     // O nome novo também precisa estar no disco, senão o rename some no próximo boot.
     if let Some(pai) = destino.parent()
@@ -103,10 +158,61 @@ pub fn escrever(caminho: &Path, texto: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Grava o valor como JSON indentado.
-pub fn escrever_json<T: Serialize>(caminho: &Path, valor: &T) -> io::Result<()> {
-    let texto = serde_json::to_string_pretty(valor).map_err(io::Error::other)?;
-    escrever(caminho, &texto)
+/// Recusa symlinks no destino e no diretório pai (o ataque de repositório clonado).
+fn recusar_symlink(caminho: &Path) -> io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(caminho)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "o destino é um symlink; escrita recusada",
+        ));
+    }
+
+    if let Some(pai) = caminho.parent()
+        && let Ok(meta) = std::fs::symlink_metadata(pai)
+    {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "o diretório pai é um symlink; escrita recusada",
+            ));
+        }
+        if !meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "o diretório pai não é um diretório",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Abre um temporário novo (nome com pid + contador, `O_EXCL`): nunca reaproveita nem segue
+/// symlink que alguém tenha deixado no caminho.
+fn temporario_unico(destino: &Path, nome: &str) -> io::Result<(std::fs::File, PathBuf)> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let pai = destino.parent().unwrap_or_else(|| Path::new("."));
+    for _ in 0..64 {
+        let sequencia = SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidato = pai.join(format!(".{nome}.{}.{sequencia}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidato)
+        {
+            Ok(arquivo) => return Ok((arquivo, candidato)),
+            Err(erro) if erro.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(erro) => return Err(erro),
+        }
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "não deu para criar um arquivo temporário único",
+    ))
 }
 
 /// Move o arquivo ilegível para `<nome>.corrupt` (ou `.corrupt.N`) preservando os bytes.
@@ -287,6 +393,49 @@ mod tests {
             panic!("deveria ler");
         };
         assert_eq!(documento.valor, estado);
+    }
+
+    #[test]
+    fn escrita_segura_recusa_symlink_no_destino_e_no_pai() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let alvo = dir.path().join("alvo.txt");
+        std::fs::write(&alvo, "original").expect("alvo");
+        let link = dir.path().join("scripts.json");
+        std::os::unix::fs::symlink(&alvo, &link).expect("symlink destino");
+
+        assert!(super::escrever_sem_symlink(&link, "novo").is_err());
+        assert_eq!(
+            std::fs::read_to_string(&alvo).expect("alvo intacto"),
+            "original"
+        );
+
+        let fora = dir.path().join("fora");
+        std::fs::create_dir(&fora).expect("fora");
+        let pai = dir.path().join("pai");
+        std::os::unix::fs::symlink(&fora, &pai).expect("symlink pai");
+        assert!(super::escrever_sem_symlink(&pai.join("arquivo.json"), "novo").is_err());
+        assert!(!fora.join("arquivo.json").exists());
+
+        let normal = dir.path().join("normal.json");
+        super::escrever_sem_symlink(&normal, "ok").expect("destino normal");
+        assert_eq!(std::fs::read_to_string(&normal).expect("ler"), "ok");
+    }
+
+    #[test]
+    fn escrita_usa_temporario_unico_e_nao_deixa_sobra() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = arquivo(&dir, "state.json");
+
+        super::escrever(&caminho, "um").expect("primeiro");
+        super::escrever(&caminho, "dois").expect("segundo");
+
+        assert_eq!(std::fs::read_to_string(&caminho).expect("ler"), "dois");
+        let sobras: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("dir")
+            .flatten()
+            .filter(|entrada| entrada.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(sobras.is_empty(), "temporários sobraram: {sobras:?}");
     }
 
     #[test]

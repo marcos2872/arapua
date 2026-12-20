@@ -20,12 +20,22 @@ use persistence::agentes::{ASSINATURA, Alvo, EstadoDeHook};
 pub const SCRIPT: &str = r#"#!/bin/sh
 # arapua-managed-hook — emissor de OSC 3008 para os agentes (`arapua agents remove` apaga).
 # uso: arapua-hook.sh <agente> <evento> [notify]
-# Grava um rastro em /tmp/arapua-hook.log (o que rodou, para onde escreveu).
+# Grava um rastro privado em $XDG_STATE_HOME/arapua/hook.log (o que rodou, para onde escreveu).
 
 # Rastro sempre ligado (uma linha por evento): é como se descobre se o hook rodou.
+# Fica num diretório do usuário (nunca em /tmp compartilhado), com permissão 0700/0600 e teto
+# de 1 MiB para não crescer sem fim.
+RASTRO_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/arapua"
+RASTRO="$RASTRO_DIR/hook.log"
 rastro() {
-    printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${agente:-?}" "$*" \
-        >>/tmp/arapua-hook.log 2>/dev/null
+    (umask 077; mkdir -p "$RASTRO_DIR" 2>/dev/null) || return 0
+    chmod 700 "$RASTRO_DIR" 2>/dev/null
+    if [ -f "$RASTRO" ] && [ "$(wc -c < "$RASTRO" 2>/dev/null)" -gt 1048576 ]; then
+        : > "$RASTRO"
+    fi
+    (umask 077; printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${agente:-?}" "$*" \
+        >> "$RASTRO" 2>/dev/null)
+    chmod 600 "$RASTRO" 2>/dev/null
     return 0
 }
 
@@ -163,14 +173,26 @@ export default Plugin.define({
 const PLUGIN_OPENCODE_TUI: &str = r#"// arapua-managed-hook — parte TUI do plugin do arapua (`arapua agents remove` apaga).
 // Roda na aba: presença vai por OSC 3008 no stdout, como a integração do Pi.
 import { Plugin } from "@opencode/plugin/tui";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 const AGENTE = "opencode";
-const RASTRO = "/tmp/arapua-hook.log";
+const RASTRO_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "arapua");
+const RASTRO = join(RASTRO_DIR, "hook.log");
+const RASTRO_MAX = 1024 * 1024;
 
 function rastro(linha) {
   try {
-    appendFileSync(RASTRO, `${new Date().toISOString()} ${AGENTE} tui ${linha}\n`);
+    mkdirSync(RASTRO_DIR, { recursive: true, mode: 0o700 });
+    chmodSync(RASTRO_DIR, 0o700);
+    let tamanho = 0;
+    try {
+      tamanho = statSync(RASTRO).size;
+    } catch {}
+    if (tamanho > RASTRO_MAX) writeFileSync(RASTRO, "", { mode: 0o600 });
+    appendFileSync(RASTRO, `${new Date().toISOString()} ${AGENTE} tui ${linha}\n`, { mode: 0o600 });
+    chmodSync(RASTRO, 0o600);
   } catch {}
 }
 
@@ -628,7 +650,7 @@ fn estado(integracao: &Integracao, script: &Path) -> EstadoDeHook {
             estado_de_modulo(&texto, conteudo)
         }
         Mecanismo::Pasta(arquivos) => {
-            let mut marcador = false;
+            let mut todos_instalados = true;
 
             for (nome, conteudo) in arquivos {
                 let caminho = integracao.arquivo.join(nome);
@@ -637,10 +659,8 @@ fn estado(integracao: &Integracao, script: &Path) -> EstadoDeHook {
                 };
 
                 match estado_de_modulo(&texto, conteudo) {
-                    EstadoDeHook::Instalado => marcador = true,
-                    EstadoDeHook::Desatualizado => {
-                        marcador = true;
-                    }
+                    EstadoDeHook::Instalado => {}
+                    EstadoDeHook::Desatualizado => todos_instalados = false,
                     EstadoDeHook::Ausente => {
                         if !texto.contains(ASSINATURA) {
                             return EstadoDeHook::Desatualizado;
@@ -649,7 +669,7 @@ fn estado(integracao: &Integracao, script: &Path) -> EstadoDeHook {
                 }
             }
 
-            if marcador {
+            if todos_instalados {
                 EstadoDeHook::Instalado
             } else {
                 EstadoDeHook::Desatualizado
@@ -690,7 +710,8 @@ fn instalar_script(script: &Path) -> Result<(), String> {
 fn instalar(integracao: &Integracao, script: &Path) -> Result<(), String> {
     match integracao.mecanismo {
         Mecanismo::Hooks => {
-            let atual = std::fs::read_to_string(&integracao.arquivo).unwrap_or_default();
+            let atual = ler_para_instalar(&integracao.arquivo)
+                .map_err(|erro| format!("{}: {erro}", integracao.arquivo.display()))?;
             let novo = persistence::agentes::instalar_hooks(&atual, script, integracao.alvos)?;
 
             persistence::escrever(&integracao.arquivo, &novo)
@@ -751,6 +772,16 @@ fn remover(integracao: &Integracao) -> Result<(), String> {
     }
 }
 
+/// Lê o arquivo de hooks para instalar: ausente vale vazio; existente mas ilegível/não-UTF-8 é
+/// erro, nunca motivo para sobrescrever com um documento novo.
+fn ler_para_instalar(caminho: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(caminho) {
+        Ok(texto) => Ok(texto),
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(erro) => Err(erro),
+    }
+}
+
 /// Nome do estado na saída da CLI.
 fn nome_do_estado(estado: EstadoDeHook) -> &'static str {
     match estado {
@@ -808,6 +839,28 @@ pub fn instalar_agente(nome: &str) -> Result<(), String> {
     salvar_registro(&registro)
 }
 
+/// Remove o script emissor quando não sobrou nenhuma integração que o use.
+fn remover_script_orfao(registro: &persistence::Agentes) -> Result<(), String> {
+    if !registro.agents.is_empty() {
+        return Ok(());
+    }
+    let Some(caminho) = script() else {
+        return Ok(());
+    };
+    remover_script_em(registro, &caminho).map_err(|erro| format!("{}: {erro}", caminho.display()))
+}
+
+fn remover_script_em(registro: &persistence::Agentes, caminho: &Path) -> std::io::Result<()> {
+    if !registro.agents.is_empty() {
+        return Ok(());
+    }
+    match std::fs::remove_file(caminho) {
+        Ok(()) => Ok(()),
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(erro) => Err(erro),
+    }
+}
+
 /// Remove o que é nosso de um agente (o resto do arquivo fica).
 pub fn remover_agente(nome: &str) -> Result<(), String> {
     let (_, _, _, integracao) = alvo(nome)?;
@@ -816,7 +869,8 @@ pub fn remover_agente(nome: &str) -> Result<(), String> {
 
     let mut registro = registro();
     registro.remover(integracao.nome);
-    salvar_registro(&registro)
+    salvar_registro(&registro)?;
+    remover_script_orfao(&registro)
 }
 
 /// Home, raiz de config, script e integração de um agente — o que instalar/remover precisam.
@@ -953,6 +1007,12 @@ pub fn cli(args: &[String]) -> i32 {
             eprintln!("arapua: agents.json não pôde ser gravado: {erro}");
             return 1;
         }
+        if subcomando == "remove"
+            && let Err(erro) = remover_script_orfao(&registro)
+        {
+            eprintln!("arapua: {erro}");
+            return 1;
+        }
         crate::log_info!("integrações de agente: {}", subcomando);
     }
 
@@ -967,6 +1027,68 @@ mod tests {
     };
     use persistence::agentes::ASSINATURA;
     use std::path::Path;
+
+    #[test]
+    fn instalador_nao_sobrescreve_arquivo_existente_ilegivel() {
+        let dir = tempfile::tempdir().expect("dir");
+        let caminho = dir.path().join("settings.json");
+
+        assert_eq!(super::ler_para_instalar(&caminho).expect("ausente"), "");
+        std::fs::write(&caminho, [0xff, 0xfe]).expect("bytes inválidos");
+        assert!(
+            super::ler_para_instalar(&caminho).is_err(),
+            "arquivo não-UTF-8 não pode virar vazio"
+        );
+    }
+
+    #[test]
+    fn script_orfao_e_removido_so_quando_nao_sobra_integracao() {
+        let dir = tempfile::tempdir().expect("dir");
+        let script = dir.path().join("arapua-hook.sh");
+        std::fs::write(&script, "#!/bin/sh\n").expect("script");
+
+        let mut registro = persistence::Agentes::default();
+        registro.instalar("claude", None);
+        super::remover_script_em(&registro, &script).expect("mantém com integração");
+        assert!(script.exists());
+
+        registro.remover("claude");
+        super::remover_script_em(&registro, &script).expect("remove órfão");
+        assert!(!script.exists());
+    }
+
+    #[test]
+    fn opencode_desatualizado_nao_e_reportado_como_instalado() {
+        let dir = tempfile::tempdir().expect("dir");
+        let pasta = dir.path().join("arapua");
+        std::fs::create_dir_all(&pasta).expect("dir");
+        for (nome, conteudo) in super::ARQUIVOS_OPENCODE {
+            std::fs::write(pasta.join(nome), conteudo).expect("arquivo");
+        }
+        let integracao = super::Integracao {
+            nome: "opencode",
+            mecanismo: super::Mecanismo::Pasta(&super::ARQUIVOS_OPENCODE),
+            arquivo: pasta.clone(),
+            alvos: &[],
+            binarios: &super::BINARIOS_OPENCODE,
+        };
+        let script = Path::new("/qualquer/arapua-hook.sh");
+
+        assert_eq!(
+            super::estado(&integracao, script),
+            super::EstadoDeHook::Instalado
+        );
+
+        let tui = pasta.join("tui.ts");
+        let mut texto = std::fs::read_to_string(&tui).expect("ler");
+        texto.push_str("\n// versão antiga\n");
+        std::fs::write(&tui, texto).expect("gravar");
+
+        assert_eq!(
+            super::estado(&integracao, script),
+            super::EstadoDeHook::Desatualizado
+        );
+    }
 
     #[test]
     fn os_quatro_agentes_tem_destino() {
@@ -1011,6 +1133,14 @@ mod tests {
         }
 
         assert!(SCRIPT.contains("ps -o tty= -p"));
+        for texto in [SCRIPT, PLUGIN_OPENCODE_TUI] {
+            assert!(
+                !texto.contains("/tmp/arapua-hook.log"),
+                "log em /tmp: {texto:.80}"
+            );
+            assert!(texto.contains("hook.log"));
+            assert!(texto.contains("RASTRO_DIR"));
+        }
         assert!(EXTENSAO_PI.contains("agent_start"));
         assert!(EXTENSAO_PI.contains("ui_prompt_start"));
         assert!(EXTENSAO_PI.contains("ui_prompt_end"));

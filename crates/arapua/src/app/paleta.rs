@@ -29,7 +29,7 @@ impl Root {
         if self.inspector == Some(Painel::Git) {
             self.resumo_due = Some(Instant::now());
         }
-        self.salvar_settings();
+        self.save_settings();
         cx.notify();
     }
 
@@ -230,7 +230,7 @@ impl Root {
                 "diminuir-altura",
                 "diminuir altura",
                 -0.05_f32,
-                Shortcut::GrowHeight,
+                Shortcut::ShrinkHeight,
             ),
         ] {
             itens.push(item(
