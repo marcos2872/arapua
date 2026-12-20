@@ -142,6 +142,7 @@ impl Root {
     pub(super) fn campo_de_texto_aberto(&self) -> bool {
         self.editing_manager
             || self.editing_font
+            || self.agenda_editando
             || matches!(
                 self.overlay,
                 Some(Overlay::Paleta { .. })

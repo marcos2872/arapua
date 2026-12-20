@@ -326,6 +326,19 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Ícone ARGB32 do tray e degradação silenciosa sem D-Bus | `arapua::app::tray::tests::icone_argb_tem_tamanho_e_alpha` |
 | Auto-arquivo/prune: limite em dias, branch integrada, pin/principal e prune só com confirmação | `arapua::app::fluxo::fase9_auto_tests::{auto_arquivo_respeita_limite_integracao_e_pin, prune_so_pergunta_para_arquivada_e_nunca_apaga_sozinho}` |
 
+## Spec 002 — Fase 10
+
+| Funcionalidade | Teste |
+|---|---|
+| Fila de agendamento: horário vencido, gatilho por falha, remoção e ordem estável | `core_state::agenda::tests::{vencidos_respeita_horario_e_ignora_gatilho_de_falha, por_falha_filtra_projeto_e_gatilho, remover_e_ordem_estavel}` |
+| `SetTabRetomada` guarda o comando de conversa e pede gravação do estado | `core_state::event::tests::set_tab_retomada_guarda_comando_e_pede_gravacao` |
+| Conversas dos agentes: índice Pi (cabeçalho/título), Claude/Codex, filtro por projeto e cache; retomada e uso de tokens/contexto (Pi/Claude) | `persistence::conversas::tests::{pi_indexa_cabecalho_e_primeira_mensagem_do_usuario, claude_e_codex_acham_id_cwd_e_titulo, indice_do_projeto_filtra_e_ordena_e_persiste, uso_do_pi_le_ultimo_usage_e_janela_do_modelo, uso_claude_soma_campos_e_rejeita_id_inseguro}` |
+| Fila de agendamentos persistida e corrupção avisada | `persistence::agenda::tests::fila_faz_ida_e_volta_e_corrompida_avisa` |
+| Contas de agente por projeto: ida e volta, criação numerada, validação e env sem credenciais | `persistence::contas_agente::tests::{ida_e_volta_e_escolha_por_projeto, conta_nova_incrementa_e_limpar_descarta_dados_invalidos, ambiente_so_aponta_diretorios_e_nao_credential, definir_none_remove_so_o_agente}` |
+| Skill/MCP conhecidos: instalação/remoção idempotente, dry-run, JSON/TOML preservando terceiros e recusa de conflito | `persistence::extras::tests::{skill_instala_e_remove_idempotente_e_dry_run_nao_grava, mcp_json_instala_sem_apagar_terceiros_e_recusa_colisao, mcp_opencode_usa_mcp_servers_e_respeita_marca, mcp_codex_toml_preserva_config_e_remove_so_o_bloco_gerenciado, caminhos_dos_quatro_agentes_sao_distintos}` |
+| MCP local por stdio: initialize/tools/list, mapeamento para CLI, erro propagado, notificação e JSON inválido | `arapua::mcp::tests::{initialize_e_list_dizem_capacidade_de_ferramentas, tools_call_mapeia_para_cli_e_propaga_erro, notificacao_nao_responde_e_json_ruim_vira_erro_de_parse}` |
+| Preferência `showTokenUsage` incluída na ida e volta do `config.json` | `arapua::settings::tests::preferencias_da_fase_9_ida_e_volta` |
+
 ## Desempenho (`#[ignore]`, `make bench` e `make quadro`)
 
 Bancadas de medição, não de correção: `#[ignore]` para não entrarem no `make test`, e sempre em

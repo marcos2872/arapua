@@ -105,6 +105,25 @@ pub const RETENCAO_OPCOES: [usize; 5] = [100, 200, 500, 1000, 0];
 pub const AUTO_ARQUIVO_OPCOES: [u32; 5] = [0, 7, 14, 30, 60];
 /// Dias sem atividade oferecidos para pedir confirmação de apagar arquivadas (`0` = desligado).
 pub const AUTO_PRUNE_OPCOES: [u32; 4] = [0, 30, 60, 90];
+/// Atrasos oferecidos para agendamentos simples, em segundos.
+pub const AGENDA_ATRASOS: [u64; 6] = [60, 300, 1800, 3600, 14400, 86_400];
+
+/// Rótulo curto de um atraso de agendamento.
+#[must_use]
+pub fn rotulo_atraso(segundos: u64) -> String {
+    match segundos {
+        60 => "1 min".to_owned(),
+        300 => "5 min".to_owned(),
+        1800 => "30 min".to_owned(),
+        3600 => "1 h".to_owned(),
+        14_400 => "4 h".to_owned(),
+        86_400 => "1 dia".to_owned(),
+        outro if outro % 86_400 == 0 => format!("{} dias", outro / 86_400),
+        outro if outro % 3600 == 0 => format!("{} h", outro / 3600),
+        outro if outro % 60 == 0 => format!("{} min", outro / 60),
+        outro => format!("{outro} s"),
+    }
+}
 
 /// Preferências do app.
 #[derive(Debug, Clone, PartialEq)]
@@ -163,6 +182,8 @@ pub struct Settings {
     pub auto_prune_days: u32,
     /// Tray StatusNotifierItem (desligado por padrão).
     pub tray_enabled: bool,
+    /// Mostra o chip de uso de tokens/contexto na barra de status (desligado por padrão).
+    pub show_token_usage: bool,
     /// Chord escolhido para cada atalho do app.
     pub shortcuts: Shortcuts,
 }
@@ -197,6 +218,7 @@ impl Default for Settings {
             auto_archive_merged: false,
             auto_prune_days: 0,
             tray_enabled: false,
+            show_token_usage: false,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -330,7 +352,7 @@ impl Settings {
 
         format!(
             "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"terminal_font\": {terminal_font},\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
-  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {},\n  \"defaultAgent\": {default_agent},\n  \"autoArchiveDays\": {},\n  \"autoArchiveMerged\": {},\n  \"autoPruneDays\": {},\n  \"trayEnabled\": {}\n}}\n",
+  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {},\n  \"defaultAgent\": {default_agent},\n  \"autoArchiveDays\": {},\n  \"autoArchiveMerged\": {},\n  \"autoPruneDays\": {},\n  \"trayEnabled\": {},\n  \"showTokenUsage\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -358,6 +380,7 @@ impl Settings {
             self.auto_archive_merged,
             self.auto_prune_days,
             self.tray_enabled,
+            self.show_token_usage,
         )
     }
 
@@ -489,6 +512,10 @@ impl Settings {
 
         if let Some(value) = boolean_of(text, "trayEnabled") {
             settings.tray_enabled = value;
+        }
+
+        if let Some(value) = boolean_of(text, "showTokenUsage") {
+            settings.show_token_usage = value;
         }
 
         if let Some(value) = number_of(text, "notificationRetentionLimit") {
@@ -963,6 +990,7 @@ mod tests {
             auto_archive_merged: true,
             auto_prune_days: 60,
             tray_enabled: true,
+            show_token_usage: true,
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&settings.to_json()), settings);

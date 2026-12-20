@@ -857,6 +857,7 @@ impl Root {
             self.editing_font = false;
             self.commit_font();
         }
+        self.agenda_editando = false;
         if editando_caminho {
             self.commit_default_path(cx);
         }
@@ -1129,6 +1130,7 @@ impl Root {
                     self.editing_manager = false;
                     self.commit_manager();
                 }
+                self.agenda_editando = false;
                 self.overlay = Some(Overlay::Settings {
                     section,
                     editing_path: false,
@@ -1243,7 +1245,78 @@ impl Root {
             SettingsAction::RecarregarAgentes => {
                 self.recarregar_agentes(cx);
             }
+            SettingsAction::MostrarUsoTokens(ligado) => {
+                self.settings.show_token_usage = ligado;
+                self.uso_due = None;
+                if !ligado {
+                    self.uso_ativo = None;
+                }
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::ContaAgente { agente, conta } => {
+                self.definir_conta_agente(agente, &conta, cx);
+            }
+            SettingsAction::NovaContaAgente(agente) => {
+                self.nova_conta_agente(agente, cx);
+            }
+            SettingsAction::InstalarSkill(nome) => {
+                self.aplicar_extra_agente(nome, persistence::extras::Operacao::InstalarSkill, cx);
+            }
+            SettingsAction::RemoverSkill(nome) => {
+                self.aplicar_extra_agente(nome, persistence::extras::Operacao::RemoverSkill, cx);
+            }
+            SettingsAction::InstalarMcp(nome) => {
+                self.aplicar_extra_agente(nome, persistence::extras::Operacao::InstalarMcp, cx);
+            }
+            SettingsAction::RemoverMcp(nome) => {
+                self.aplicar_extra_agente(nome, persistence::extras::Operacao::RemoverMcp, cx);
+            }
+            SettingsAction::AgendaTipoPrompt(prompt) => {
+                self.agenda_tipo_prompt = prompt;
+                cx.notify();
+            }
+            SettingsAction::AgendaGatilhoFalha(falha) => {
+                self.agenda_gatilho_falha = falha;
+                cx.notify();
+            }
+            SettingsAction::AgendaAtraso(segundos) => {
+                self.agenda_atraso = segundos;
+                cx.notify();
+            }
+            SettingsAction::FocusAgenda => {
+                self.agenda_editando = true;
+                self.caret = usize::MAX;
+                cx.notify();
+            }
+            SettingsAction::Agendar => {
+                self.agenda_editando = false;
+                self.criar_agendamento(cx);
+            }
+            SettingsAction::CancelarAgendamento(id) => {
+                self.cancelar_agendamento(&id, cx);
+            }
+            SettingsAction::ExecutarAgendamento(id) => {
+                self.disparar_agendamento(&id, cx);
+            }
         }
+    }
+
+    fn aplicar_extra_agente(
+        &mut self,
+        nome: &str,
+        operacao: persistence::extras::Operacao,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::agente::aplicar_extra(nome, operacao, false) {
+            Ok(linhas) => {
+                for linha in linhas {
+                    crate::log_info!("{linha}");
+                }
+            }
+            Err(erro) => self.state.last_error = Some(erro),
+        }
+        self.recarregar_agentes(cx);
     }
 
     /// Relê o disco: quais agentes existem e o que já está instalado.
@@ -1266,6 +1339,8 @@ impl Root {
 
         let weak = cx.weak_entity();
         let presets_agente = presets_de_agente();
+        let contas_agente = self.contas_da_tela();
+        let agendamentos = self.agendamentos_da_tela();
         settings_screen(
             &palette,
             SettingsProps {
@@ -1295,6 +1370,14 @@ impl Root {
                 auto_archive_merged: self.settings.auto_archive_merged,
                 auto_prune_days: self.settings.auto_prune_days,
                 tray_enabled: self.settings.tray_enabled,
+                show_token_usage: self.settings.show_token_usage,
+                contas_agente: &contas_agente,
+                agendamentos: &agendamentos,
+                agenda_tipo_prompt: self.agenda_tipo_prompt,
+                agenda_gatilho_falha: self.agenda_gatilho_falha,
+                agenda_atraso: self.agenda_atraso,
+                agenda_draft: &self.agenda_draft,
+                agenda_editando: self.agenda_editando,
                 agent_presence_badges: self.settings.agent_presence_badges,
                 in_app_notifications: self.settings.in_app_notifications,
                 mute_notifications_for_active_surface: self

@@ -5,21 +5,35 @@ use super::*;
 impl Root {
     /// Marca as abas de script cujo processo terminou (o menu e a palette deixam de oferecer
     /// "parar"; rodar de novo cria outra aba).
-    pub(super) fn refresh_scripts(&mut self) {
-        let encerrados: Vec<u64> = self
+    pub(super) fn refresh_scripts(&mut self, cx: &mut Context<Self>) {
+        let encerrados: Vec<(u64, Option<i32>)> = self
             .scripts_por_aba
             .keys()
             .filter(|aba| !self.scripts_encerrados.contains(*aba))
-            .filter(|aba| {
+            .filter_map(|aba| {
                 self.terminals
-                    .get_mut(*aba)
-                    .is_some_and(|terminal| terminal.encerrada().is_some())
+                    .get_mut(aba)
+                    .and_then(|terminal| terminal.encerrada())
+                    .map(|codigo| (*aba, Some(codigo)))
             })
-            .copied()
             .collect();
 
-        for aba in encerrados {
+        let mut projetos_com_falha: Vec<PathBuf> = Vec::new();
+        for (aba, codigo) in encerrados {
             self.scripts_encerrados.insert(aba);
+            if codigo == Some(0) {
+                continue;
+            }
+            if let Some(worktree) = self.worktree_da_aba(TabId::from_raw(aba))
+                && let Some((repo, _)) = self.state.worktree_location(worktree)
+            {
+                projetos_com_falha.push(repo.path.clone());
+            }
+        }
+        projetos_com_falha.sort();
+        projetos_com_falha.dedup();
+        for projeto in projetos_com_falha {
+            self.disparar_agenda_falha(&projeto, cx);
         }
     }
 
@@ -125,6 +139,18 @@ impl Root {
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        let comando = vec![std::ffi::OsString::from(agente)];
+        self.abrir_argv_na_aba(tab, comando, prompt, cx);
+    }
+
+    /// Sobe um processo já resolvido em argv (agente direto ou retomada de conversa).
+    pub(super) fn abrir_argv_na_aba(
+        &mut self,
+        tab: TabId,
+        argv: Vec<std::ffi::OsString>,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) {
         let cwd = self.worktree_directory(tab);
         self.checkpoint_antes_de(tab);
         let prefixo = self.sessao_para(tab);
@@ -138,9 +164,7 @@ impl Root {
             let bounds = self.pane_bounds.borrow();
             tamanho_do_painel(&self.state, &bounds, self.cell, tab).unwrap_or((80, 24))
         };
-        let comando = [std::ffi::OsString::from(agente)];
-        match terminal::Terminal::spawn_with(cols, rows, cwd.as_deref(), &prefixo, &envs, &comando)
-        {
+        match terminal::Terminal::spawn_with(cols, rows, cwd.as_deref(), &prefixo, &envs, &argv) {
             Ok(mut terminal) => {
                 let palette = *self.palette();
                 terminal.set_colors(

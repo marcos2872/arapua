@@ -577,6 +577,38 @@ impl Root {
             return;
         }
 
+        if self.agenda_editando {
+            match keystroke.key.as_str() {
+                "escape" => {
+                    self.agenda_editando = false;
+                    cx.notify();
+                }
+                "enter" => {
+                    self.agenda_editando = false;
+                    self.criar_agendamento(cx);
+                }
+                "left" | "right" | "home" | "end" | "backspace" => {
+                    let caret = &mut self.caret;
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(&self.agenda_draft, caret),
+                        "right" => texto::avancar(&self.agenda_draft, caret),
+                        "home" => *caret = 0,
+                        "end" => *caret = usize::MAX,
+                        _ => texto::apagar(&mut self.agenda_draft, caret),
+                    }
+                    cx.notify();
+                }
+                _ => {
+                    let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                    if let Some(entrada) = entrada {
+                        texto::inserir(&mut self.agenda_draft, &mut self.caret, &entrada);
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
+
         if self.editing_font {
             match keystroke.key.as_str() {
                 "escape" => {

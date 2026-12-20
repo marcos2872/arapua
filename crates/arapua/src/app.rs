@@ -31,9 +31,12 @@ use gpui::{
 };
 
 mod acoes;
+mod agenda;
 mod atencao;
 mod busca;
+mod contas;
 mod controle;
+mod conversas;
 mod eventos;
 mod fallback;
 mod fluxo;
@@ -182,6 +185,34 @@ pub struct Root {
     auto_prune_sugeridos: std::collections::HashSet<WorktreeId>,
     /// Tray StatusNotifierItem ativo (quando ligado em Configurações).
     tray: Option<tray::TrayAtivo>,
+    /// Índice local de conversas dos agentes (cache em disco; a paleta lista as do projeto).
+    conversas: Vec<persistence::Conversa>,
+    /// Varredura das conversas rodando fora da thread de UI.
+    conversas_rx: Option<std::sync::mpsc::Receiver<Vec<persistence::Conversa>>>,
+    /// Quando reler as conversas dos agentes.
+    conversas_due: Option<Instant>,
+    /// Uso de tokens da conversa da aba focada (`None` = sem leitura/desligado).
+    uso_ativo: Option<persistence::UsoTokens>,
+    /// Leitura do uso de tokens rodando fora da thread de UI.
+    uso_rx: Option<std::sync::mpsc::Receiver<Option<persistence::UsoTokens>>>,
+    /// Quando reler o uso de tokens.
+    uso_due: Option<Instant>,
+    /// Contas de agente por projeto (`contas_agentes.json`).
+    contas_agentes: persistence::contas_agente::ContasAgentes,
+    /// Fila persistida de agendamentos simples.
+    agenda: persistence::agenda::Agenda,
+    /// Quando verificar horários de agendamento.
+    agenda_due: Option<Instant>,
+    /// Campo do alvo/prompt do agendamento em Configurações → agenda.
+    agenda_draft: String,
+    /// Campo do agendamento em edição.
+    agenda_editando: bool,
+    /// Ação do agendamento: `true` = prompt, `false` = script.
+    agenda_tipo_prompt: bool,
+    /// Gatilho do agendamento: `true` = após falha de script, `false` = horário.
+    agenda_gatilho_falha: bool,
+    /// Atraso inicial do agendamento por horário, em segundos.
+    agenda_atraso: u64,
     /// Maior id de notificação já avisado no desktop (evita repetir no próximo quadro).
     ultima_notificacao_id: u64,
     /// Última leitura do fallback de presença (título/tela/processo).
@@ -453,6 +484,10 @@ struct PaletaCalculada {
 enum Acao {
     /// Evento do domínio.
     Evento(Event),
+    /// Retoma uma conversa indexada.
+    AbrirConversa(persistence::Conversa),
+    /// Relê o índice de conversas em segundo plano.
+    AtualizarConversas,
     /// Abre Configurações na seção.
     Configuracao(Section),
     /// Alterna a sidebar.
@@ -1001,6 +1036,15 @@ impl Root {
     /// Cria a view raiz com um painel e uma aba.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (settings, config_gravavel, warning) = Settings::load();
+        let (indice_conversas, aviso_conversas) = persistence::IndiceConversas::carregar();
+        if let Some(aviso) = aviso_conversas {
+            crate::log_warn!("{aviso}");
+        }
+        let (contas_agentes, aviso_contas) = persistence::contas_agente::ContasAgentes::carregar();
+        if let Some(aviso) = aviso_contas {
+            crate::log_warn!("{aviso}");
+        }
+        let agenda = Self::carregar_agenda();
         let mut state = State::new();
         state
             .notificacoes
@@ -1029,6 +1073,20 @@ impl Root {
             auto_arquivo_rx: None,
             auto_prune_sugeridos: std::collections::HashSet::new(),
             tray: None,
+            conversas: indice_conversas.conversas,
+            conversas_rx: None,
+            conversas_due: Some(Instant::now()),
+            uso_ativo: None,
+            uso_rx: None,
+            uso_due: None,
+            contas_agentes,
+            agenda,
+            agenda_due: None,
+            agenda_draft: String::new(),
+            agenda_editando: false,
+            agenda_tipo_prompt: true,
+            agenda_gatilho_falha: false,
+            agenda_atraso: 300,
             ultima_notificacao_id: 0,
             fallback_check: None,
             tarefa_pendente: None,
@@ -1369,6 +1427,13 @@ impl Root {
                     capturing: None,
                 })
             }
+            Ok("agenda") => {
+                root.overlay = Some(Overlay::Settings {
+                    section: Section::Agenda,
+                    editing_path: false,
+                    capturing: None,
+                })
+            }
             Ok("terminal") => {
                 root.overlay = Some(Overlay::Settings {
                     section: Section::Terminal,
@@ -1466,6 +1531,9 @@ impl Root {
                         root.atender_trabalhos(cx);
                         root.atender_revisao(cx);
                         root.atender_auto_arquivo(cx);
+                        root.atender_conversas(cx);
+                        root.atender_uso(cx);
+                        root.atender_agenda(cx);
                         root.atender_tray(cx);
                         if !root.restauracao_concluida
                             && !root.trabalhos.iter().any(|trabalho| {
@@ -1475,7 +1543,7 @@ impl Root {
                             root.restauracao_concluida = true;
                             root.concluir_restauracao();
                         }
-                        root.refresh_scripts();
+                        root.refresh_scripts(cx);
                         root.atualizar_fallback_presenca(cx);
                         root.refresh_branches(cx);
                         let resumo_mudou = root.refresh_inspetor();
@@ -1776,13 +1844,18 @@ fn proxima_gravacao(agora: Instant, primeiro: Instant) -> Instant {
 fn linhas_de_agentes() -> Vec<AgentRow> {
     crate::agente::situacoes()
         .into_iter()
-        .map(|situacao| AgentRow {
-            nome: situacao.nome,
-            mecanismo: situacao.mecanismo,
-            estado: situacao.estado_nome(),
-            instalado: situacao.instalado(),
-            arquivo: situacao.arquivo,
-            presente: situacao.presente,
+        .map(|situacao| {
+            let extras = crate::agente::extras_situacao(situacao.nome);
+            AgentRow {
+                nome: situacao.nome,
+                mecanismo: situacao.mecanismo,
+                estado: situacao.estado_nome(),
+                instalado: situacao.instalado(),
+                arquivo: situacao.arquivo,
+                presente: situacao.presente,
+                skill_instalada: extras.as_ref().is_some_and(|extra| extra.skill),
+                mcp_instalado: extras.as_ref().is_some_and(|extra| extra.mcp),
+            }
         })
         .collect()
 }

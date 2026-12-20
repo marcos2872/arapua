@@ -45,6 +45,13 @@ pub enum Event {
         /// Título novo; vazio é ignorado.
         title: String,
     },
+    /// Define o comando de retomada da aba sem passar pela presença (abrir conversa indexada).
+    SetTabRetomada {
+        /// Aba alvo.
+        tab: TabId,
+        /// Comando validado que reabre a conversa.
+        retomada: Option<Retomada>,
+    },
     /// Diretório do shell (`OSC 7`): é onde a aba reabre depois de reiniciar a máquina.
     DiretorioDaAba {
         /// Aba que reportou.
@@ -711,6 +718,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                     existing.title = title;
                 }
                 break;
+            }
+        }
+        Event::SetTabRetomada { tab, retomada } => {
+            if let Some(alvo) = tab_mut(state, tab) {
+                alvo.retomada = retomada;
             }
         }
         Event::DiretorioDaAba { tab, caminho } => {
@@ -2810,6 +2822,34 @@ mod tests {
 
         // O agente saiu: não há o que retomar.
         update(&mut state, presenca(None, true));
+        assert_eq!(state.layout.panes()[0].tabs[0].retomada, None);
+    }
+
+    #[test]
+    fn set_tab_retomada_guarda_comando_e_pede_gravacao() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let retomada = Retomada {
+            agente: "claude".to_owned(),
+            comando: "claude --resume abc".to_owned(),
+        };
+        let comandos = update(
+            &mut state,
+            Event::SetTabRetomada {
+                tab,
+                retomada: Some(retomada.clone()),
+            },
+        );
+        assert_eq!(state.layout.panes()[0].tabs[0].retomada, Some(retomada));
+        assert!(comandos.contains(&Command::SaveState));
+
+        update(
+            &mut state,
+            Event::SetTabRetomada {
+                tab,
+                retomada: None,
+            },
+        );
         assert_eq!(state.layout.panes()[0].tabs[0].retomada, None);
     }
 

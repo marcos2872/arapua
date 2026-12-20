@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+pub mod agenda;
 pub mod agente;
 pub mod atencao;
 mod event;

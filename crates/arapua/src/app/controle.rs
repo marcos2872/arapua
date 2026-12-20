@@ -673,6 +673,7 @@ impl Root {
         let secao = match secao {
             Some("shortcuts" | "atalhos") => Section::Atalhos,
             Some("terminal") => Section::Terminal,
+            Some("agenda") => Section::Agenda,
             Some("developer" | "dev" | "codingAgents") => Section::Dev,
             _ => Section::Geral,
         };
@@ -691,13 +692,17 @@ impl Root {
             .map(|(repo, worktree)| (repo.path.as_path(), worktree.path.as_path()));
         let github = local.and_then(|(raiz, _)| self.sessao_do_repo(raiz));
 
-        ambiente_da_sessao(
+        let mut ambiente = ambiente_da_sessao(
             aba.get(),
             local,
             github,
             self.control.as_ref().map(|servidor| servidor.caminho()),
             std::env::current_exe().ok(),
-        )
+        );
+        if let Some((raiz, _)) = local {
+            ambiente.extend(self.ambiente_das_contas(raiz));
+        }
+        ambiente
     }
 }
 

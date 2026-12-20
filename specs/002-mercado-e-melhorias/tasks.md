@@ -109,20 +109,43 @@ em paleta, overlay sob demanda, atalho ou Configurações.
 
 ## Fase 10 — Onda 3: sob demanda
 
-- [ ] **T731** Busca e retomada de sessões: indexar conversas dos agentes por projeto e retomar uma
-  conversa; handover entre agentes diferentes fica como spike separado.
-- [ ] **T732** Uso de tokens/limites: leitura opcional do uso/contexto dos agentes com chip em
-  Configurações ou barra de status (desligado por padrão); sem envio de dados para fora.
-- [ ] **T733** Skills e MCP por agente em Configurações → agentes: instalar/listar/remover skills e
-  servidores MCP conhecidos por agente, idempotente e com dry-run.
-- [ ] **T734** Múltiplas contas de agente por projeto: diretório de configuração/env por conta,
+- [x] **T731** Busca e retomada de sessões: indexar conversas dos agentes por projeto e retomar uma
+  conversa; handover entre agentes diferentes fica como spike separado. Feito com
+  `persistence::conversas` (Pi/Claude/Codex JSONL + OpenCode via `sqlite3` local, cache
+  `conversas.json`), itens `conversa` na paleta filtrados pelo projeto, varredura em thread e
+  retomada `pi --session`/`claude --resume`/`codex resume`/`opencode --session` pelo mesmo argv
+  validado (`Event::SetTabRetomada`); handover entre agentes diferentes não foi implementado
+  (spike separado).
+- [x] **T732** Uso de tokens/limites: leitura opcional do uso/contexto dos agentes com chip em
+  Configurações ou barra de status (desligado por padrão); sem envio de dados para fora. Feito
+  com `showTokenUsage` (padrão falso), leitura local do último usage (Pi/Claude/Codex/OpenCode)
+  em thread a cada 3 s, janela de contexto do Pi via `models-store.json` e chip `tokens:` na
+  barra de status (some sem leitura); nenhum dado sai da máquina.
+- [x] **T733** Skills e MCP por agente em Configurações → agentes: instalar/listar/remover skills e
+  servidores MCP conhecidos por agente, idempotente e com dry-run. Feito com
+  `persistence::extras` (skill `arapua` e servidor MCP `arapua = arapua mcp` nos quatro agentes,
+  marca de ownership no JSON/TOML, conflito de terceiro recusado sem tocar no arquivo), botões em
+  Configurações → agentes e `arapua agents skill|mcp list|install|remove [agente] [--dry-run]`.
+- [x] **T734** Múltiplas contas de agente por projeto: diretório de configuração/env por conta,
   escolhida ao abrir a aba, como o GitHub por projeto já faz; nunca guardar credenciais no app.
-- [ ] **T735** Agendamento simples: rodar script ou enviar prompt em horário/gatilho (ex.: script
-  falhou), com fila e cancelamento visíveis; não copiar "Overlord"/regras complexas.
-- [ ] **T736** SSH remoto (spike): validar `zmx` remoto, túnel multiplexado e leitura de OSC sobre
-  SSH; só implementar se o custo couber depois do loop local.
-- [ ] **T737** MCP local fino sobre o CLI/socket existente, se houver demanda de agentes controlando
-  o arapua; sem duplicar comandos nem expor I/O arbitrário.
+  Feito com `persistence::contas_agente` (`contas_agentes.json` só com nome/diretório e escolha por
+  raiz de projeto), criação de `conta-N` sob `$XDG_CONFIG_HOME/arapua/contas/<agente>/`, env
+  `CLAUDE_CONFIG_DIR`/`CODEX_HOME`/`OPENCODE_CONFIG_DIR`/`PI_CODING_AGENT_DIR` na sessão e
+  controles em Configurações → agentes; credenciais ficam por conta do próprio agente, nunca no app.
+- [x] **T735** Agendamento simples: rodar script ou enviar prompt em horário/gatilho (ex.: script
+  falhou), com fila e cancelamento visíveis; não copiar "Overlord"/regras complexas. Feito com
+  `core-state::agenda` puro e `agenda.json` (fila persistida), Configurações → agenda com ação
+  script/prompt, gatilho por atraso ou após falha de script do projeto, executar agora e cancelar;
+  fila verificada a cada segundo e falha detectada pelo código de saída do script.
+- [x] **T736** SSH remoto (spike): validar `zmx` remoto, túnel multiplexado e leitura de OSC sobre
+  SSH; só implementar se o custo couber depois do loop local. Spike registrado em
+  `t736-ssh-remoto.md`: arquitetura mínima, limites de git/arquivos locais e decisão de adiar a
+  implementação (sem host remoto neste ambiente; nenhum código SSH entrou).
+- [x] **T737** MCP local fino sobre o CLI/socket existente, se houver demanda de agentes controlando
+  o arapua; sem duplicar comandos nem expor I/O arbitrário. Feito `arapua mcp` (JSON-RPC 2.0 por
+  stdio) com ferramentas que só mapeiam para subcomandos existentes (`repo list`, `worktree list`,
+  `tab list/new/send`, `pane list`, `broadcast`, `settings`), sem shell/argv arbitrário; coberto
+  por testes puros de protocolo e mapeamento, e instalável pela skill/MCP de T733.
 
 ## Fora de escopo (não copiar agora)
 

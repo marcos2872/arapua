@@ -158,10 +158,14 @@ impl Render for Root {
                 _ => self.content(cx).into_any_element(),
             })
             .children(self.busca_bar_element(&palette, cx))
-            .children(
-                (!self.focus_mode)
-                    .then(|| status_bar(&palette, self.status_line(), self.fps_line())),
-            )
+            .children((!self.focus_mode).then(|| {
+                status_bar(
+                    &palette,
+                    self.status_line(),
+                    self.usage_line(),
+                    self.fps_line(),
+                )
+            }))
             // `deferred` garante que a camada modal pinte por cima da sidebar e do painel.
             .children(overlay_element.map(gpui::deferred));
 

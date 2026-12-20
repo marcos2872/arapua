@@ -461,6 +461,66 @@ impl Root {
             }
         }
 
+        // Conversas dos agentes do projeto selecionado (retomada sob demanda).
+        if let Some(raiz) = self.raiz_do_repo_selecionado() {
+            let mut conversas: Vec<persistence::Conversa> = self
+                .conversas
+                .iter()
+                .filter(|conversa| conversa.cwd.starts_with(&raiz))
+                .cloned()
+                .collect();
+            conversas.sort_by_key(|conversa| std::cmp::Reverse(conversa.quando));
+            conversas.truncate(30);
+            for conversa in conversas {
+                let comando = conversa.comando();
+                let valida = !comando.is_empty()
+                    && agente::retomada_argv(&conversa.agente, &comando).is_some();
+                let worktree_ok = self.worktree_da_conversa(&conversa.cwd).is_some();
+                let habilitada = valida && worktree_ok && pane.is_some();
+                let motivo = if !valida {
+                    "agente sem comando de retomada"
+                } else if !worktree_ok {
+                    "a worktree desta conversa não está aberta"
+                } else {
+                    "nenhum painel"
+                };
+                let relativo = conversa
+                    .cwd
+                    .strip_prefix(&raiz)
+                    .ok()
+                    .filter(|rel| !rel.as_os_str().is_empty())
+                    .map_or_else(
+                        || raiz.display().to_string(),
+                        |rel| rel.display().to_string(),
+                    );
+                let quando = idade_em_texto(conversa.quando);
+                itens.push(item(
+                    format!("conversa-{}-{}", conversa.agente, conversa.id),
+                    format!("retomar: {}", conversa.titulo),
+                    Some(format!("{} · {} · {quando}", conversa.agente, relativo)),
+                    None,
+                    Categoria::Conversa,
+                    habilitada,
+                    motivo,
+                    if habilitada {
+                        Acao::AbrirConversa(conversa)
+                    } else {
+                        Acao::Nada
+                    },
+                ));
+            }
+        }
+        itens.push(item(
+            "atualizar-conversas",
+            "atualizar conversas dos agentes",
+            None,
+            None,
+            Categoria::Conversa,
+            true,
+            "",
+            Acao::AtualizarConversas,
+        ));
+
         // Configurações, uma por seção.
         for section in Section::ALL {
             itens.push(item(
@@ -641,6 +701,8 @@ impl Root {
             Acao::Checkpoints => self.abrir_checkpoints(cx),
             Acao::Broadcast(todos) => self.abrir_broadcast(todos, cx),
             Acao::AbrirAgente(agente) => self.abrir_agente(agente, cx),
+            Acao::AbrirConversa(conversa) => self.abrir_conversa(conversa, cx),
+            Acao::AtualizarConversas => self.atualizar_conversas(cx),
             Acao::Nada => {}
         }
 
@@ -652,5 +714,21 @@ impl Root {
         self.scripts_por_aba.iter().find_map(|(aba, script)| {
             (script.id == id && !self.scripts_encerrados.contains(aba)).then_some(*aba)
         })
+    }
+}
+
+fn idade_em_texto(quando: i64) -> String {
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(quando, |duracao| duracao.as_secs() as i64);
+    let segundos = (agora - quando).max(0);
+    if segundos < 60 {
+        "agora".to_owned()
+    } else if segundos < 3600 {
+        format!("há {} min", segundos / 60)
+    } else if segundos < 86_400 {
+        format!("há {} h", segundos / 3600)
+    } else {
+        format!("há {} d", segundos / 86_400)
     }
 }

@@ -8,6 +8,7 @@ use crate::theme::{self, Palette};
 pub fn status_bar(
     palette: &Palette,
     message: impl Into<SharedString>,
+    usage: Option<(String, u32)>,
     frame: Option<(String, u32)>,
 ) -> impl IntoElement {
     let palette = *palette;
@@ -33,6 +34,12 @@ pub fn status_bar(
                 .whitespace_nowrap()
                 .child(message.into()),
         )
+        .children(usage.map(|(texto, cor)| {
+            div()
+                .flex_none()
+                .text_color(rgb(cor))
+                .child(SharedString::from(texto))
+        }))
         .children(frame.map(|(texto, cor)| {
             div()
                 .flex_none()

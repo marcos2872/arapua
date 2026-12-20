@@ -1,0 +1,296 @@
+//! Agendamentos simples (`T735`): fila persistida, disparo por horário ou falha de script.
+
+use super::*;
+use crate::ui::settings::AgendamentoRow;
+use core_state::agenda::{AcaoAgenda, Agendamento, Gatilho};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static SEQUENCIA: AtomicU64 = AtomicU64::new(0);
+
+fn unix_agora() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duracao| duracao.as_secs() as i64)
+}
+
+fn resumo_quando(gatilho: &Gatilho, agora: i64) -> String {
+    match gatilho {
+        Gatilho::AposFalha => "após falha de script".to_owned(),
+        Gatilho::Horario { unix } => {
+            let restante = (*unix - agora).max(0) as u64;
+            if restante == 0 {
+                "agora".to_owned()
+            } else if restante < 60 {
+                format!("em {restante} s")
+            } else if restante < 3600 {
+                format!("em {} min", restante / 60)
+            } else if restante < 86_400 {
+                format!("em {} h", restante / 3600)
+            } else {
+                format!("em {} d", restante / 86_400)
+            }
+        }
+    }
+}
+
+impl Root {
+    /// Linhas da tela de Configurações → agenda.
+    pub(super) fn agendamentos_da_tela(&self) -> Vec<AgendamentoRow> {
+        let agora = unix_agora();
+        core_state::agenda::em_ordem(&self.agenda.itens)
+            .into_iter()
+            .filter_map(|indice| self.agenda.itens.get(indice))
+            .map(|item| {
+                let acao = match &item.acao {
+                    AcaoAgenda::Script { script } => format!("script {script}"),
+                    AcaoAgenda::Prompt { texto, .. } => {
+                        let curto: String = texto.chars().take(42).collect();
+                        format!("prompt: {curto}")
+                    }
+                };
+                let worktree = item
+                    .worktree
+                    .file_name()
+                    .and_then(|nome| nome.to_str())
+                    .map_or_else(|| item.worktree.display().to_string(), str::to_owned);
+                AgendamentoRow {
+                    id: item.id.clone(),
+                    titulo: item.nome.clone(),
+                    detalhe: format!("{acao} · {worktree}"),
+                    quando: resumo_quando(&item.gatilho, agora),
+                }
+            })
+            .collect()
+    }
+
+    /// Carrega a fila do disco (chamado no boot).
+    pub(super) fn carregar_agenda() -> persistence::agenda::Agenda {
+        let (agenda, aviso) = persistence::agenda::Agenda::carregar();
+        if let Some(aviso) = aviso {
+            crate::log_warn!("{aviso}");
+        }
+        agenda
+    }
+
+    fn salvar_agenda(&self) {
+        let agenda = self.agenda.clone();
+        let erros = self.gravador.envio_erro();
+        self.gravador.enviar(move || {
+            if let Err(erro) = agenda.salvar() {
+                crate::log_warn!("agenda.json não foi gravado: {erro}");
+                let _ = erros.send(format!("não deu para salvar a agenda: {erro}"));
+            }
+        });
+    }
+
+    /// Verifica horários vencidos uma vez por segundo.
+    pub(super) fn atender_agenda(&mut self, cx: &mut Context<Self>) {
+        let agora = Instant::now();
+        if self.agenda_due.is_some_and(|quando| quando > agora) {
+            return;
+        }
+        self.agenda_due = Some(agora + Duration::from_secs(1));
+        let unix = unix_agora();
+        for id in core_state::agenda::vencidos(&self.agenda.itens, unix) {
+            self.disparar_agendamento(&id, cx);
+        }
+    }
+
+    /// Dispara (`drain`) os agendamentos ligados a falha de script do projeto.
+    pub(super) fn disparar_agenda_falha(&mut self, projeto: &Path, cx: &mut Context<Self>) {
+        for id in core_state::agenda::por_falha(&self.agenda.itens, projeto) {
+            self.disparar_agendamento(&id, cx);
+        }
+    }
+
+    /// Cria o agendamento descrito no formulário de Configurações → agenda.
+    pub(super) fn criar_agendamento(&mut self, cx: &mut Context<Self>) {
+        let alvo = self.agenda_draft.trim().to_owned();
+        if alvo.is_empty() {
+            self.state.last_error = Some(if self.agenda_tipo_prompt {
+                "agendamento: digite o prompt".to_owned()
+            } else {
+                "agendamento: digite o id do script".to_owned()
+            });
+            cx.notify();
+            return;
+        }
+        let Some(worktree_id) = self.state.selected_worktree else {
+            self.state.last_error = Some("agendamento: selecione uma worktree primeiro".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some((projeto, worktree)) = self
+            .state
+            .worktree_location(worktree_id)
+            .map(|(repo, wt)| (repo.path.clone(), wt.path.clone()))
+        else {
+            return;
+        };
+
+        let (acao, nome) = if self.agenda_tipo_prompt {
+            let curto: String = alvo.chars().take(42).collect();
+            (
+                AcaoAgenda::Prompt {
+                    texto: alvo.clone(),
+                    agente: None,
+                },
+                format!("prompt: {curto}"),
+            )
+        } else {
+            if !self
+                .state
+                .scripts
+                .iter()
+                .any(|efetivo| efetivo.script.id == alvo)
+            {
+                self.state.last_error = Some(format!(
+                    "agendamento: script `{alvo}` não existe nesta worktree"
+                ));
+                cx.notify();
+                return;
+            }
+            (
+                AcaoAgenda::Script {
+                    script: alvo.clone(),
+                },
+                format!("script: {alvo}"),
+            )
+        };
+
+        let agora = unix_agora();
+        let gatilho = if self.agenda_gatilho_falha {
+            Gatilho::AposFalha
+        } else {
+            Gatilho::Horario {
+                unix: agora + self.agenda_atraso as i64,
+            }
+        };
+        let id = format!("ag-{agora}-{}", SEQUENCIA.fetch_add(1, Ordering::Relaxed));
+        self.agenda.itens.push(Agendamento {
+            id: id.clone(),
+            nome,
+            projeto,
+            worktree,
+            acao,
+            gatilho,
+            criado: agora,
+        });
+        self.salvar_agenda();
+        self.agenda_draft.clear();
+        self.agenda_editando = false;
+        self.status_sucesso = Some((
+            format!("agendamento {id} adicionado à fila"),
+            Instant::now() + Duration::from_secs(3),
+        ));
+        cx.notify();
+    }
+
+    /// Cancela um agendamento pendente.
+    pub(super) fn cancelar_agendamento(&mut self, id: &str, cx: &mut Context<Self>) {
+        if core_state::agenda::remover(&mut self.agenda.itens, id) {
+            self.salvar_agenda();
+            self.status_sucesso = Some((
+                format!("agendamento {id} cancelado"),
+                Instant::now() + Duration::from_secs(3),
+            ));
+        }
+        cx.notify();
+    }
+
+    /// Tira o agendamento da fila e executa a ação na worktree dele.
+    pub(super) fn disparar_agendamento(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(item) = self.agenda.itens.iter().find(|item| item.id == id).cloned() else {
+            return;
+        };
+        core_state::agenda::remover(&mut self.agenda.itens, id);
+        self.salvar_agenda();
+
+        let Some(worktree) = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == item.worktree)
+            .map(|worktree| worktree.id)
+        else {
+            self.state.last_error = Some(format!(
+                "agendamento {}: worktree {} não está aberta",
+                item.id,
+                item.worktree.display()
+            ));
+            cx.notify();
+            return;
+        };
+        if self.state.selected_worktree != Some(worktree) {
+            self.dispatch(Event::SelectWorktree(worktree), cx);
+        }
+        let Some(pane) = self.state.focused.or_else(|| {
+            self.state
+                .layout
+                .panes()
+                .into_iter()
+                .next()
+                .map(|pane| pane.id)
+        }) else {
+            return;
+        };
+        self.dispatch(Event::NewTab(pane), cx);
+        let Some(tab) = self.focused_tab() else {
+            return;
+        };
+        let titulo: String = item.nome.chars().take(48).collect();
+        self.dispatch(Event::SetTabTitle { tab, title: titulo }, cx);
+
+        match item.acao {
+            AcaoAgenda::Script { script } => {
+                let Some(raiz) = self
+                    .state
+                    .worktree_location(worktree)
+                    .map(|(repo, _)| repo.path.clone())
+                else {
+                    return;
+                };
+                let repo = persistence::scripts::carregar(&raiz)
+                    .map(|lido| lido.scripts)
+                    .unwrap_or_default();
+                let globais = persistence::scripts::carregar_globais()
+                    .map(|lido| lido.scripts)
+                    .unwrap_or_default();
+                let efetivo = core_state::script::efetivos(&repo, &globais)
+                    .into_iter()
+                    .find(|efetivo| efetivo.script.id == script);
+                if let Some(efetivo) = efetivo {
+                    if let Err(erro) = self.abrir_script(tab, &efetivo.script, efetivo.escopo) {
+                        self.state.last_error =
+                            Some(format!("agendamento: script não abriu: {erro}"));
+                    }
+                } else {
+                    self.state.last_error =
+                        Some(format!("agendamento: script `{script}` não existe"));
+                }
+            }
+            AcaoAgenda::Prompt { texto, agente } => {
+                let presets = presets_de_agente();
+                let escolhido = agente
+                    .as_deref()
+                    .and_then(|nome| presets.iter().copied().find(|preset| *preset == nome))
+                    .or_else(|| self.preset_de_agente_escolhido());
+                if let Some(agente) = escolhido {
+                    self.dispatch(
+                        Event::SetTabTitle {
+                            tab,
+                            title: agente.to_owned(),
+                        },
+                        cx,
+                    );
+                    self.abrir_agente_na_aba(tab, agente, texto, cx);
+                } else {
+                    self.state.last_error =
+                        Some("agendamento: nenhum agente instalado para o prompt".to_owned());
+                }
+            }
+        }
+        cx.notify();
+    }
+}

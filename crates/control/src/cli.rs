@@ -42,7 +42,8 @@ uso: arapua <comando> [opções]
   worktree list                                TSV: id, branch, status, ativa
   worktree new <repo> --branch <nome> [--base <ref>] [--prompt <texto>]
   worktree select|archive|unarchive|pin|unpin|delete <caminho>
-  settings [geral|terminal|atalhos|agentes|scripts|dev]
+  settings [geral|terminal|atalhos|agentes|scripts|dev|agenda]
+  mcp                                          servidor MCP local por stdio (JSON-RPC)
 
 globais: --timeout <s> (0 = infinito, padrão 180), --socket <caminho>
 sem alvo, o comando usa o contexto da sessão (ARAPUA_TAB_ID / ARAPUA_WORKTREE_ID)";
