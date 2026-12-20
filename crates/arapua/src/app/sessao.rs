@@ -593,6 +593,9 @@ impl Root {
     ///
     /// `None` quando a PTY não sobe: a falha vai para a barra de status em vez de derrubar o app.
     pub(super) fn terminal_for(&mut self, tab: TabId) -> Option<&mut terminal::Terminal> {
+        if self.terminais_falhos.contains(&tab.get()) {
+            return None;
+        }
         if !self.terminals.contains_key(&tab.get()) {
             // Acordar: o leitor passivo só sai depois de o novo cliente entrar; o `zmx` aceita
             // mais de um cliente e o que o agente escrever na troca não se perde.
@@ -664,6 +667,7 @@ impl Root {
                     if let Some(watcher) = watcher {
                         self.watchers.insert(tab.get(), watcher);
                     }
+                    self.terminais_falhos.insert(tab.get());
                     self.state.last_error = Some(format!("falha ao abrir o terminal: {error}"));
                     return None;
                 }
@@ -872,6 +876,7 @@ impl Root {
 
         self.atlas_sujo = true;
         self.terminals.retain(|id, _| live.contains(id));
+        self.terminais_falhos.retain(|id| live.contains(id));
         // Watcher de aba fechada para de ler antes de qualquer kill (`05` §2.3, item 8).
         self.watchers.retain(|id, _| live.contains(id));
 

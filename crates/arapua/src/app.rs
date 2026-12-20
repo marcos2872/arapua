@@ -170,6 +170,8 @@ pub struct Root {
     prompt_pendente: Option<PromptPendente>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
+    /// Abas cuja PTY falhou ao subir: não tenta de novo a cada tick.
+    terminais_falhos: std::collections::HashSet<u64>,
     /// Abas cujo `Terminal` está preso a uma sessão `zmx` (as únicas que podem hibernar).
     com_zmx: std::collections::HashSet<u64>,
     /// Área medida de cada painel, em pixels (para medir célula sob o mouse).
@@ -919,6 +921,7 @@ impl Root {
             tarefa_pendente: None,
             prompt_pendente: None,
             terminals: HashMap::new(),
+            terminais_falhos: std::collections::HashSet::new(),
             com_zmx: std::collections::HashSet::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
             images: TerminalImages::shared(),
@@ -1330,7 +1333,9 @@ impl Root {
                         root.save_sidebar_if_due();
                         root.save_inspector_width_if_due();
                         root.drenar_erros_de_gravacao(cx);
-                        root.apply_pending_sizes();
+                        if root.apply_pending_sizes() {
+                            root.avisar_workspace(cx);
+                        }
                         root.publish_clipboard(cx);
                         root.refresh_logs(cx);
                         root.hibernate_if_due(cx);
