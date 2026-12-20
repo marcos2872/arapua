@@ -136,7 +136,8 @@ em paleta, overlay sob demanda, atalho ou Configurações.
 - [x] **T735** Agendamento simples: rodar script ou enviar prompt em horário/gatilho (ex.: script
   falhou), com fila e cancelamento visíveis; não copiar "Overlord"/regras complexas. Feito com
   `core-state::agenda` puro e `agenda.json` (fila persistida), Configurações → agenda com seletor
-  de projeto/worktree/branch (sem precisar trocar a worktree da sidebar), ação script/prompt,
+  em duas etapas (projeto → worktrees/branch; projeto com uma worktree só escolhe a padrão
+  direto), ação script/prompt,
   gatilho por atraso ou após falha de script do projeto, executar agora e cancelar; fila verificada
   a cada segundo e falha detectada pelo código de saída do script. Também no CLI/MCP:
   `arapua agenda list|add|cancel` e ferramentas `arapua_agenda_*` (instruções na skill embutida).

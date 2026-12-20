@@ -1,11 +1,23 @@
 //! Agendamentos simples (`T735`): fila persistida, disparo por horário ou falha de script.
 
 use super::*;
-use crate::ui::settings::{AgendaAlvoRow, AgendamentoRow};
+use crate::ui::settings::{AgendaAlvoRow, AgendaProjetoRow, AgendamentoRow};
 use core_state::agenda::{AcaoAgenda, Agendamento, Gatilho};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static SEQUENCIA: AtomicU64 = AtomicU64::new(0);
+
+/// Etapa do seletor de projeto/worktree da tela de agenda.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum SeletorAgenda {
+    /// Fechado: mostra só o botão com a escolha atual.
+    #[default]
+    Fechado,
+    /// Escolhendo o projeto.
+    Projetos,
+    /// Escolhendo a worktree de um projeto (caminho da raiz do repositório).
+    Worktrees(PathBuf),
+}
 
 /// Dados de um agendamento pedido pelo CLI/MCP.
 pub(super) struct NovoAgendamento {
@@ -66,11 +78,35 @@ impl Root {
         self.state.selected_worktree
     }
 
-    /// Opções de projeto/worktree/branch do seletor da tela de agenda.
+    /// Projetos abertos para a primeira etapa do seletor de agenda.
+    pub(super) fn agenda_projetos_da_tela(&self) -> Vec<AgendaProjetoRow> {
+        let atual = self
+            .worktree_da_agenda()
+            .and_then(|id| self.state.worktree_location(id))
+            .map(|(repo, _)| repo.path.clone());
+        self.state
+            .repositories
+            .iter()
+            .map(|repo| AgendaProjetoRow {
+                caminho: repo.path.clone(),
+                nome: repo.name.clone(),
+                worktrees: repo.worktrees.len(),
+                selecionado: atual.as_ref() == Some(&repo.path),
+            })
+            .collect()
+    }
+
+    /// Worktrees do projeto aberto na segunda etapa do seletor.
     pub(super) fn agenda_alvos_da_tela(&self) -> Vec<AgendaAlvoRow> {
         let selecionado = self.worktree_da_agenda();
+        let SeletorAgenda::Worktrees(projeto) = &self.agenda_seletor else {
+            return Vec::new();
+        };
         let mut linhas = Vec::new();
         for repo in &self.state.repositories {
+            if &repo.path != projeto {
+                continue;
+            }
             for worktree in &repo.worktrees {
                 linhas.push(AgendaAlvoRow {
                     caminho: worktree.path.clone(),
@@ -83,6 +119,85 @@ impl Root {
             }
         }
         linhas
+    }
+
+    /// Rótulo do botão do seletor: `projeto · worktree (branch)` ou o convite para escolher.
+    pub(super) fn agenda_rotulo(&self) -> String {
+        let Some(id) = self.worktree_da_agenda() else {
+            return "selecionar projeto/worktree…".to_owned();
+        };
+        let Some((repo, worktree)) = self.state.worktree_location(id) else {
+            return "selecionar projeto/worktree…".to_owned();
+        };
+        let branch = worktree
+            .branch
+            .as_deref()
+            .map(|branch| format!(" · {branch}"))
+            .unwrap_or_default();
+        format!("{} · {}{branch}", repo.name, worktree.name)
+    }
+
+    /// Nome do projeto cuja lista de worktrees está aberta, quando for o caso.
+    pub(super) fn agenda_projeto_aberto(&self) -> Option<String> {
+        let SeletorAgenda::Worktrees(projeto) = &self.agenda_seletor else {
+            return None;
+        };
+        self.state
+            .repositories
+            .iter()
+            .find(|repo| &repo.path == projeto)
+            .map(|repo| repo.name.clone())
+    }
+
+    /// Abre/fecha o seletor de projeto/worktree.
+    pub(super) fn abrir_seletor_agenda(&mut self, cx: &mut Context<Self>) {
+        self.agenda_seletor = if self.agenda_seletor == SeletorAgenda::Fechado {
+            SeletorAgenda::Projetos
+        } else {
+            SeletorAgenda::Fechado
+        };
+        cx.notify();
+    }
+
+    /// Escolhe um projeto: com uma worktree só, seleciona a branch padrão direto; com mais de uma,
+    /// abre a lista das worktrees dele.
+    pub(super) fn selecionar_projeto_agenda(&mut self, caminho: PathBuf, cx: &mut Context<Self>) {
+        let Some(repo) = self
+            .state
+            .repositories
+            .iter()
+            .find(|repo| repo.path == caminho)
+        else {
+            return;
+        };
+        if repo.worktrees.len() <= 1 {
+            self.agenda_alvo = repo.worktrees.first().map(|worktree| worktree.path.clone());
+            self.agenda_seletor = SeletorAgenda::Fechado;
+        } else {
+            self.agenda_seletor = SeletorAgenda::Worktrees(caminho);
+        }
+        cx.notify();
+    }
+
+    /// Escolhe a worktree da agenda e fecha o seletor.
+    pub(super) fn selecionar_worktree_agenda(&mut self, caminho: PathBuf, cx: &mut Context<Self>) {
+        let existe = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .any(|worktree| worktree.path == caminho);
+        if existe {
+            self.agenda_alvo = Some(caminho);
+            self.agenda_seletor = SeletorAgenda::Fechado;
+            cx.notify();
+        }
+    }
+
+    /// Volta da lista de worktrees para a lista de projetos.
+    pub(super) fn voltar_projetos_agenda(&mut self, cx: &mut Context<Self>) {
+        self.agenda_seletor = SeletorAgenda::Projetos;
+        cx.notify();
     }
 
     /// Valida e grava um agendamento; devolve o id criado.

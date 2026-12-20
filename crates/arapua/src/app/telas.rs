@@ -858,6 +858,7 @@ impl Root {
             self.commit_font();
         }
         self.agenda_editando = false;
+        self.agenda_seletor = agenda::SeletorAgenda::Fechado;
         if editando_caminho {
             self.commit_default_path(cx);
         }
@@ -1131,6 +1132,7 @@ impl Root {
                     self.commit_manager();
                 }
                 self.agenda_editando = false;
+                self.agenda_seletor = agenda::SeletorAgenda::Fechado;
                 self.overlay = Some(Overlay::Settings {
                     section,
                     editing_path: false,
@@ -1295,10 +1297,14 @@ impl Root {
             SettingsAction::ExecutarAgendamento(id) => {
                 self.disparar_agendamento(&id, cx);
             }
-            SettingsAction::AgendaAlvo(caminho) => {
-                self.agenda_alvo = Some(caminho);
-                cx.notify();
+            SettingsAction::AgendaAbrirSeletor => self.abrir_seletor_agenda(cx),
+            SettingsAction::AgendaSelecionarProjeto(caminho) => {
+                self.selecionar_projeto_agenda(caminho, cx);
             }
+            SettingsAction::AgendaAlvo(caminho) => {
+                self.selecionar_worktree_agenda(caminho, cx);
+            }
+            SettingsAction::AgendaVoltarProjetos => self.voltar_projetos_agenda(cx),
         }
     }
 
@@ -1339,7 +1345,13 @@ impl Root {
 
         let weak = cx.weak_entity();
         let presets_agente = presets_de_agente();
+        let agenda_projetos = self.agenda_projetos_da_tela();
         let agenda_alvos = self.agenda_alvos_da_tela();
+        let agenda_rotulo = self.agenda_rotulo();
+        let agenda_mostrando_projetos = self.agenda_seletor == agenda::SeletorAgenda::Projetos;
+        let agenda_mostrando_worktrees =
+            matches!(self.agenda_seletor, agenda::SeletorAgenda::Worktrees(_));
+        let agenda_projeto_aberto = self.agenda_projeto_aberto();
         let agendamentos = self.agendamentos_da_tela();
         settings_screen(
             &palette,
@@ -1371,7 +1383,12 @@ impl Root {
                 auto_prune_days: self.settings.auto_prune_days,
                 tray_enabled: self.settings.tray_enabled,
                 show_token_usage: self.settings.show_token_usage,
+                agenda_projetos: &agenda_projetos,
                 agenda_alvos: &agenda_alvos,
+                agenda_rotulo,
+                agenda_mostrando_projetos,
+                agenda_mostrando_worktrees,
+                agenda_projeto_aberto,
                 agendamentos: &agendamentos,
                 agenda_tipo_prompt: self.agenda_tipo_prompt,
                 agenda_gatilho_falha: self.agenda_gatilho_falha,

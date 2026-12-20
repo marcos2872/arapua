@@ -22,6 +22,7 @@ use crate::{
     ui::{
         icon::{IconName, icon},
         kit::{
+            button::{Button as KitButton, Tamanho as TamanhoBotao, Variante as VarianteBotao},
             field::{Campo as CampoDoKit, field as kit_field},
             icon_button::icon_button_with_hint,
             segmented as kit_segmented, stepper as kit_stepper,
@@ -174,8 +175,14 @@ pub enum SettingsAction {
     CancelarAgendamento(String),
     /// Executa um agendamento da fila agora.
     ExecutarAgendamento(String),
-    /// Seleciona a worktree/branch onde o agendamento roda.
+    /// Abre/fecha o seletor de projeto/worktree da agenda.
+    AgendaAbrirSeletor,
+    /// Escolhe um projeto no seletor da agenda.
+    AgendaSelecionarProjeto(PathBuf),
+    /// Escolhe a worktree/branch onde o agendamento roda.
     AgendaAlvo(PathBuf),
+    /// Volta da lista de worktrees para a lista de projetos.
+    AgendaVoltarProjetos,
 }
 
 /// Chaves booleanas de notificação/agente editáveis na tela.
@@ -233,6 +240,19 @@ pub struct AgentRow {
     pub skill_instalada: bool,
     /// O servidor MCP `arapua` está instalado.
     pub mcp_instalado: bool,
+}
+
+/// Projeto na primeira etapa do seletor da agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgendaProjetoRow {
+    /// Raiz do repositório/projeto.
+    pub caminho: PathBuf,
+    /// Nome exibido.
+    pub nome: String,
+    /// Quantidade de worktrees (inclui a principal).
+    pub worktrees: usize,
+    /// É o projeto da worktree escolhida atualmente.
+    pub selecionado: bool,
 }
 
 /// Opção do seletor de projeto/worktree da agenda.
@@ -322,8 +342,18 @@ pub struct SettingsProps<'a> {
     pub tray_enabled: bool,
     /// Chip de uso de tokens/contexto na barra de status.
     pub show_token_usage: bool,
-    /// Worktrees disponíveis para o seletor da agenda.
+    /// Projetos disponíveis na primeira etapa do seletor da agenda.
+    pub agenda_projetos: &'a [AgendaProjetoRow],
+    /// Worktrees do projeto aberto na segunda etapa do seletor.
     pub agenda_alvos: &'a [AgendaAlvoRow],
+    /// Rótulo atual do botão do seletor.
+    pub agenda_rotulo: String,
+    /// O seletor está mostrando a lista de projetos.
+    pub agenda_mostrando_projetos: bool,
+    /// O seletor está mostrando a lista de worktrees do projeto aberto.
+    pub agenda_mostrando_worktrees: bool,
+    /// Nome do projeto cuja lista de worktrees está aberta.
+    pub agenda_projeto_aberto: Option<String>,
     /// Fila de agendamentos pendente.
     pub agendamentos: &'a [AgendamentoRow],
     /// O agendamento escolhido é prompt (senão script).
@@ -1490,54 +1520,147 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .child("fila simples por worktree; um disparo só, cancelável antes de rodar"),
             );
 
-            let mut alvos = div()
-                .id(ElementId::Name("settings-agenda-alvos".into()))
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_1()
-                .h(px(150.0))
-                .w_full()
-                .overflow_y_scroll()
-                .p(px(theme::SPACE_XS))
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(rgb(palette.border));
-            if props.agenda_alvos.is_empty() {
-                alvos = alvos.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.text_muted))
-                        .child("nenhum projeto/worktree aberto"),
-                );
-            }
-            for (indice, alvo) in props.agenda_alvos.iter().enumerate() {
-                let mut rotulo = format!("{} · {}", alvo.projeto, alvo.worktree);
-                if let Some(branch) = &alvo.branch {
-                    rotulo.push_str(&format!(" ({branch})"));
-                }
-                if alvo.arquivada {
-                    rotulo.push_str(" · arquivada");
-                }
-                let caminho = alvo.caminho.clone();
+            let aberto = props.agenda_mostrando_projetos || props.agenda_mostrando_worktrees;
+            let mut seletor = div().flex().flex_col().gap_2().w_full();
+            let rotulo = format!("{} {}", props.agenda_rotulo, if aberto { "▴" } else { "▾" });
+            let abrir = {
                 let on_action = on_action.clone();
-                alvos = alvos.child(choice(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::AgendaAbrirSeletor, window, cx)
+                }
+            };
+            seletor = seletor.child(
+                KitButton::new(
                     palette,
-                    format!("agenda-worktree-{indice}"),
+                    "settings-agenda-seletor",
                     rotulo,
-                    alvo.selecionado,
+                    VarianteBotao::Quiet,
+                )
+                .size(TamanhoBotao::Md)
+                .leading(IconName::Worktree)
+                .on_click(abrir)
+                .render()
+                .w_full(),
+            );
+
+            if props.agenda_mostrando_projetos {
+                let mut lista = div()
+                    .id(ElementId::Name("settings-agenda-projetos".into()))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .h(px(150.0))
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p(px(theme::SPACE_XS))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(rgb(palette.border));
+                if props.agenda_projetos.is_empty() {
+                    lista = lista.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child("nenhum projeto aberto"),
+                    );
+                }
+                for (indice, projeto) in props.agenda_projetos.iter().enumerate() {
+                    let detalhe = if projeto.worktrees <= 1 {
+                        "branch padrão".to_owned()
+                    } else {
+                        format!("{} worktrees", projeto.worktrees)
+                    };
+                    let caminho = projeto.caminho.clone();
+                    let on_action = on_action.clone();
+                    lista = lista.child(choice(
+                        palette,
+                        format!("agenda-projeto-{indice}"),
+                        format!("{} · {detalhe}", projeto.nome),
+                        projeto.selecionado,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(
+                                SettingsAction::AgendaSelecionarProjeto(caminho.clone()),
+                                window,
+                                cx,
+                            )
+                        },
+                    ));
+                }
+                seletor = seletor.child(lista);
+            } else if props.agenda_mostrando_worktrees {
+                let mut lista = div()
+                    .id(ElementId::Name("settings-agenda-alvos".into()))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .h(px(150.0))
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p(px(theme::SPACE_XS))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(rgb(palette.border));
+                if let Some(projeto) = &props.agenda_projeto_aberto {
+                    lista = lista.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child(format!("worktrees de {projeto}")),
+                    );
+                }
+                if props.agenda_alvos.is_empty() {
+                    lista = lista.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child("nenhuma worktree"),
+                    );
+                }
+                for (indice, alvo) in props.agenda_alvos.iter().enumerate() {
+                    let mut rotulo = format!("{} · {}", alvo.projeto, alvo.worktree);
+                    if let Some(branch) = &alvo.branch {
+                        rotulo.push_str(&format!(" ({branch})"));
+                    }
+                    if alvo.arquivada {
+                        rotulo.push_str(" · arquivada");
+                    }
+                    let caminho = alvo.caminho.clone();
+                    let on_action = on_action.clone();
+                    lista = lista.child(choice(
+                        palette,
+                        format!("agenda-worktree-{indice}"),
+                        rotulo,
+                        alvo.selecionado,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::AgendaAlvo(caminho.clone()), window, cx)
+                        },
+                    ));
+                }
+                let voltar = {
+                    let on_action = on_action.clone();
                     move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        on_action(SettingsAction::AgendaAlvo(caminho.clone()), window, cx)
-                    },
+                        on_action(SettingsAction::AgendaVoltarProjetos, window, cx)
+                    }
+                };
+                lista = lista.child(choice(
+                    palette,
+                    "agenda-voltar-projetos",
+                    "‹ projetos",
+                    false,
+                    voltar,
                 ));
+                seletor = seletor.child(lista);
             }
+
             column = column.child(row(
                 palette,
                 "agenda-worktree",
                 "projeto / worktree",
-                alvos.into_any_element(),
+                seletor.into_any_element(),
                 Some(
-                    "o agendamento roda nesta worktree/branch; a seleção da sidebar não muda"
+                    "clique para abrir os projetos; com uma worktree só, a branch padrão é escolhida direto"
                         .into(),
                 ),
             ));
