@@ -309,15 +309,16 @@ que roda o hook a partir de um daemon), ele chama `arapua agent report --agent <
 --cwd $PWD` e o app atribui pela worktree que contém o diretório. Nesse caminho só a presença passa
 (notificação exige o tty da aba).
 
-O rastro em `/tmp/arapua-hook.log` fica **sempre** ligado (o daemon do OpenCode e o subprocesso do
-hook não herdam `ARAPUA_HOOK_DEBUG`), uma linha por evento.
+O rastro em `$XDG_STATE_HOME/arapua/hook.log` (padrão `~/.local/state/arapua/hook.log`) fica
+**sempre** ligado (o daemon do OpenCode e o subprocesso do hook não herdam `ARAPUA_HOOK_DEBUG`),
+num diretório privado `0700`/arquivo `0600`, uma linha por evento e com teto de 1 MiB.
 
 Plugins de terceiro (OpenCode/Pi) também emitem no mesmo canal. Para ver se o plugin foi carregado
 e o que ele está vendo:
 
 ```sh
 ARAPUA_HOOK_DEBUG=1 opencode     # ou: ARAPUA_HOOK_DEBUG=1 codex
-cat /tmp/arapua-hook.log         # opencode: setup, tty, cada evento e cada emissão
+cat "${XDG_STATE_HOME:-$HOME/.local/state}/arapua/hook.log"   # opencode: setup, tty, cada evento e cada emissão
 ```
 
 O `pi` não tem rastro (o canal dele é o stdout do próprio processo); se o badge não acender, confira

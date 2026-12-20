@@ -119,7 +119,8 @@ renomear branch, título/cor por worktree, data de arquivamento.
   §2.1).
 - **Hibernação**: aba oculta por 5 min (`HIBERNATE_AFTER`, encurtável por `ARAPUA_HIBERNATE_MS`)
   perde o `Terminal` (renderizador) e a sessão continua viva no daemon; as abas dos **3 worktrees
-  selecionados mais recentemente** não hibernam (`Root::worktrees_recentes`). O leitor passivo
+  selecionados mais recentemente** não hibernam (`Root::worktrees_recentes`). Só abas com `zmx`
+  hibernam: scripts e abas de TUI/gerenciador (`spawn_comando`) ficam vivas. O leitor passivo
   (`sessions::passivo`) segue extraindo título, sino, notificação, presença e fim de comando.
 - Ao focar/digitar numa aba hibernada, o `Terminal` é recriado (`terminal_for`) e reata à mesma
   sessão do `zmx`; não há aviso de "acordando" — a tecla já vai para o novo terminal.
@@ -427,8 +428,9 @@ conexão. Um pedido que não cabe numa URL não cabe no CLI.
 ### 10.3 Política de ações automatizadas
 
 `automatedActionPolicy` (`cliOnly` padrão, `never`, `always`): a ação **sensível** —
-apagar worktree — pede confirmação em diálogo quando a política não autoriza. Existe porque um
-deeplink pode vir de qualquer app e disparar ação destrutiva.
+apagar worktree e **digitar texto na PTY** (`send`/`new`/`split` com `input`) — pede confirmação em
+diálogo quando a política não autoriza. Existe porque um deeplink pode vir de qualquer app: um
+link num navegador não pode executar comandos no shell sem o usuário confirmar.
 
 ## 11. Atualizações
 

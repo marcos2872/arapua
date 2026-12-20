@@ -49,8 +49,9 @@ Os arquivos estão em [`branding/`](branding/README.md): `arapua-icon.svg` (íco
 
 ## Status
 
-**Em desenvolvimento inicial.** Nada de instalável ainda; a especificação de produto e o
-mapeamento completo estão em [`specs/001-arapua/`](specs/001-arapua/spec.md).
+**Em desenvolvimento inicial.** O app roda localmente com `make dev`; `make release` instala o
+binário, o `.desktop`/ícone, a integração de prompt e empacota o `zmx`/fonte. A especificação de
+produto e o mapeamento completo estão em [`specs/001-arapua/`](specs/001-arapua/spec.md).
 
 ## Desenvolvimento
 

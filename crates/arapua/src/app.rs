@@ -153,6 +153,8 @@ pub struct Root {
     overlay: Option<Overlay>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
+    /// Abas cujo `Terminal` está preso a uma sessão `zmx` (as únicas que podem hibernar).
+    com_zmx: std::collections::HashSet<u64>,
     /// Área medida de cada painel, em pixels (para medir célula sob o mouse).
     pane_bounds: Rc<RefCell<HashMap<u64, gpui::Bounds<gpui::Pixels>>>>,
     /// Texturas das imagens do app (kitty gráfico), por aba (o `canvas` precisa de um `'static`).
@@ -227,8 +229,12 @@ pub struct Root {
     idle: bool,
     /// Layouts gravados que ainda esperam a worktree aparecer no boot.
     restauracao: Option<Estado>,
+    /// A restauração do boot já foi concluída (não repete depois de eventos de git).
+    restauracao_concluida: bool,
     /// O `state.json` pode ser regravado (arquivo de versão mais nova bloqueia).
     estado_gravavel: bool,
+    /// O `config.json` pode ser regravado (arquivo ilegível bloqueia; `04` §5.2).
+    config_gravavel: bool,
     /// Há mudança de layout para gravar.
     pending_save: bool,
     /// Quando a gravação pendente vence.
@@ -601,6 +607,13 @@ enum Dialog {
         name: String,
         is_git: bool,
     },
+    /// Confirmação de ação automatizada que digita texto na PTY.
+    AcaoExterna {
+        /// Ação que será aplicada se o usuário confirmar.
+        acao: control::Acao,
+        /// Explicação curta para o diálogo.
+        resumo: String,
+    },
     /// Nome da branch da worktree nova e a base escolhida (campo de texto).
     NewWorktree {
         repository: RepoId,
@@ -637,6 +650,12 @@ enum Trabalho {
         repository: RepoId,
         rx: std::sync::mpsc::Receiver<Vec<String>>,
     },
+    /// `git worktree list` para um repositório.
+    CarregarWorktrees {
+        repository: RepoId,
+        path: PathBuf,
+        rx: std::sync::mpsc::Receiver<Result<Vec<WorktreeEntry>, String>>,
+    },
 }
 
 /// O que um [`Trabalho`] devolveu.
@@ -655,6 +674,11 @@ enum TrabalhoConcluido {
     ListarBranches {
         repository: RepoId,
         bases: Vec<String>,
+    },
+    CarregarWorktrees {
+        repository: RepoId,
+        path: PathBuf,
+        resultado: Result<Vec<WorktreeEntry>, String>,
     },
 }
 
@@ -729,13 +753,61 @@ fn drenar_trabalho(trabalho: Trabalho) -> Drenagem {
                 })
             }
         },
+        Trabalho::CarregarWorktrees {
+            repository,
+            path,
+            rx,
+        } => match rx.try_recv() {
+            Ok(resultado) => Drenagem::Concluido(TrabalhoConcluido::CarregarWorktrees {
+                repository,
+                path,
+                resultado,
+            }),
+            Err(TryRecvError::Empty) => Drenagem::Pendente(Trabalho::CarregarWorktrees {
+                repository,
+                path,
+                rx,
+            }),
+            Err(TryRecvError::Disconnected) => {
+                Drenagem::Concluido(TrabalhoConcluido::CarregarWorktrees {
+                    repository,
+                    path,
+                    resultado: Err("a leitura das worktrees não terminou".to_owned()),
+                })
+            }
+        },
     }
 }
 
 impl Root {
+    /// Espera os trabalhos de git do boot só para os previews de UI (`ARAPUA_UI_DEMO_*`).
+    fn aguardar_restauracao(&mut self, cx: &mut Context<Self>) {
+        let limite = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < limite
+            && self
+                .trabalhos
+                .iter()
+                .any(|trabalho| matches!(trabalho, Trabalho::CarregarWorktrees { .. }))
+        {
+            self.atender_trabalhos(cx);
+            if self
+                .trabalhos
+                .iter()
+                .any(|trabalho| matches!(trabalho, Trabalho::CarregarWorktrees { .. }))
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.atender_trabalhos(cx);
+        if !self.restauracao_concluida {
+            self.restauracao_concluida = true;
+            self.concluir_restauracao();
+        }
+    }
+
     /// Cria a view raiz com um painel e uma aba.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (settings, warning) = Settings::load();
+        let (settings, config_gravavel, warning) = Settings::load();
         let mut state = State::new();
         state
             .notificacoes
@@ -754,6 +826,7 @@ impl Root {
             focus: cx.focus_handle(),
             overlay: None,
             terminals: HashMap::new(),
+            com_zmx: std::collections::HashSet::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
             images: TerminalImages::shared(),
             desenhos: crate::ui::terminal_view::CacheDeLinhas::shared(),
@@ -791,7 +864,9 @@ impl Root {
             last_activity: None,
             idle: false,
             restauracao: None,
+            restauracao_concluida: false,
             estado_gravavel: true,
+            config_gravavel,
             pending_save: false,
             save_due: None,
             save_requested_at: None,
@@ -858,10 +933,6 @@ impl Root {
                 crate::log_warn!("sem controle externo: {erro}");
             }
         }
-        if let Err(error) = &root.settings.save() {
-            crate::log_warn!("configuração não pôde ser gravada: {error}");
-        }
-
         // Conta do GitHub por projeto: o disco guarda só o login; o token vem do `gh` em thread.
         let (contas_por_repo, aviso) = persistence::github::Contas::carregar();
         root.contas_por_repo = contas_por_repo;
@@ -944,10 +1015,13 @@ impl Root {
             root.salvar_rotas();
         }
 
-        // O boot já carregou todos os repositórios: agora dá para saber quais layouts do disco não
-        // pertencem a ninguém e quais abas ocultas continuam acompanhando a sessão. Fica aqui (e
-        // não no fim de cada restauração) porque uma worktree que sumiu não pode impedir isto.
-        root.concluir_restauracao();
+        // A restauração termina quando as leituras de worktrees do boot voltarem (no laço de
+        // 8 ms); `concluir_restauracao` roda lá. Previews de UI precisam das worktrees já
+        // carregadas: nelas esperamos a restauração antes de montar a tela de demo.
+        if std::env::vars_os().any(|(nome, _)| nome.to_string_lossy().starts_with("ARAPUA_UI_DEMO"))
+        {
+            root.aguardar_restauracao(cx);
+        }
 
         // Preview de UI: abre o diálogo de apagar na primeira worktree (`nova` abre o de criar
         // worktree, com a lista de bases).
@@ -1171,6 +1245,14 @@ impl Root {
                         root.varrer_agentes(cx);
                         root.receber_contas_gh(cx);
                         root.atender_trabalhos(cx);
+                        if !root.restauracao_concluida
+                            && !root.trabalhos.iter().any(|trabalho| {
+                                matches!(trabalho, Trabalho::CarregarWorktrees { .. })
+                            })
+                        {
+                            root.restauracao_concluida = true;
+                            root.concluir_restauracao();
+                        }
                         root.refresh_scripts();
                         root.refresh_branches(cx);
                         let resumo_mudou = root.refresh_inspetor();
@@ -1425,6 +1507,13 @@ fn candidatas(
     escolhidas
 }
 
+fn terminais_hibernaveis(
+    terminais: impl Iterator<Item = u64>,
+    com_zmx: &std::collections::HashSet<u64>,
+) -> Vec<u64> {
+    terminais.filter(|tab| com_zmx.contains(tab)).collect()
+}
+
 /// Tempo de hibernação, encurtável por `ARAPUA_HIBERNATE_MS` para testar.
 fn hibernate_after() -> Duration {
     std::env::var("ARAPUA_HIBERNATE_MS")
@@ -1587,7 +1676,7 @@ mod tests {
     use super::{
         Drenagem, SAVE_DEBOUNCE, SAVE_MAX_DELAY, Trabalho, TrabalhoConcluido, candidatas,
         drenar_trabalho, grid_size, indice_do_ciclo, proxima_gravacao, repassar_mouse,
-        tamanho_do_painel,
+        tamanho_do_painel, terminais_hibernaveis,
     };
     use crate::ui::terminal_view::CellMetrics;
     use core_state::{State, TabId};
@@ -1649,6 +1738,74 @@ mod tests {
             }) => assert_eq!(nome, "api"),
             _ => panic!("esperava erro de remoção interrompida"),
         }
+    }
+
+    #[test]
+    fn leitura_de_worktrees_que_cai_sem_resultado_vira_erro() {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<core_state::WorktreeEntry>, String>>();
+        drop(tx);
+        let mut state = State::new();
+        let _ = core_state::update(
+            &mut state,
+            core_state::Event::OpenRepository {
+                path: std::path::PathBuf::from("/tmp/repo"),
+                kind: core_state::RepoKind::Git,
+            },
+        );
+        let repository = state.repositories[0].id;
+
+        match drenar_trabalho(Trabalho::CarregarWorktrees {
+            repository,
+            path: std::path::PathBuf::from("/tmp/repo"),
+            rx,
+        }) {
+            Drenagem::Concluido(TrabalhoConcluido::CarregarWorktrees {
+                repository: alvo,
+                resultado: Err(_),
+                ..
+            }) => assert_eq!(alvo, repository),
+            _ => panic!("esperava erro da leitura de worktrees"),
+        }
+    }
+
+    #[test]
+    fn edicao_do_campo_de_script_respeita_cursor_e_colagem() {
+        let tecla = |nome: &str| gpui::Keystroke::parse(nome).expect("tecla");
+        let mut texto = "cargo test".to_owned();
+        let mut caret = usize::MAX;
+
+        assert!(super::Root::editar_campo_de_script(
+            &mut texto,
+            &mut caret,
+            &tecla("left"),
+            None,
+            None
+        ));
+        assert!(super::Root::editar_campo_de_script(
+            &mut texto,
+            &mut caret,
+            &tecla("backspace"),
+            None,
+            None
+        ));
+        assert_eq!(texto, "cargo tet");
+
+        assert!(super::Root::editar_campo_de_script(
+            &mut texto,
+            &mut caret,
+            &tecla("home"),
+            None,
+            None
+        ));
+        assert!(super::Root::editar_campo_de_script(
+            &mut texto,
+            &mut caret,
+            &tecla("v"),
+            Some("CI=1 ".to_owned()),
+            None
+        ));
+        assert_eq!(texto, "CI=1 cargo tet");
+        assert_eq!(caret, "CI=1 ".len());
     }
 
     #[test]
@@ -1834,6 +1991,18 @@ mod tests {
         let escolhidas = candidatas(agora, limite, &[], &[11], &vistas, &[recente], &grupos);
 
         assert!(escolhidas.is_empty(), "as 3 worktrees recentes ficam vivas");
+    }
+
+    #[test]
+    fn aba_sem_sessao_zmx_nao_e_candidata_a_hibernar() {
+        let com_zmx = std::collections::HashSet::from([10_u64]);
+        let terminais = [10_u64, 11, 12];
+
+        assert_eq!(
+            terminais_hibernaveis(terminais.into_iter(), &com_zmx),
+            vec![10],
+            "scripts e abas sem zmx não podem hibernar (o drop mataria a PTY)"
+        );
     }
 
     #[test]

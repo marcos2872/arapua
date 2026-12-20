@@ -600,6 +600,20 @@ impl Root {
                     .into_any_element(),
                 )
             }
+            Dialog::AcaoExterna { resumo, .. } => {
+                let mut props = DialogProps::new("ação externa", resumo, "Executar");
+                props.confirmacao = Variante::Danger;
+
+                Some(
+                    dialog(
+                        palette,
+                        props,
+                        cx.listener(|this, _, _, cx| this.confirmar_acao_externa(cx)),
+                        cx.listener(|this, _, _, cx| this.close_dialog(cx)),
+                    )
+                    .into_any_element(),
+                )
+            }
         }
     }
 
@@ -924,25 +938,13 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::CriarScriptsExemplo => {
-                if let Some(raiz) = self.raiz_do_repo_selecionado() {
-                    match persistence::scripts::salvar(&raiz, &[]) {
-                        Ok(()) => {
-                            let caminho = persistence::scripts::caminho_do_repo(&raiz);
-                            let exemplo = persistence::scripts::exemplo();
-                            if let Err(erro) = persistence::arquivo::escrever(&caminho, &exemplo) {
-                                self.state.last_error = Some(format!("scripts: {erro}"));
-                            } else if let Some(repo) = self.repo_selecionado() {
-                                let eventos = self.run(Command::LoadScripts {
-                                    repository: repo,
-                                    raiz,
-                                });
-                                self.dispatch_many(eventos, cx);
-                            }
-                        }
-                        Err(erro) => {
-                            self.state.last_error = Some(format!("scripts: {erro}"));
-                        }
-                    }
+                if let Err(erro) = persistence::scripts::salvar_exemplo_global() {
+                    self.state.last_error = Some(format!("scripts: {erro}"));
+                } else if let (Some(repository), Some(raiz)) =
+                    (self.repo_selecionado(), self.raiz_do_repo_selecionado())
+                {
+                    let eventos = self.run(Command::LoadScripts { repository, raiz });
+                    self.dispatch_many(eventos, cx);
                 }
                 cx.notify();
             }
@@ -965,7 +967,11 @@ impl Root {
                 // As cores do terminal vêm do tema: reflete sem precisar reabrir a aba.
                 let palette = *self.palette();
                 for terminal in self.terminals.values_mut() {
-                    terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                    terminal.set_colors(
+                        palette.terminal_fg,
+                        palette.terminal_bg,
+                        palette == Palette::LIGHT,
+                    );
                 }
                 cx.notify();
             }
@@ -1326,7 +1332,7 @@ impl Root {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.inspector = None;
                                 this.settings.inspector = InspectorPref::Nenhum;
-                                this.salvar_settings();
+                                this.save_settings();
                                 cx.notify();
                             })),
                     )
@@ -1431,7 +1437,7 @@ impl Root {
                     InspectorAction::Fechar => {
                         root.inspector = None;
                         root.settings.inspector = InspectorPref::Nenhum;
-                        root.salvar_settings();
+                        root.save_settings();
                         cx.notify();
                     }
                     InspectorAction::SoEsteWorktree(ligado) => {

@@ -127,7 +127,44 @@ pub fn salvar_globais(scripts: &[Script]) -> io::Result<()> {
 fn salvar_em(caminho: &Path, scripts: &[Script]) -> io::Result<()> {
     // A lista do arquivo é o que foi validado: o `Documento` só existe para ter o campo `scripts`.
     let documento = serde_json::json!({ "scripts": scripts });
-    crate::arquivo::escrever_json(caminho, &documento)
+    escrever_scripts(caminho, &documento)
+}
+
+/// Escreve no arquivo de scripts: dentro de repositório (pai `.arapua`) não segue symlink;
+/// config global mantém o modo dotfiles.
+fn escrever_scripts(caminho: &Path, documento: &serde_json::Value) -> io::Result<()> {
+    let no_repo = caminho
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|nome| nome == DIRETORIO);
+    if no_repo {
+        crate::arquivo::escrever_json_sem_symlink(caminho, documento)
+    } else {
+        crate::arquivo::escrever_json(caminho, documento)
+    }
+}
+
+fn recusar_symlink_no_repo(caminho: &Path) -> io::Result<()> {
+    let no_repo = caminho
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|nome| nome == DIRETORIO);
+    if no_repo {
+        crate::arquivo::verificar_sem_symlink(caminho)?;
+    }
+    Ok(())
+}
+
+/// Grava o `scripts.json` global de exemplo (usado pelo botão em Configurações).
+pub fn salvar_exemplo_global() -> io::Result<()> {
+    let caminho =
+        caminho_global().ok_or_else(|| io::Error::other("sem diretório de configuração"))?;
+    exemplo_em(&caminho)
+}
+
+/// Grava o exemplo num caminho já resolvido (testável sem tocar no XDG do processo).
+pub fn exemplo_em(caminho: &Path) -> io::Result<()> {
+    crate::arquivo::escrever(caminho, &exemplo())
 }
 
 /// Adiciona um script a um arquivo, mexendo no JSON cru.
@@ -136,9 +173,17 @@ fn salvar_em(caminho: &Path, scripts: &[Script]) -> io::Result<()> {
 /// conhece) continua lá, e um arquivo ilegível dá erro **sem** ser reescrito. O id já vem resolvido
 /// pela UI (`core_state::script::novo`).
 pub fn adicionar(caminho: &Path, script: &Script) -> io::Result<()> {
+    recusar_symlink_no_repo(caminho)?;
     let mut documento = match std::fs::read_to_string(caminho) {
-        Ok(texto) => serde_json::from_str::<serde_json::Value>(&texto)
-            .unwrap_or_else(|_| serde_json::json!({ "scripts": [] })),
+        Ok(texto) => match serde_json::from_str::<serde_json::Value>(&texto) {
+            Ok(documento) => documento,
+            Err(erro) => {
+                let _ = crate::arquivo::rotacionar(caminho);
+                return Err(io::Error::other(format!(
+                    "scripts.json ilegível ({erro}); bytes preservados"
+                )));
+            }
+        },
         Err(erro) if erro.kind() == io::ErrorKind::NotFound => serde_json::json!({ "scripts": [] }),
         Err(erro) => return Err(erro),
     };
@@ -158,7 +203,7 @@ pub fn adicionar(caminho: &Path, script: &Script) -> io::Result<()> {
     };
     lista.push(serde_json::to_value(script).map_err(io::Error::other)?);
 
-    crate::arquivo::escrever_json(caminho, objeto)
+    escrever_scripts(caminho, objeto)
 }
 
 /// Remove um script do arquivo pelo id. Devolve `true` quando havia o que remover.
@@ -176,7 +221,7 @@ pub fn remover(caminho: &Path, id: &str) -> io::Result<bool> {
     }
 
     if removeu {
-        crate::arquivo::escrever_json(caminho, &documento)?;
+        escrever_scripts(caminho, &documento)?;
     }
 
     Ok(removeu)
@@ -200,7 +245,7 @@ pub fn atualizar(caminho: &Path, script: &Script) -> io::Result<bool> {
     }
 
     if trocou {
-        crate::arquivo::escrever_json(caminho, &documento)?;
+        escrever_scripts(caminho, &documento)?;
     }
 
     Ok(trocou)
@@ -208,6 +253,7 @@ pub fn atualizar(caminho: &Path, script: &Script) -> io::Result<bool> {
 
 /// Documento do arquivo, conferindo que `scripts` é lista (arquivo ausente = lista vazia).
 fn ler(caminho: &Path) -> io::Result<serde_json::Value> {
+    recusar_symlink_no_repo(caminho)?;
     let documento = match std::fs::read_to_string(caminho) {
         Ok(texto) => serde_json::from_str::<serde_json::Value>(&texto)
             .map_err(|erro| io::Error::other(format!("scripts.json ilegível: {erro}")))?,
@@ -375,17 +421,54 @@ mod tests {
     }
 
     #[test]
-    fn adicionar_em_arquivo_torto_nao_reescreve() {
+    fn adicionar_em_arquivo_torto_preserva_os_bytes_e_nao_reescreve() {
         let dir = tempfile::tempdir().expect("tempdir");
         let caminho = caminho_do_repo(dir.path());
         std::fs::create_dir_all(caminho.parent().expect("pai")).expect("criar dir");
         std::fs::write(&caminho, "{ isto não é json").expect("escrever");
 
-        // JSON quebrado vira documento novo com o script adicionado (o que estava lá já não era
-        // JSON legível; o valor está em não falhar e não duplicar).
         let resultado = adicionar(&caminho, &script("run"));
-        assert!(resultado.is_ok());
-        assert_eq!(carregar(dir.path()).expect("existe").scripts.len(), 1);
+
+        assert!(
+            resultado.is_err(),
+            "arquivo corrompido não pode ser reescrito"
+        );
+        assert!(!caminho.exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(".arapua/scripts.json.corrupt"))
+                .expect("bytes preservados"),
+            "{ isto não é json"
+        );
+    }
+
+    #[test]
+    fn scripts_do_repo_nao_seguem_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let alvo = dir.path().join("alvo.txt");
+        std::fs::write(&alvo, "original").expect("alvo");
+        let arapua = dir.path().join(".arapua");
+        std::fs::create_dir_all(&arapua).expect("dir");
+        let caminho = arapua.join(ARQUIVO);
+        std::os::unix::fs::symlink(&alvo, &caminho).expect("symlink");
+
+        assert!(adicionar(&caminho, &script("run")).is_err());
+        assert!(salvar(dir.path(), &[script("run")]).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&alvo).expect("alvo intacto"),
+            "original"
+        );
+    }
+
+    #[test]
+    fn exemplo_grava_e_le_de_volta() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join("scripts.json");
+
+        exemplo_em(&caminho).expect("exemplo");
+        let lido = carregar_de(&caminho).expect("existe");
+
+        assert_eq!(lido.scripts.len(), 3);
+        assert_eq!(lido.problema, None);
     }
 
     #[test]

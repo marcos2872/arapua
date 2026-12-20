@@ -59,10 +59,26 @@ pub enum Permissao {
     Confirma,
 }
 
-/// Ação que destrói dado fora do app. Fechar aba ou painel não é: a sessão do `zmx` continua viva.
+/// Ação que destrói dado fora do app ou digita texto na PTY a partir de fora.
+///
+/// Fechar aba ou painel não é sensível: a sessão do `zmx` continua viva. Digitar texto é uma
+/// ação que executa comandos no shell, então um deeplink externo precisa de confirmação como
+/// apagar uma worktree.
 #[must_use]
 pub fn sensivel(acao: &Acao) -> bool {
-    matches!(acao, Acao::ApagarWorktree(_))
+    matches!(
+        acao,
+        Acao::ApagarWorktree(_)
+            | Acao::EnviarTexto { .. }
+            | Acao::NovaAba {
+                entrada: Some(_),
+                ..
+            }
+            | Acao::DividirPainel {
+                entrada: Some(_),
+                ..
+            }
+    )
 }
 
 /// Decide o destino de uma ação, conforme a política e a origem do pedido.
@@ -97,6 +113,13 @@ mod tests {
         }
     }
 
+    fn enviar() -> Acao {
+        Acao::EnviarTexto {
+            aba: None,
+            texto: "rm -rf /tmp/x".into(),
+        }
+    }
+
     #[test]
     fn politica_e_origem_decidem_a_confirmacao() {
         // Matriz completa: 3 políticas × 2 origens, para não sobrar célula sem teste.
@@ -113,7 +136,12 @@ mod tests {
             assert_eq!(
                 decidir(politica, origem, &apagar()),
                 esperado,
-                "{politica:?} de {origem:?}"
+                "apagar: {politica:?} de {origem:?}"
+            );
+            assert_eq!(
+                decidir(politica, origem, &enviar()),
+                esperado,
+                "enviar texto: {politica:?} de {origem:?}"
             );
         }
     }
@@ -128,8 +156,28 @@ mod tests {
     }
 
     #[test]
-    fn so_apagar_worktree_e_sensivel() {
+    fn apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao() {
         assert!(sensivel(&apagar()));
+        assert!(sensivel(&enviar()));
+        assert!(sensivel(&Acao::NovaAba {
+            worktree: None,
+            alvo: None,
+            titulo: None,
+            entrada: Some("ls".into()),
+            fundo: false,
+        }));
+        assert!(sensivel(&Acao::DividirPainel {
+            painel: None,
+            eixo: Eixo::Horizontal,
+            entrada: Some("ls".into()),
+        }));
+        assert!(!sensivel(&Acao::NovaAba {
+            worktree: None,
+            alvo: None,
+            titulo: None,
+            entrada: None,
+            fundo: false,
+        }));
         assert!(!sensivel(&dividir()));
         assert!(!sensivel(&Acao::FecharAba(Some(1))));
         assert!(!sensivel(&Acao::ArquivarWorktree {

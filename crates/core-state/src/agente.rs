@@ -283,24 +283,54 @@ pub const RETOMAVEIS: [&str; 4] = ["pi", "claude", "codex", "opencode"];
 /// Tamanho máximo do comando de retomada.
 const LIMITE_RETOMADA: usize = 256;
 
-/// O comando de retomada é do próprio agente, é curto e não tem metacaractere de shell?
+/// O comando de retomada é do próprio agente, é curto e tem a forma exata de retomada?
 ///
 /// O comando vira argv no boot (`retomada_argv`), e é a validação que garante que ele é mesmo
-/// do agente: `|`, `;`, `$`, crase e aspas ficam de fora por construção.
+/// do agente: só a invocação conhecida de retomada passa, sem flags extras (`|`, `;`, `$`,
+/// crase e aspas também ficam de fora por construção).
 fn retomada_valida(agente: &str, comando: &str) -> bool {
     if !RETOMAVEIS.contains(&agente) || comando.len() > LIMITE_RETOMADA {
         return false;
     }
 
-    let binario = comando.split(' ').next() == Some(agente);
+    let charset_ok = comando.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b' ' | b'-' | b'_' | b'.' | b'/' | b':' | b'@' | b'+' | b'=' | b','
+            )
+    });
+    if !charset_ok {
+        return false;
+    }
 
-    binario
-        && comando.bytes().all(|byte| {
+    let partes: Vec<&str> = comando
+        .split(' ')
+        .filter(|parte| !parte.is_empty())
+        .collect();
+    let [binario, subcomando, id] = partes.as_slice() else {
+        return false;
+    };
+    if *binario != agente || !id_valido_retomada(id) {
+        return false;
+    }
+
+    matches!(
+        (agente, *subcomando),
+        ("pi", "--session")
+            | ("claude", "--resume")
+            | ("codex", "resume")
+            | ("opencode", "--session")
+    )
+}
+
+/// Id da sessão de um agente: não vazio, sem começar por `-` e só com o charset seguro.
+fn id_valido_retomada(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id.bytes().all(|byte| {
             byte.is_ascii_alphanumeric()
-                || matches!(
-                    byte,
-                    b' ' | b'-' | b'_' | b'.' | b'/' | b':' | b'@' | b'+' | b'=' | b','
-                )
+                || matches!(byte, b'-' | b'_' | b'.' | b':' | b'@' | b'+' | b'=' | b',')
         })
 }
 
@@ -673,6 +703,19 @@ mod tests {
         // Arquivo editado à mão não escolhe o que roda no boot.
         assert_eq!(super::retomada_argv("pi", "pi --session x; rm -rf ~"), None);
         assert_eq!(super::retomada_argv("bash", "bash -lc id"), None);
+        // Flags extras depois da retomada não passam (nem um id que parece flag).
+        assert_eq!(
+            super::retomada_argv(
+                "claude",
+                "claude --resume abc --dangerously-skip-permissions"
+            ),
+            None
+        );
+        assert_eq!(super::retomada_argv("pi", "pi --session -x"), None);
+        assert_eq!(
+            super::retomada_argv("codex", "codex resume abc").as_deref(),
+            Some(&["codex".to_owned(), "resume".to_owned(), "abc".to_owned()][..])
+        );
         // Espaço duplo não vira argumento vazio: argv com "" no meio é outro programa.
         assert_eq!(
             super::retomada_argv("pi", "pi  --session x").as_deref(),

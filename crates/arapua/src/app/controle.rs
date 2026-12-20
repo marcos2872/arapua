@@ -3,7 +3,7 @@
 //! `specs/001-arapua/fase-5-plano.md` §4.3: a tradução `control::Acao` → `core_state::Event`
 //! mora aqui e em nenhum outro lugar. `crates/control` não conhece o domínio nem o GPUI.
 
-use super::{Overlay, Root};
+use super::{Dialog, Overlay, Root};
 use crate::ui::settings::Section;
 use core_state::{Axis, Direction, Event, Layout, PaneId, TabId, WorktreeId};
 use gpui::Context;
@@ -62,21 +62,37 @@ impl Root {
 
     /// Ação sensível que a política mandou perguntar (`03` §10.3).
     fn confirmar(&mut self, acao: control::Acao, cx: &mut Context<Self>) -> control::Resposta {
-        // Hoje só apagar worktree é sensível (`control::sensivel`).
-        let control::Acao::ApagarWorktree(caminho) = acao else {
+        if let control::Acao::ApagarWorktree(caminho) = &acao {
+            let Some(id) = self.worktree_por_caminho(caminho) else {
+                return control::Resposta::Erro(format!(
+                    "worktree desconhecida: {}",
+                    caminho.display()
+                ));
+            };
+
+            // O diálogo responde por fora: o pedido termina aqui, como um ACK adiado sem
+            // watchdog.
+            self.ask_delete(id, cx);
             return control::Resposta::ok();
-        };
+        }
 
-        let Some(id) = self.worktree_por_caminho(&caminho) else {
-            return control::Resposta::Erro(format!(
-                "worktree desconhecida: {}",
-                caminho.display()
-            ));
-        };
-
-        // O diálogo responde por fora: o pedido termina aqui, como um ACK adiado sem watchdog.
-        self.ask_delete(id, cx);
+        let resumo = resumo_da_acao(&acao);
+        self.confirm(Dialog::AcaoExterna { acao, resumo });
+        cx.notify();
         control::Resposta::ok()
+    }
+
+    /// Aplica uma ação externa depois que o usuário confirmou no diálogo.
+    pub(super) fn confirmar_acao_externa(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::AcaoExterna { acao, .. }) = self.confirm_dialog() else {
+            return;
+        };
+
+        self.overlay = None;
+        if let Err(erro) = self.aplicar_acao(acao, cx) {
+            self.state.last_error = Some(format!("ação externa não aplicada: {erro}"));
+        }
+        cx.notify();
     }
 
     fn aplicar(&mut self, acao: control::Acao, cx: &mut Context<Self>) -> control::Resposta {
@@ -624,6 +640,58 @@ fn eixo_do_split(eixo: control::Eixo) -> Axis {
     }
 }
 
+/// Texto curto e de uma linha para o diálogo de confirmação de ação externa.
+fn texto_resumido(texto: &str) -> String {
+    const LIMITE: usize = 120;
+
+    let limpo: String = texto
+        .chars()
+        .map(|caractere| {
+            if caractere.is_control() {
+                ' '
+            } else {
+                caractere
+            }
+        })
+        .collect();
+    let limpo = limpo.trim();
+
+    if limpo.is_empty() {
+        return "(vazio)".to_owned();
+    }
+
+    let mut curto: String = limpo.chars().take(LIMITE).collect();
+    if limpo.chars().count() > LIMITE {
+        curto.push('…');
+    }
+    curto
+}
+
+/// Descreve para o usuário o que um pedido externo vai fazer na PTY.
+fn resumo_da_acao(acao: &control::Acao) -> String {
+    match acao {
+        control::Acao::EnviarTexto { texto, .. } => format!(
+            "Um pedido externo quer digitar `{}` e pressionar Enter na aba focada.",
+            texto_resumido(texto)
+        ),
+        control::Acao::NovaAba {
+            entrada: Some(texto),
+            ..
+        } => format!(
+            "Um pedido externo quer abrir uma aba e digitar `{}` seguido de Enter.",
+            texto_resumido(texto)
+        ),
+        control::Acao::DividirPainel {
+            entrada: Some(texto),
+            ..
+        } => format!(
+            "Um pedido externo quer dividir o painel e digitar `{}` seguido de Enter.",
+            texto_resumido(texto)
+        ),
+        _ => "Um pedido externo pede uma ação que precisa de confirmação.".to_owned(),
+    }
+}
+
 /// Deeplink recebido no boot (o `main` abre a janela com a URL no ambiente).
 pub(super) fn deeplink_pendente() -> Option<String> {
     std::env::var("ARAPUA_DEEPLINK")
@@ -702,6 +770,22 @@ pub(super) fn ambiente_da_sessao(
 mod tests {
     use super::ambiente_da_sessao;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn resumo_de_acao_externa_nao_quebra_o_dialogo() {
+        let acao = control::Acao::EnviarTexto {
+            aba: None,
+            texto: format!("echo oi\n{}", "x".repeat(300)),
+        };
+        let resumo = super::resumo_da_acao(&acao);
+
+        assert!(resumo.contains("echo oi x"), "quebrou a linha: {resumo}");
+        assert!(
+            resumo.ends_with("…` e pressionar Enter na aba focada."),
+            "{resumo}"
+        );
+        assert!(resumo.chars().count() < 220, "resumo longo: {resumo}");
+    }
 
     #[test]
     fn ambiente_leva_caminhos_percent_encoded() {

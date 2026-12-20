@@ -112,41 +112,45 @@ impl Root {
                     .find(|repo| repo.id == repository)
                     .map(|repo| repo.kind);
 
-                let entries: Vec<WorktreeEntry> = match kind {
-                    // Pasta comum ganha uma worktree sintética (`01` §2.2).
-                    Some(RepoKind::Folder) => vec![WorktreeEntry {
-                        name: core_state::Repository::name_from_path(&path),
-                        path: path.clone(),
-                        branch: None,
-                        is_main: true,
-                    }],
-                    // Falha do git **não** vira lista vazia: `WorktreesLoaded` sem entrada é o
-                    // mesmo que "apagaram todas as worktrees" e descartaria os layouts (e as
-                    // sessões) do repositório inteiro. Sem evento, as abas que estão na tela ficam.
-                    _ => match git_repo::worktrees(&path) {
-                        Ok(lista) => lista
-                            .into_iter()
-                            .map(|worktree| WorktreeEntry {
-                                name: worktree.name(),
-                                path: worktree.path,
-                                branch: worktree.branch,
-                                is_main: worktree.is_main,
-                            })
-                            .collect(),
-                        Err(erro) => {
-                            self.state.last_error = Some(format!(
-                                "não deu para ler as worktrees de {}: {erro}",
-                                path.display()
-                            ));
-                            return Vec::new();
-                        }
-                    },
-                };
+                // Pasta comum ganha uma worktree sintética (`01` §2.2) sem tocar no git.
+                if kind == Some(RepoKind::Folder) {
+                    return vec![Event::WorktreesLoaded {
+                        repository,
+                        entries: vec![WorktreeEntry {
+                            name: core_state::Repository::name_from_path(&path),
+                            path,
+                            branch: None,
+                            is_main: true,
+                        }],
+                    }];
+                }
 
-                vec![Event::WorktreesLoaded {
+                // `git worktree list` pode travar em repo grande/FS de rede: roda fora da
+                // thread de UI e o resultado volta pelo laço de 8 ms.
+                let (tx, rx) = std::sync::mpsc::channel();
+                let path_thread = path.clone();
+                std::thread::spawn(move || {
+                    let resultado = git_repo::worktrees(&path_thread)
+                        .map(|lista| {
+                            lista
+                                .into_iter()
+                                .map(|worktree| WorktreeEntry {
+                                    name: worktree.name(),
+                                    path: worktree.path,
+                                    branch: worktree.branch,
+                                    is_main: worktree.is_main,
+                                })
+                                .collect()
+                        })
+                        .map_err(|error| error.to_string());
+                    tx.send(resultado).ok();
+                });
+                self.trabalhos.push(Trabalho::CarregarWorktrees {
                     repository,
-                    entries,
-                }]
+                    path,
+                    rx,
+                });
+                Vec::new()
             }
         }
     }
@@ -178,9 +182,14 @@ impl Root {
                 .map_err(|erro| erro.to_string())?;
 
         let palette = *self.palette();
-        terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+        terminal.set_colors(
+            palette.terminal_fg,
+            palette.terminal_bg,
+            palette == Palette::LIGHT,
+        );
         terminal.set_palette(self.settings.terminal_theme);
         self.terminals.insert(tab.get(), terminal);
+        self.com_zmx.remove(&tab.get());
         self.scripts_por_aba.insert(tab.get(), script.clone());
 
         Ok(())
@@ -255,6 +264,45 @@ impl Root {
         }
     }
 
+    /// Edita um campo de texto de script (os dois modais usam o mesmo teclado e cursor).
+    pub(super) fn editar_campo_de_script(
+        campo: &mut String,
+        caret: &mut usize,
+        keystroke: &gpui::Keystroke,
+        colado: Option<String>,
+        digitado: Option<String>,
+    ) -> bool {
+        match keystroke.key.as_str() {
+            "left" => {
+                texto::recuar(campo, caret);
+                true
+            }
+            "right" => {
+                texto::avancar(campo, caret);
+                true
+            }
+            "home" => {
+                *caret = 0;
+                true
+            }
+            "end" => {
+                *caret = usize::MAX;
+                true
+            }
+            "backspace" => {
+                texto::apagar(campo, caret);
+                true
+            }
+            _ => {
+                let Some(entrada) = colado.or(digitado) else {
+                    return false;
+                };
+                texto::inserir(campo, caret, &entrada);
+                true
+            }
+        }
+    }
+
     /// Trata uma tecla enquanto uma camada modal está aberta.
     /// Teclado do formulário dentro do gerenciador (Esc volta para a lista).
     pub(super) fn gerenciar_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
@@ -300,29 +348,15 @@ impl Root {
                 self.overlay = Some(reabrir(Some(atual)));
                 cx.notify();
             }
-            "left" | "right" | "home" | "end" | "backspace" => {
+            _ => {
+                let colado = Self::colagem(keystroke, cx);
+                let digitado = typed_char(keystroke);
                 let campo = match atual.campo {
                     CampoDoScript::Nome => &mut atual.nome,
                     CampoDoScript::Comando => &mut atual.comando,
                 };
-                match keystroke.key.as_str() {
-                    "left" => texto::recuar(campo, &mut self.caret),
-                    "right" => texto::avancar(campo, &mut self.caret),
-                    "home" => self.caret = 0,
-                    "end" => self.caret = usize::MAX,
-                    _ => texto::apagar(campo, &mut self.caret),
-                }
-                self.overlay = Some(reabrir(Some(atual)));
-                cx.notify();
-            }
-            _ => {
-                let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
-                if let Some(entrada) = entrada {
-                    let campo = match atual.campo {
-                        CampoDoScript::Nome => &mut atual.nome,
-                        CampoDoScript::Comando => &mut atual.comando,
-                    };
-                    texto::inserir(campo, &mut self.caret, &entrada);
+                if Self::editar_campo_de_script(campo, &mut self.caret, keystroke, colado, digitado)
+                {
                     self.overlay = Some(reabrir(Some(atual)));
                     cx.notify();
                 }
@@ -331,7 +365,7 @@ impl Root {
     }
 
     /// Teclado do modal de adicionar comando: Tab troca de campo, ↵ salva, Esc fecha, o resto
-    /// digita no campo com foco (o mesmo `typed_char` do diálogo de worktree nova).
+    /// edita o campo com foco pelo mesmo caminho do gerenciador (cursor e colagem incluídos).
     pub(super) fn script_dialog_key(
         &mut self,
         keystroke: &gpui::Keystroke,
@@ -353,7 +387,9 @@ impl Root {
                 };
                 self.on_script_dialog_action(ScriptDialogAction::Campo(proximo), cx);
             }
-            "backspace" => {
+            _ => {
+                let colado = Self::colagem(keystroke, cx);
+                let digitado = typed_char(keystroke);
                 if let Some(Overlay::NovoScript {
                     campo,
                     nome,
@@ -361,31 +397,19 @@ impl Root {
                     ..
                 }) = &mut self.overlay
                 {
-                    match campo {
-                        CampoDoScript::Nome => {
-                            nome.pop();
-                        }
-                        CampoDoScript::Comando => {
-                            comando.pop();
-                        }
+                    let texto = match campo {
+                        CampoDoScript::Nome => nome,
+                        CampoDoScript::Comando => comando,
+                    };
+                    if Self::editar_campo_de_script(
+                        texto,
+                        &mut self.caret,
+                        keystroke,
+                        colado,
+                        digitado,
+                    ) {
+                        cx.notify();
                     }
-                }
-                cx.notify();
-            }
-            _ => {
-                if let Some(typed) = typed_char(keystroke)
-                    && let Some(Overlay::NovoScript {
-                        campo,
-                        nome,
-                        comando,
-                        ..
-                    }) = &mut self.overlay
-                {
-                    match campo {
-                        CampoDoScript::Nome => nome.push_str(&typed),
-                        CampoDoScript::Comando => comando.push_str(&typed),
-                    }
-                    cx.notify();
                 }
             }
         }
@@ -565,6 +589,7 @@ impl Root {
                 Some(Dialog::NewWorktree { .. }) => self.confirm_new_worktree(cx),
                 Some(Dialog::DeleteWorktree { id, .. }) => self.confirm_delete(id, cx),
                 Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
+                Some(Dialog::AcaoExterna { .. }) => self.confirmar_acao_externa(cx),
                 None => {}
             },
             // Seta cima/baixo troca a base da worktree nova (o nome da branch vem do teclado).
@@ -857,6 +882,7 @@ impl Root {
 
     /// Abre o modal de adicionar comando (sempre do repositório: global só em Configurações).
     pub(super) fn abrir_novo_script(&mut self, cx: &mut Context<Self>) {
+        self.caret = usize::MAX;
         self.overlay = Some(Overlay::NovoScript {
             nome: String::new(),
             comando: String::new(),
@@ -977,6 +1003,7 @@ impl Root {
                 cx.notify();
             }
             GerenciarAction::Adicionar => {
+                self.caret = usize::MAX;
                 self.overlay = Some(Overlay::GerenciarScripts {
                     escopo,
                     itens,
@@ -995,6 +1022,7 @@ impl Root {
             GerenciarAction::Editar(id) => {
                 let encontrado = itens.iter().find(|item| item.id == id).cloned();
                 if let Some(script) = encontrado {
+                    self.caret = usize::MAX;
                     self.overlay = Some(Overlay::GerenciarScripts {
                         escopo,
                         itens,
@@ -1043,7 +1071,10 @@ impl Root {
         };
 
         match acao {
-            ScriptDialogAction::Campo(alvo) => atual.campo = alvo,
+            ScriptDialogAction::Campo(alvo) => {
+                atual.campo = alvo;
+                self.caret = usize::MAX;
+            }
             ScriptDialogAction::Tipo(tipo) => atual.tipo = tipo,
             ScriptDialogAction::Cancelar => {
                 self.overlay = Some(Overlay::GerenciarScripts {
@@ -1299,9 +1330,14 @@ impl Root {
         match terminal::Terminal::spawn_comando(80, 24, cwd.as_deref(), comando, &envs) {
             Ok(mut terminal) => {
                 let palette = *self.palette();
-                terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                terminal.set_colors(
+                    palette.terminal_fg,
+                    palette.terminal_bg,
+                    palette == Palette::LIGHT,
+                );
                 terminal.set_palette(self.settings.terminal_theme);
                 self.terminals.insert(tab.get(), terminal);
+                self.com_zmx.remove(&tab.get());
             }
             Err(erro) => {
                 self.state.last_error = Some(format!("comando não abriu: {erro}"));

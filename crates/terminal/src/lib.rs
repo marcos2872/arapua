@@ -142,8 +142,8 @@ impl Terminal {
     }
 
     /// Cores da UI para o emulador reportar em OSC 10/11 (tema claro/escuro dos apps).
-    pub fn set_colors(&mut self, fg: u32, bg: u32) {
-        self.screen.set_colors(fg, bg);
+    pub fn set_colors(&mut self, fg: u32, bg: u32, claro: bool) {
+        self.screen.set_colors(fg, bg, claro);
     }
 
     /// Paleta de 16 cores que os programas veem (`ESC[31m` e companhia).

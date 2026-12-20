@@ -825,9 +825,9 @@ impl Screen {
         self.lines = (0..self.rows).map(|_| Rc::new(Vec::new())).collect();
     }
 
-    /// Diz ao emulador quais são as cores da UI: é o que ele responde ao OSC 10/11, que os apps
-    /// consultam para escolher o próprio tema.
-    pub fn set_colors(&mut self, fg: u32, bg: u32) {
+    /// Diz ao emulador quais são as cores da UI e o esquema claro/escuro: é o que ele responde
+    /// ao OSC 10/11 e à consulta de esquema, que os apps consultam para escolher o próprio tema.
+    pub fn set_colors(&mut self, fg: u32, bg: u32, claro: bool) {
         let rgb = |hex: u32| RgbColor {
             r: (hex >> 16) as u8,
             g: (hex >> 8) as u8,
@@ -836,10 +836,12 @@ impl Screen {
 
         self.terminal.set_default_fg_color(Some(rgb(fg))).ok();
         self.terminal.set_default_bg_color(Some(rgb(bg))).ok();
-        // shortcut: o tema do app é só escuro hoje (FR-006 pede claro também), quando o tema
-        // ganhar variante clara o esquema passa a vir de quem chama.
-        self.terminal
-            .set_color_scheme(Some(ghostty_vt::terminal::ColorScheme::Dark));
+        let esquema = if claro {
+            ghostty_vt::terminal::ColorScheme::Light
+        } else {
+            ghostty_vt::terminal::ColorScheme::Dark
+        };
+        self.terminal.set_color_scheme(Some(esquema));
     }
 
     /// Título reportado por OSC 0/2.
@@ -1884,7 +1886,7 @@ mod tests {
     #[test]
     fn responde_as_cores_do_tema() {
         let mut screen = Screen::new(20, 4).expect("tela");
-        screen.set_colors(0xD8D8DC, 0x0A0A0C);
+        screen.set_colors(0xD8D8DC, 0x0A0A0C, false);
         screen.feed(b"\x1b]11;?\x07");
 
         let requests = screen.take_requests();
@@ -1895,6 +1897,20 @@ mod tests {
             resposta.contains("rgb:0a0a/0a0a/0c0c"),
             "resposta: {resposta:?}"
         );
+    }
+
+    #[test]
+    fn responde_ao_esquema_claro_e_escuro() {
+        let mut screen = Screen::new(20, 4).expect("tela");
+        screen.set_colors(0xFBFBFC, 0xFBFBFC, true);
+        screen.feed(b"\x1b[?996n");
+        let claro = String::from_utf8_lossy(&screen.take_requests().write_back).into_owned();
+        assert!(claro.contains("\x1b[?997;2n"), "claro: {claro:?}");
+
+        screen.set_colors(0xD8D8DC, 0x0A0A0C, false);
+        screen.feed(b"\x1b[?996n");
+        let escuro = String::from_utf8_lossy(&screen.take_requests().write_back).into_owned();
+        assert!(escuro.contains("\x1b[?997;1n"), "escuro: {escuro:?}");
     }
 
     #[test]

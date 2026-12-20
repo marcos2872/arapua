@@ -61,6 +61,8 @@ pub enum Event {
         repository: RepoId,
         entries: Vec<WorktreeEntry>,
     },
+    /// A leitura das worktrees (git) falhou.
+    WorktreesLoadFailed(String),
     /// Seleciona a worktree.
     SelectWorktree(WorktreeId),
     /// Fixa ou solta a worktree do topo da sidebar.
@@ -257,45 +259,73 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             }
         }
         Event::CloseTab(tab) => {
-            let Some(pane_id) = state
-                .layout
-                .panes()
-                .into_iter()
-                .find(|pane| pane.tabs.iter().any(|t| t.id == tab))
-                .map(|pane| pane.id)
-            else {
+            // A aba pode estar no layout ativo ou guardada noutra worktree: quem fecha por id
+            // (CLI, notificação, palette) alcança as duas.
+            let dono = if state.layout.pane_of_tab(tab).is_some() {
+                None
+            } else {
+                match state
+                    .layouts
+                    .iter()
+                    .find(|(_, layout)| layout.pane_of_tab(tab).is_some())
+                {
+                    Some((worktree, _)) => Some(*worktree),
+                    None => return Vec::new(),
+                }
+            };
+
+            let pane_id = match dono {
+                Some(worktree) => state
+                    .layouts
+                    .get(&worktree)
+                    .and_then(|layout| layout.pane_of_tab(tab))
+                    .map(|pane| pane.id),
+                None => state.layout.pane_of_tab(tab).map(|pane| pane.id),
+            };
+            let Some(pane_id) = pane_id else {
                 return Vec::new();
             };
 
-            if let Some(pane) = state.layout.pane_mut(pane_id) {
-                pane.remove(tab);
-            }
-            // Só depois de fechar de fato: aba de outra worktree (fechada pelo CLI) não está no
-            // layout ativo, e apagar o histórico dela antes de encontrá-la perdia notificação de
-            // uma superfície que continua viva.
             state.notificacoes.remover_aba(tab);
 
             // Painel sem abas com irmão na tela: some com a divisão e o foco vai para o vizinho.
-            // Painel único pode ficar vazio (estado válido, `01` §4).
-            let empty = state
-                .layout
-                .pane(pane_id)
-                .is_none_or(|pane| pane.tabs.is_empty());
+            // Painel único pode ficar vazio (estado válido, `01` §4). Só o layout ativo mexe no
+            // foco global; um layout guardado é consertado para quando voltar à tela.
+            let proximo = {
+                let layout = match dono {
+                    Some(worktree) => match state.layouts.get_mut(&worktree) {
+                        Some(layout) => layout,
+                        None => return Vec::new(),
+                    },
+                    None => &mut state.layout,
+                };
 
-            if empty && state.layout.panes().len() > 1 {
-                let mut order: Vec<PaneId> = state.layout.panes().iter().map(|p| p.id).collect();
-                let index = order.iter().position(|id| *id == pane_id).unwrap_or(0);
-                order.remove(index);
-
-                if let Some(layout) = state.layout.without_pane(pane_id) {
-                    state.layout = layout;
+                if let Some(pane) = layout.pane_mut(pane_id) {
+                    pane.remove(tab);
                 }
+                let empty = layout.pane(pane_id).is_none_or(|pane| pane.tabs.is_empty());
 
-                let next = order
-                    .get(index.saturating_sub(1))
-                    .or_else(|| order.first())
-                    .copied();
-                state.focused = next;
+                if empty && layout.panes().len() > 1 {
+                    let mut order: Vec<PaneId> = layout.panes().iter().map(|p| p.id).collect();
+                    let index = order.iter().position(|id| *id == pane_id).unwrap_or(0);
+                    order.remove(index);
+
+                    if let Some(novo) = layout.without_pane(pane_id) {
+                        *layout = novo;
+                    }
+
+                    order
+                        .get(index.saturating_sub(1))
+                        .or_else(|| order.first())
+                        .copied()
+                } else {
+                    None
+                }
+            };
+            if dono.is_none()
+                && let Some(proximo) = proximo
+            {
+                state.focused = Some(proximo);
             }
         }
         Event::SelectTab(tab) => {
@@ -527,6 +557,9 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
             repository: _,
             message,
         } => {
+            state.last_error = Some(message);
+        }
+        Event::WorktreesLoadFailed(message) => {
             state.last_error = Some(message);
         }
         Event::DeleteWorktree(id) => {
@@ -3160,7 +3193,7 @@ mod tests {
     }
 
     #[test]
-    fn fechar_aba_de_outra_worktree_nao_apaga_a_notificacao() {
+    fn fechar_aba_de_outra_worktree_fecha_e_limpa_a_notificacao() {
         let (mut state, _, ids) = com_worktrees();
         update(&mut state, Event::SelectWorktree(ids[0]));
         let tab = state.layout.panes()[0].tabs[0].id;
@@ -3177,12 +3210,27 @@ mod tests {
             },
         );
 
-        // A aba fica guardada na worktree que saiu da tela; fechar pelo id não a fecha.
+        // A aba fica guardada na worktree que saiu da tela; fechar pelo id alcança o layout dela
+        // sem mexer no layout ativo nem no foco.
         update(&mut state, Event::SelectWorktree(ids[1]));
+        let ativo_antes = state.layout.clone();
+        let foco_antes = state.focused;
         update(&mut state, Event::CloseTab(tab));
 
-        assert!(state.tem_aba(tab), "a aba continua viva");
-        assert_eq!(state.notificacoes.itens().len(), 1);
+        assert!(!state.tem_aba(tab), "a aba guardada fecha");
+        assert_eq!(state.layout, ativo_antes, "o layout ativo não muda");
+        assert_eq!(state.focused, foco_antes, "o foco ativo não muda");
+        assert!(
+            state
+                .layouts
+                .get(&ids[0])
+                .is_none_or(|layout| layout.tabs_ids().count() == 0),
+            "o layout guardado fica sem abas"
+        );
+        assert!(
+            state.notificacoes.itens().is_empty(),
+            "notificação da aba fechada sai do histórico"
+        );
     }
 
     #[test]

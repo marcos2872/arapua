@@ -564,6 +564,30 @@ impl Root {
                     );
                 }
             },
+            TrabalhoConcluido::CarregarWorktrees {
+                repository,
+                path,
+                resultado,
+            } => match resultado {
+                Ok(entries) => {
+                    self.dispatch(
+                        Event::WorktreesLoaded {
+                            repository,
+                            entries,
+                        },
+                        cx,
+                    );
+                }
+                Err(erro) => {
+                    self.dispatch(
+                        Event::WorktreesLoadFailed(format!(
+                            "não deu para ler as worktrees de {}: {erro}",
+                            path.display()
+                        )),
+                        cx,
+                    );
+                }
+            },
             TrabalhoConcluido::ListarBranches { repository, bases } => {
                 if self.dialogo_em_andamento()
                     || !self
@@ -606,15 +630,5 @@ impl Root {
                 cor: cor_do_tipo(script.tipo, &palette),
             })
             .collect()
-    }
-
-    /// Salva as preferências (o inspetor aberto, por exemplo) fora da thread de UI.
-    pub(super) fn salvar_settings(&mut self) {
-        let settings = self.settings.clone();
-        self.gravador.enviar(move || {
-            if let Err(erro) = settings.save() {
-                crate::log_warn!("configuração não foi gravada: {erro}");
-            }
-        });
     }
 }

@@ -169,18 +169,43 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Lê o arquivo de configuração. Junto vem o aviso, quando algo foi ignorado.
+    /// Lê o arquivo de configuração. Junto vêm se ele pode ser regravado e o aviso.
     #[must_use]
-    pub fn load() -> (Self, Option<String>) {
+    pub fn load() -> (Self, bool, Option<String>) {
         let Some(path) = Self::path() else {
-            return (Self::default(), None);
+            return (Self::default(), true, None);
         };
 
-        match std::fs::read_to_string(&path) {
-            Ok(text) => (Self::parse(&text), None),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
+        Self::load_de(&path)
+    }
+
+    /// Leitura tolerante de um caminho já resolvido (testável sem tocar no ambiente).
+    ///
+    /// Arquivo ausente usa o padrão e pode ser criado; arquivo ilegível usa o padrão e **não**
+    /// pode ser sobrescrito (`04` §5.2); inválido é rotacionado para `*.corrupt` (`04` §5.3).
+    #[must_use]
+    pub fn load_de(path: &std::path::Path) -> (Self, bool, Option<String>) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                if serde_json::from_str::<serde_json::Value>(&text).is_err() {
+                    let preservado = persistence::arquivo::rotacionar(path).is_some();
+                    return (
+                        Self::default(),
+                        preservado,
+                        Some(
+                            "configuração corrompida; os bytes foram para config.json.corrupt"
+                                .to_owned(),
+                        ),
+                    );
+                }
+                (Self::parse(&text), true, None)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (Self::default(), true, None)
+            }
             Err(error) => (
                 Self::default(),
+                false,
                 Some(format!("configuração ilegível ({error}); usando o padrão")),
             ),
         }
@@ -415,7 +440,11 @@ fn number_of(text: &str, key: &str) -> Option<f64> {
     let rest = rest.trim_start().strip_prefix(':')?.trim_start();
     let end = rest.find([',', '}', '\n']).unwrap_or(rest.len());
 
-    rest[..end].trim().parse().ok()
+    rest[..end]
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|valor| valor.is_finite())
 }
 
 /// `true` / `false` da chave, quando existe.
@@ -628,6 +657,53 @@ mod tests {
         assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
         assert_eq!(settings.default_path, None);
         assert!(!settings.show_fps);
+    }
+
+    #[test]
+    fn config_corrompida_e_rotacionada_e_ilegivel_nao_grava() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join("config.json");
+
+        let (lido, gravavel, aviso) = Settings::load_de(&caminho);
+        assert_eq!(lido, Settings::default());
+        assert!(gravavel, "arquivo ausente pode ser criado");
+        assert_eq!(aviso, None);
+
+        std::fs::write(&caminho, r#"{"theme":"dark"}"#).expect("válido");
+        let (lido, gravavel, aviso) = Settings::load_de(&caminho);
+        assert_eq!(lido.theme, ThemePref::Dark);
+        assert!(gravavel);
+        assert_eq!(aviso, None);
+
+        std::fs::write(&caminho, r#"{ isto não é json"#).expect("corrompido");
+        let (lido, gravavel, aviso) = Settings::load_de(&caminho);
+        assert_eq!(lido, Settings::default());
+        assert!(gravavel, "bytes antigos já estão preservados em .corrupt");
+        assert!(aviso.is_some_and(|texto| texto.contains("corrompida")));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.json.corrupt")).expect("bytes"),
+            r#"{ isto não é json"#
+        );
+
+        let pasta = dir.path().join("pasta.json");
+        std::fs::create_dir(&pasta).expect("dir no lugar do arquivo");
+        let (lido, gravavel, aviso) = Settings::load_de(&pasta);
+        assert_eq!(lido, Settings::default());
+        assert!(!gravavel, "arquivo ilegível não pode ser sobrescrito");
+        assert!(aviso.is_some_and(|texto| texto.contains("ilegível")));
+        assert!(pasta.is_dir());
+    }
+
+    #[test]
+    fn nan_e_infinito_caem_no_default_em_vez_de_envenenar_medidas() {
+        let settings = Settings::parse(
+            r#"{"font_size": NaN, "app_font_size": inf, "sidebar_width": 1e999, "inspector_width": -inf}"#,
+        );
+
+        assert_eq!(settings.font_size, theme::TERMINAL_FONT_SIZE);
+        assert_eq!(settings.app_font_size, APP_FONT_SIZE_DEFAULT);
+        assert_eq!(settings.sidebar_width, theme::SIDEBAR_WIDTH);
+        assert_eq!(settings.inspector_width, theme::INSPECTOR_WIDTH);
     }
 
     #[test]

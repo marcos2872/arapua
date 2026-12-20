@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
 /// Teto de uma linha do protocolo (pedido ou resposta).
 pub const TETO_LINHA: usize = 64 * 1024;
@@ -59,9 +59,53 @@ pub fn caminho_em(dir: &Path, pid: u32) -> Option<PathBuf> {
 }
 
 /// Cria o diretório do socket, fechado para os outros usuários (`0700`).
+///
+/// Recusa symlink no caminho e diretório que não é do usuário do processo: o fallback em `/tmp`
+/// não pode ser redirecionado por outro usuário local.
 pub fn preparar(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    for _ in 0..3 {
+        match std::fs::symlink_metadata(dir) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "o diretório do socket é um symlink",
+                    ));
+                }
+                if !meta.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotADirectory,
+                        "o caminho do socket não é um diretório",
+                    ));
+                }
+                if uid_do_processo().is_some_and(|uid| meta.uid() != uid) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "o diretório do socket pertence a outro usuário",
+                    ));
+                }
+                return std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            }
+            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(pai) = dir.parent()
+                    && !pai.as_os_str().is_empty()
+                {
+                    std::fs::create_dir_all(pai)?;
+                }
+                match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+                    Ok(()) => {}
+                    Err(erro) if erro.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(erro) => return Err(erro),
+                }
+            }
+            Err(erro) => return Err(erro),
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "o diretório do socket mudou durante a preparação",
+    ))
 }
 
 /// Nome do arquivo que diz quem é a instância dona da janela.
@@ -91,7 +135,11 @@ pub struct Trava {
 
 impl Drop for Trava {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.caminho);
+        // Se a trava foi roubada/substituída por outra instância, soltar este valor não pode
+        // apagar o arquivo do dono novo.
+        if dono_da_trava(&self.caminho) == Some(std::process::id()) {
+            let _ = std::fs::remove_file(&self.caminho);
+        }
     }
 }
 
@@ -112,32 +160,34 @@ pub fn travar_em(dir: &Path) -> std::io::Result<Instancia> {
     preparar(dir)?;
     let caminho = dir.join(TRAVA);
 
-    // Duas tentativas: a segunda é a corrida com o arquivo deixado por um pid já morto.
-    for _ in 0..2 {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&caminho)
-        {
-            Ok(mut arquivo) => {
-                let _ = write!(arquivo, "{}", std::process::id());
-                return Ok(Instancia::Dona(Trava { caminho }));
-            }
+    for _ in 0..8 {
+        match criar_trava(dir, &caminho) {
+            Ok(()) => return Ok(Instancia::Dona(Trava { caminho })),
             Err(erro) if erro.kind() == std::io::ErrorKind::AlreadyExists => {
-                let dono = dono_da_trava(&caminho);
-                // Arquivo vazio é corrida com quem acabou de criá-lo e ainda não escreveu o pid.
-                let dono = if dono.is_some() {
-                    dono
-                } else {
+                // O pid é escrito antes do `hard_link`, então a trava nunca aparece vazia numa
+                // criação nova; um arquivo vazio só pode ser de uma versão antiga/queda rara.
+                let dono = dono_da_trava(&caminho).or_else(|| {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     dono_da_trava(&caminho)
-                };
+                });
 
                 match dono {
                     Some(pid) if processo_vivo(pid) => return Ok(Instancia::Outra(pid)),
-                    // Trava órfã: o dono morreu sem soltar (SIGKILL, queda).
-                    _ => {
-                        let _ = std::fs::remove_file(&caminho);
+                    // Trava órfã: o dono morreu sem soltar (SIGKILL, queda). Só remove se o
+                    // conteúdo ainda for do pid morto que leu.
+                    Some(pid) => {
+                        if dono_da_trava(&caminho) == Some(pid) {
+                            let _ = std::fs::remove_file(&caminho);
+                        }
+                    }
+                    None => {
+                        if trava_vazia_antiga(&caminho) {
+                            let _ = std::fs::remove_file(&caminho);
+                        } else {
+                            // Vazio recente: alguém está criando ou algo segura o arquivo. Não
+                            // roubamos a trava (duas janelas dividiriam o estado).
+                            return Ok(Instancia::Outra(0));
+                        }
                     }
                 }
             }
@@ -145,7 +195,29 @@ pub fn travar_em(dir: &Path) -> std::io::Result<Instancia> {
         }
     }
 
-    Ok(Instancia::SemTrava)
+    Ok(Instancia::Outra(0))
+}
+
+/// Publica a trava com o pid já escrito: o arquivo só aparece pelo `hard_link` atômico.
+fn criar_trava(dir: &Path, caminho: &Path) -> std::io::Result<()> {
+    let temporario = dir.join(format!(".{TRAVA}.{}.tmp", std::process::id()));
+    let mut arquivo = std::fs::File::create(&temporario)?;
+    arquivo.write_all(std::process::id().to_string().as_bytes())?;
+    arquivo.sync_all()?;
+    drop(arquivo);
+
+    let resultado = std::fs::hard_link(&temporario, caminho);
+    let _ = std::fs::remove_file(&temporario);
+    resultado
+}
+
+/// Trava vazia esquecida por uma criação muito antiga (fora do padrão atual) pode ser limpa.
+fn trava_vazia_antiga(caminho: &Path) -> bool {
+    std::fs::symlink_metadata(caminho)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|quando| quando.elapsed().ok())
+        .is_some_and(|idade| idade >= std::time::Duration::from_secs(5))
 }
 
 /// Pid escrito na trava, quando dá para ler.
@@ -232,19 +304,20 @@ pub fn escrever_linha(stream: &mut impl Write, texto: &str) -> std::io::Result<(
 /// Lê uma linha, sem o terminador, com teto de tamanho.
 pub fn ler_linha(leitor: impl BufRead, teto: usize) -> std::io::Result<String> {
     let mut buffer = Vec::new();
+    // +2 cobre o terminador (`\n` ou `\r\n`) de uma linha cujo conteúdo tem exatamente `teto`.
     leitor
-        .take(teto as u64 + 1)
+        .take(teto as u64 + 2)
         .read_until(b'\n', &mut buffer)?;
+
+    while matches!(buffer.last(), Some(b'\n' | b'\r')) {
+        buffer.pop();
+    }
 
     if buffer.len() > teto {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "linha longa demais",
         ));
-    }
-
-    while matches!(buffer.last(), Some(b'\n' | b'\r')) {
-        buffer.pop();
     }
 
     String::from_utf8(buffer)
@@ -254,10 +327,11 @@ pub fn ler_linha(leitor: impl BufRead, teto: usize) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Instancia, LIMITE_CAMINHO, caminho_em, diretorio_de, ler_linha, limpar_mortos, pid_do_nome,
-        processo_vivo, travar_em, vivos,
+        Instancia, LIMITE_CAMINHO, TRAVA, Trava, caminho_em, diretorio_de, ler_linha,
+        limpar_mortos, pid_do_nome, preparar, processo_vivo, travar_em, vivos,
     };
     use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     /// Pid acima de qualquer `pid_max` de fábrica: com certeza morto.
@@ -301,6 +375,51 @@ mod tests {
             std::process::id().to_string(),
             "o dono novo assume o arquivo"
         );
+    }
+
+    #[test]
+    fn trava_vazia_recente_nao_e_roubada() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join(TRAVA);
+        std::fs::write(&caminho, b"").expect("vazia");
+
+        let instancia = travar_em(dir.path()).expect("tentar travar");
+
+        assert!(
+            matches!(instancia, Instancia::Outra(0)),
+            "trava vazia recente não pode ser roubada: {instancia:?}"
+        );
+        assert!(caminho.exists());
+    }
+
+    #[test]
+    fn drop_nao_remove_trava_de_outro_dono() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join(TRAVA);
+        std::fs::write(&caminho, "1").expect("dono alheio");
+
+        drop(Trava {
+            caminho: caminho.clone(),
+        });
+
+        assert_eq!(
+            std::fs::read_to_string(&caminho).expect("arquivo do outro dono"),
+            "1"
+        );
+    }
+
+    #[test]
+    fn preparar_cria_0700_e_recusa_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let alvo = dir.path().join("socket-dir");
+
+        preparar(&alvo).expect("criar diretório");
+        let modo = std::fs::metadata(&alvo).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(modo, 0o700);
+
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&alvo, &link).expect("symlink");
+        assert!(preparar(&link).is_err(), "symlink não pode ser aceito");
     }
 
     #[test]
@@ -379,6 +498,21 @@ mod tests {
         assert_eq!(
             ler_linha(std::io::BufReader::new(leitor), 64).expect("linha"),
             "{\"ok\":true}"
+        );
+    }
+
+    #[test]
+    fn linha_exatamente_no_teto_e_aceita() {
+        let (leitor, mut escritor) = std::io::pipe().expect("pipe");
+        escritor.write_all(&[b'a'; 32]).expect("escrever");
+        escritor.write_all(b"\n").expect("quebrar");
+        drop(escritor);
+
+        assert_eq!(
+            ler_linha(std::io::BufReader::new(leitor), 32)
+                .expect("linha no teto")
+                .len(),
+            32
         );
     }
 

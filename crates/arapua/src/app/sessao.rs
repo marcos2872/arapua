@@ -98,6 +98,15 @@ impl Root {
 
     /// Grava as preferências fora da thread de UI; erro vira aviso na barra de status (nunca panic).
     pub(super) fn save_settings(&mut self) {
+        if !self.config_gravavel {
+            let erros = self.gravador.envio_erro();
+            erros
+                .send("a configuração atual está ilegível; nada foi gravado por cima".to_owned())
+                .ok();
+            crate::log_warn!("configuração ilegível: gravação bloqueada");
+            return;
+        }
+
         let settings = self.settings.clone();
         let erros = self.gravador.envio_erro();
         self.gravador.enviar(move || match settings.save() {
@@ -598,6 +607,7 @@ impl Root {
             // quando a máquina caiu (`OSC 7`). Só quando ele ainda existe.
             let cwd = self.diretorio_da_aba(tab);
             let prefixo = self.sessao_para(tab);
+            let com_zmx = !prefixo.is_empty();
             let ambiente = self.ambiente_da_aba(tab);
             let envs: Vec<(&str, &str)> = ambiente
                 .iter()
@@ -625,7 +635,11 @@ impl Root {
                     // O emulador reporta estas cores ao OSC 10/11: é o que faz o app escolher o
                     // próprio tema (claro/escuro) em vez de assumir um terminal sem cor.
                     let palette = *self.palette();
-                    terminal.set_colors(palette.terminal_fg, palette.terminal_bg);
+                    terminal.set_colors(
+                        palette.terminal_fg,
+                        palette.terminal_bg,
+                        palette == Palette::LIGHT,
+                    );
                     terminal.set_palette(self.settings.terminal_theme);
                     crate::log_info!(
                         "terminal aberto em {}{}",
@@ -638,6 +652,11 @@ impl Root {
                         }
                     );
                     self.terminals.insert(tab.get(), terminal);
+                    if com_zmx {
+                        self.com_zmx.insert(tab.get());
+                    } else {
+                        self.com_zmx.remove(&tab.get());
+                    }
                     drop(watcher);
                 }
                 Err(error) => {
@@ -706,7 +725,7 @@ impl Root {
             agora,
             hibernate_after(),
             &self.tabs_desenhadas(),
-            &self.terminals.keys().copied().collect::<Vec<_>>(),
+            &terminais_hibernaveis(self.terminals.keys().copied(), &self.com_zmx),
             &self.tabs_vistas,
             &self.worktrees_recentes,
             &grupos,
@@ -754,7 +773,7 @@ impl Root {
             return;
         }
 
-        if !self.terminals.contains_key(&tab) {
+        if !self.terminals.contains_key(&tab) || !self.com_zmx.contains(&tab) {
             return;
         }
 
@@ -858,6 +877,7 @@ impl Root {
         // Mapa de aba fechada não serve para nada: sem esta poda, `tabs_vistas` (relógio da
         // hibernação) e os mapas de script cresciam com toda aba já fechada da sessão.
         self.tabs_vistas.retain(|id, _| live.contains(id));
+        self.com_zmx.retain(|id| live.contains(id));
         self.scripts_por_aba.retain(|id, _| live.contains(id));
         self.scripts_encerrados.retain(|id| live.contains(id));
         let panes: Vec<u64> = std::iter::once(&self.state.layout)
