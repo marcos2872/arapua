@@ -1463,7 +1463,7 @@ fn palette_preview(
 
     div()
         .id(ElementId::Name(format!("paleta-{}", tema.name()).into()))
-        .occlude()
+        .block_mouse_except_scroll()
         .flex_none()
         .flex()
         .flex_col()
