@@ -80,6 +80,13 @@ pub enum Acao {
         /// Título novo.
         titulo: String,
     },
+    /// Envia o mesmo texto (com Enter) a todos os agentes vivos do escopo.
+    Difundir {
+        /// Texto a digitar.
+        texto: String,
+        /// `true` = todos os projetos da janela; `false` = worktree ativa.
+        todos: bool,
+    },
     /// Digita o texto na aba e dá Enter (`03` §10.1: feito para prompt de agente).
     EnviarTexto {
         /// Aba alvo.

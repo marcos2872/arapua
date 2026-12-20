@@ -144,6 +144,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_inspector_git))
             .on_action(cx.listener(Self::on_toggle_pane_zoom))
             .on_action(cx.listener(Self::on_toggle_focus_mode))
+            .on_action(cx.listener(Self::on_attention))
+            .on_action(cx.listener(Self::on_review))
             .child(title_bar(
                 &palette,
                 props,

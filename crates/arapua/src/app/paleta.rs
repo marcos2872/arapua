@@ -372,6 +372,95 @@ impl Root {
             ));
         }
 
+        // Atenção, revisão, checkpoints, broadcast e presets de agente (Fase 9).
+        let atencao_total = core_state::atencao::itens(&self.state).len();
+        itens.push(item(
+            "atencao",
+            "atenção: quem espera você",
+            Some(match atencao_total {
+                0 => "nada esperando".to_owned(),
+                1 => "1 esperando".to_owned(),
+                total => format!("{total} esperando"),
+            }),
+            atalho(Shortcut::Attention),
+            Categoria::Notificacao,
+            true,
+            "",
+            Acao::Atencao,
+        ));
+        let git_worktree = selecionada
+            .and_then(|id| self.state.worktree_location(id))
+            .is_some_and(|(repo, _)| repo.kind == RepoKind::Git);
+        itens.push(item(
+            "revisao",
+            "revisão da worktree",
+            None,
+            atalho(Shortcut::Review),
+            Categoria::Worktree,
+            git_worktree,
+            "nenhuma worktree git selecionada",
+            Acao::Revisao,
+        ));
+        itens.push(item(
+            "checkpoints",
+            "checkpoints da worktree",
+            None,
+            None,
+            Categoria::Worktree,
+            git_worktree,
+            "nenhuma worktree git selecionada",
+            Acao::Checkpoints,
+        ));
+        let alvos_ativos = self.alvos_broadcast(false).len();
+        let alvos_todos = self.alvos_broadcast(true).len();
+        itens.push(item(
+            "broadcast-worktree",
+            "broadcast para agentes da worktree…",
+            Some(format!("{alvos_ativos} alvo(s)")),
+            None,
+            Categoria::Notificacao,
+            alvos_ativos > 0,
+            "nenhum agente vivo na worktree",
+            Acao::Broadcast(false),
+        ));
+        itens.push(item(
+            "broadcast-todos",
+            "broadcast para todos os agentes…",
+            Some(format!("{alvos_todos} alvo(s)")),
+            None,
+            Categoria::Notificacao,
+            alvos_todos > 0,
+            "nenhum agente vivo na janela",
+            Acao::Broadcast(true),
+        ));
+        let presets = presets_de_agente();
+        if presets.is_empty() {
+            itens.push(item(
+                "abrir-agente",
+                "abrir agente",
+                None,
+                None,
+                Categoria::Agente,
+                false,
+                "nenhum agente encontrado no PATH",
+                Acao::Nada,
+            ));
+        } else {
+            let escolhido = self.preset_de_agente_escolhido();
+            for agente in presets {
+                itens.push(item(
+                    format!("agente-{agente}"),
+                    format!("abrir agente: {agente}"),
+                    (escolhido == Some(agente)).then(|| "padrão".to_owned()),
+                    None,
+                    Categoria::Agente,
+                    pane.is_some(),
+                    "nenhum painel",
+                    Acao::AbrirAgente(agente),
+                ));
+            }
+        }
+
         // Configurações, uma por seção.
         for section in Section::ALL {
             itens.push(item(
@@ -547,6 +636,11 @@ impl Root {
             }
             Acao::ApagarWorktree(worktree) => self.ask_delete(worktree, cx),
             Acao::AbrirNoGerenciador => self.abrir_no_gerenciador(cx),
+            Acao::Atencao => self.abrir_atencao(cx),
+            Acao::Revisao => self.abrir_revisao(cx),
+            Acao::Checkpoints => self.abrir_checkpoints(cx),
+            Acao::Broadcast(todos) => self.abrir_broadcast(todos, cx),
+            Acao::AbrirAgente(agente) => self.abrir_agente(agente, cx),
             Acao::Nada => {}
         }
 

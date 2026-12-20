@@ -62,5 +62,9 @@ actions!(
         TogglePaneZoom,
         /// Modo foco: esconde sidebar, abas e barra de status (Ctrl+Alt+F).
         ToggleFocusMode,
+        /// Fila de atenção: agentes/superfícies esperando você (Ctrl+Alt+A).
+        Attention,
+        /// Revisão da worktree ativa: diff, stage e commit (Ctrl+Alt+E).
+        Review,
     ]
 );

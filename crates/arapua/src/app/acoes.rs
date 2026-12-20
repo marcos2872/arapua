@@ -218,6 +218,7 @@ impl Root {
         let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
         self.avisar_novas_notificacoes();
+        self.atualizar_tray(cx);
         if self
             .pane_zoom
             .is_some_and(|pane| self.state.layout.pane(pane).is_none())

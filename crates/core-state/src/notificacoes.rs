@@ -294,6 +294,21 @@ impl Notificacoes {
         marcadas
     }
 
+    /// Marca como lidas as notificações de uma superfície (opcionalmente só de um agente).
+    pub fn marcar_lida_de_superficie(&mut self, tab: TabId, agente: Option<&str>) -> usize {
+        let mut marcadas = 0;
+        for item in &mut self.itens {
+            if !item.lida
+                && item.tab == tab
+                && agente.is_none_or(|alvo| item.agente.as_deref() == Some(alvo))
+            {
+                item.lida = true;
+                marcadas += 1;
+            }
+        }
+        marcadas
+    }
+
     /// Marca uma notificação como lida.
     pub fn marcar_lida(&mut self, id: u64) {
         if let Some(item) = self.itens.iter_mut().find(|item| item.id == id) {

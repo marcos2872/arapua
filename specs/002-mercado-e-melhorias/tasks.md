@@ -66,30 +66,46 @@ em paleta, overlay sob demanda, atalho ou Configurações.
 
 ## Fase 9 — Onda 2: atenção, revisão e fluxo de agentes
 
-- [ ] **T721** Overlay "Atenção": lista única dos agentes/superfícies esperando o usuário, ordenada
+- [x] **T721** Overlay "Atenção": lista única dos agentes/superfícies esperando o usuário, ordenada
   por tempo de espera, com salto por `Enter`, marcar como lido e fechar com `Esc`; atalho registrado
-  em `Shortcut::ALL` e item de paleta; sem painel fixo.
-- [ ] **T722** Overlay "Revisão" (leitura): para a worktree ativa, lista de arquivos alterados e
+  em `Shortcut::ALL` e item de paleta; sem painel fixo. Feito em `core-state::atencao` (fila pura,
+  eventos `FocarSuperficie`/`MarcarAtencaoLida`), overlay `ui/attention`, `Ctrl+Alt+A` e item da
+  paleta; `m` marca lido sem sair.
+- [x] **T722** Overlay "Revisão" (leitura): para a worktree ativa, lista de arquivos alterados e
   diff por arquivo/hunk (working tree + staged), aberto por paleta/atalho e fechado com `Esc`;
-  leitura do git fora da thread de UI.
-- [ ] **T723** Revisão (ações): stage/unstage, commit com mensagem, descartar alterações com
+  leitura do git fora da thread de UI. Feito com `git-repo::{alteracoes, diff_do_arquivo}`, overlay
+  `ui/review`, threads de leitura no tick de 8 ms, `Ctrl+Alt+E` e item da paleta; diff separa
+  staged/árvore e mostra não rastreado como adicionado.
+- [x] **T723** Revisão (ações): stage/unstage, commit com mensagem, descartar alterações com
   confirmação e abrir no `lazygit`/gerenciador configurado quando o usuário preferir; operações
-  destrutivas respeitam `automated_action_policy`.
-- [ ] **T724** Checkpoints de worktree: snapshot barato antes de rodar agente/script (refs ocultas
+  destrutivas respeitam `automated_action_policy`. Feito com `git-repo::{preparar_arquivo,
+  despreparar_arquivo, descartar_arquivo, commit}`, ações na thread de UI fora do quadro; descarte
+  sempre confirma (diálogo de perigo; `g` prefere `lazygit` ou usa o gerenciador configurado).
+- [x] **T724** Checkpoints de worktree: snapshot barato antes de rodar agente/script (refs ocultas
   ou equivalente sem tocar HEAD/index), listar/restaurar/descartar checkpoint; testes em
-  `git-repo` com repositório real e `tempfile`.
-- [ ] **T725** Broadcast: enviar um texto a todos os agentes vivos do worktree/projeto (ou todos da
+  `git-repo` com repositório real e `tempfile`. Feito com índice temporário + `commit-tree` em
+  `refs/arapua/checkpoints/<worktree>/…`, overlay `ui/checkpoints` (salvar/restaurar/descartar com
+  confirmação), paleta e snapshot automático antes de script/agente.
+- [x] **T725** Broadcast: enviar um texto a todos os agentes vivos do worktree/projeto (ou todos da
   janela) com confirmação e relatório por alvo; disponível na paleta e no CLI, sem botão fixo na
-  barra.
-- [ ] **T726** Presets de agente: detectar binários instalados (Claude, Codex, OpenCode, Pi, Amp…),
+  barra. Feito com overlay `ui/broadcast` em três etapas (editar/confirmar/relatório), itens de
+  paleta para worktree e todos, e `arapua broadcast -i <texto> [--all]` + deeplink `broadcast`
+  (sensível para a política; relatório por alvo na UI e erro detalhado no CLI).
+- [x] **T726** Presets de agente: detectar binários instalados (Claude, Codex, OpenCode, Pi, Amp…),
   abrir agente em nova aba a partir da paleta/menu com preset configurável em Configurações;
-  reutilizar o caminho de sessão/hook existente.
-- [ ] **T727** Auto-arquivo/prune de worktrees: opção em Configurações para arquivar ou apagar após
+  reutilizar o caminho de sessão/hook existente. Feito: detecção no `PATH` + pastas próprias,
+  inclui `amp`, itens `agente-*` na paleta, item "abrir agente" no menu (paleta filtrada),
+  `defaultAgent` em Configurações → agentes e reutilização de `abrir_agente_na_aba`/`zmx`.
+- [x] **T727** Auto-arquivo/prune de worktrees: opção em Configurações para arquivar ou apagar após
   N dias sem atividade ou após branch integrada; nunca apagar sem confirmação/política explícita e
-  preservar layout até o arquivamento.
-- [ ] **T728** Tray opcional (StatusNotifierItem): ícone com contagem de quem espera você, clique
+  preservar layout até o arquivamento. Feito com opções `autoArchiveDays`, `autoArchiveMerged` e
+  `autoPruneDays` em Configurações → geral; avaliação assíncrona por último commit e branch
+  integrada; arquivamento preserva layout/abas e o prune só abre confirmação (nunca apaga sozinho).
+- [x] **T728** Tray opcional (StatusNotifierItem): ícone com contagem de quem espera você, clique
   abre/joga para a janela, menu mínimo; desligado por padrão em Configurações; degradar sem erro
-  quando não houver tray.
+  quando não houver tray. Feito com `zbus` (StatusNotifierItem + DBusMenu mínimos: Abrir, Atenção,
+  Sair), ícone ARGB32 âmbar, atualização de título/contagem e falha silenciosa sem D-Bus/watcher;
+  `trayEnabled` desligado por padrão.
 
 ## Fase 10 — Onda 3: sob demanda
 

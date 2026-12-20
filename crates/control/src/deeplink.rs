@@ -154,6 +154,13 @@ pub fn parse(url: &str) -> Result<Acao, Erro> {
                 pid,
             })
         }
+        ["broadcast"] => Ok(Acao::Difundir {
+            texto: query
+                .texto("texto")
+                .filter(|texto| !texto.trim().is_empty())
+                .ok_or_else(|| Erro::Deeplink("`broadcast` precisa de `texto=`".to_owned()))?,
+            todos: query.booleano("all"),
+        }),
         ["settings"] => Ok(Acao::AbrirConfiguracoes { secao: None }),
         ["settings", secao] => Ok(Acao::AbrirConfiguracoes {
             secao: Some(desescapar(secao)?),
@@ -338,6 +345,14 @@ pub fn codificar(acao: &Acao) -> String {
                 url.push_str(if primeira { "?" } else { "&" });
                 url.push_str(&format!("pid={pid}"));
             }
+        }
+        Acao::Difundir { texto, todos } => {
+            url.push_str("broadcast");
+            let mut query: Vec<(&str, String)> = vec![("texto", texto.clone())];
+            if *todos {
+                query.push(("all", "true".to_owned()));
+            }
+            push_query(&mut url, &query);
         }
         Acao::AbrirConfiguracoes { secao } => {
             url.push_str("settings");
@@ -809,5 +824,28 @@ mod tests {
             let url = codificar(&acao);
             assert_eq!(parse(&url).expect(&url), acao, "url: {url}");
         }
+    }
+}
+
+#[cfg(test)]
+mod broadcast_tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_ida_e_volta() {
+        for todos in [false, true] {
+            let acao = Acao::Difundir {
+                texto: "rode os testes".to_owned(),
+                todos,
+            };
+            let url = codificar(&acao);
+            assert_eq!(parse(&url).expect("parse"), acao, "{url}");
+        }
+        let acao = Acao::Difundir {
+            texto: "oi".to_owned(),
+            todos: false,
+        };
+        let url = codificar(&acao);
+        assert_eq!(parse(&url).expect("parse"), acao);
     }
 }

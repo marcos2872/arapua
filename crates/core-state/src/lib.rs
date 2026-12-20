@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 
 pub mod agente;
+pub mod atencao;
 mod event;
 mod id;
 mod layout;

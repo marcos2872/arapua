@@ -412,6 +412,10 @@ impl Root {
                     .into_any_element(),
                 )
             }
+            Overlay::Atencao { .. } => self.atencao_element(&palette, cx),
+            Overlay::Revisao => self.revisao_element(&palette, cx),
+            Overlay::Checkpoints { .. } => self.checkpoints_element(&palette, cx),
+            Overlay::Broadcast { .. } => self.broadcast_element(&palette, cx),
             Overlay::Confirm(dialog) => self.confirm_element(dialog, &palette, cx),
         }
     }
@@ -635,6 +639,73 @@ impl Root {
                     .into_any_element(),
                 )
             }
+            Dialog::DescartarAlteracao {
+                arquivo,
+                caminho: _,
+                estado: _,
+            } => {
+                let message = format!(
+                    "As alterações em {arquivo} serão descartadas e o arquivo volta ao HEAD. Não dá para desfazer."
+                );
+                let mut props = DialogProps::new("descartar alterações", &message, "Descartar");
+                props.confirmacao = Variante::Danger;
+                Some(
+                    dialog(
+                        palette,
+                        props,
+                        cx.listener(|this, _, _, cx| {
+                            this.confirmar_descarte_alteracao(cx);
+                        }),
+                        cx.listener(|this, _, _, cx| {
+                            if this.revisao.is_some() {
+                                this.overlay = Some(Overlay::Revisao);
+                            } else {
+                                this.overlay = None;
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                )
+            }
+            Dialog::RestaurarCheckpoint { checkpoint, .. } => {
+                let message = format!(
+                    "O índice e a árvore de trabalho voltam ao checkpoint {checkpoint}; o HEAD continua na branch atual. O que foi alterado depois do checkpoint se perde."
+                );
+                let mut props = DialogProps::new("restaurar checkpoint", &message, "Restaurar");
+                props.confirmacao = Variante::Danger;
+                Some(
+                    dialog(
+                        palette,
+                        props,
+                        cx.listener(|this, _, _, cx| this.confirmar_restaurar_checkpoint(cx)),
+                        cx.listener(|this, _, _, cx| {
+                            this.overlay = None;
+                            this.reabrir_checkpoints(cx);
+                        }),
+                    )
+                    .into_any_element(),
+                )
+            }
+            Dialog::DescartarCheckpoint { checkpoint, .. } => {
+                let message = format!(
+                    "A ref do checkpoint {checkpoint} será removida. O snapshot não poderá ser restaurado por aqui."
+                );
+                let mut props = DialogProps::new("descartar checkpoint", &message, "Descartar");
+                props.confirmacao = Variante::Danger;
+                Some(
+                    dialog(
+                        palette,
+                        props,
+                        cx.listener(|this, _, _, cx| this.confirmar_descartar_checkpoint(cx)),
+                        cx.listener(|this, _, _, cx| {
+                            this.overlay = None;
+                            this.reabrir_checkpoints(cx);
+                        }),
+                    )
+                    .into_any_element(),
+                )
+            }
             Dialog::AcaoExterna { resumo, .. } => {
                 let mut props = DialogProps::new("ação externa", resumo, "Executar");
                 props.confirmacao = Variante::Danger;
@@ -790,6 +861,12 @@ impl Root {
             self.commit_default_path(cx);
         }
 
+        if matches!(
+            self.overlay,
+            Some(Overlay::Revisao) | Some(Overlay::Confirm(Dialog::DescartarAlteracao { .. }))
+        ) {
+            self.fechar_estado_revisao();
+        }
         self.overlay = None;
         if capturing {
             keymap::apply(cx, &self.settings.shortcuts);
@@ -864,6 +941,9 @@ impl Root {
             }
             MenuAction::Palette => self.abrir_paleta(None, cx),
             MenuAction::Notificacoes => self.alternar_inspetor(Painel::Notificacoes, cx),
+            MenuAction::Agentes => {
+                self.abrir_paleta(Some(core_state::paleta::Categoria::Agente), cx)
+            }
             MenuAction::Close => self.close_overlay(cx),
         }
     }
@@ -966,6 +1046,36 @@ impl Root {
             }
             SettingsAction::CopiarArquivosLocais(ligado) => {
                 self.settings.copy_local_files = ligado;
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::AgentePadrao(agente) => {
+                let agente = agente.trim().to_owned();
+                self.settings.default_agent = (!agente.is_empty()).then_some(agente);
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::AutoArquivoDias(dias) => {
+                self.settings.auto_archive_days = dias;
+                self.auto_arquivo_due = Some(Instant::now());
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::AutoArquivoIntegrada(ligado) => {
+                self.settings.auto_archive_merged = ligado;
+                self.auto_arquivo_due = Some(Instant::now());
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::AutoPruneDias(dias) => {
+                self.settings.auto_prune_days = dias;
+                self.auto_arquivo_due = Some(Instant::now());
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::Tray(ligado) => {
+                self.settings.tray_enabled = ligado;
+                self.atualizar_tray(cx);
                 self.save_settings();
                 cx.notify();
             }
@@ -1155,6 +1265,7 @@ impl Root {
         };
 
         let weak = cx.weak_entity();
+        let presets_agente = presets_de_agente();
         settings_screen(
             &palette,
             SettingsProps {
@@ -1178,6 +1289,12 @@ impl Root {
                 shortcuts: &self.settings.shortcuts,
                 capturing,
                 agentes: &self.agentes,
+                presets_agente: &presets_agente,
+                default_agent: self.settings.default_agent.as_deref(),
+                auto_archive_days: self.settings.auto_archive_days,
+                auto_archive_merged: self.settings.auto_archive_merged,
+                auto_prune_days: self.settings.auto_prune_days,
+                tray_enabled: self.settings.tray_enabled,
                 agent_presence_badges: self.settings.agent_presence_badges,
                 in_app_notifications: self.settings.in_app_notifications,
                 mute_notifications_for_active_surface: self

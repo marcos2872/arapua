@@ -30,6 +30,7 @@ uso: arapua <comando> [opções]
   tab focus|close [<id>]
   tab rename [<id>] --title <t>
   tab send [<id>] -i <texto>                   digita e dá Enter
+  broadcast -i <texto> [--all]                  envia o texto a todos os agentes vivos
   agent report --agent <id> --event <evento>    presença de agente sem tty (OpenCode)
                [--cwd <dir>] [--pid <n>]
   pane list [-f] [--worktree <id>]             TSV: id, focado, abas
@@ -64,7 +65,7 @@ pub fn e_comando(argv: &[String]) -> bool {
     match argv.first().map(String::as_str) {
         Some(
             "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "repo" | "worktree"
-            | "settings" | "help" | "-h" | "--help",
+            | "broadcast" | "settings" | "help" | "-h" | "--help",
         ) => true,
         // Qualquer flag é do CLI: sem isso, `arapua --versao` abriria uma janela por engano.
         Some(flag) if flag.starts_with('-') => true,
@@ -137,6 +138,7 @@ struct Opcoes {
     direction: Option<String>,
     focused: bool,
     background: bool,
+    all: bool,
     worktree: Option<String>,
     branch: Option<String>,
     base: Option<String>,
@@ -174,6 +176,7 @@ fn analisar(argv: &[String]) -> Result<Opcoes, Erro> {
             "-d" | "--direction" => opcoes.direction = Some(valor(item)?),
             "-f" | "--focused" => opcoes.focused = true,
             "--background" => opcoes.background = true,
+            "--all" => opcoes.all = true,
             "-w" | "--worktree" => opcoes.worktree = Some(valor(item)?),
             "--branch" => opcoes.branch = Some(valor(item)?),
             "--base" => opcoes.base = Some(valor(item)?),
@@ -303,6 +306,10 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
                     "subcomando de `worktree` desconhecido: `{outro}`"
                 )));
             }
+        },
+        "broadcast" => Acao::Difundir {
+            texto: exigir(&opcoes.input, "-i/--input")?,
+            todos: opcoes.all,
         },
         "tab" => match opcoes.pos.get(1).map(String::as_str) {
             Some("list") => {
@@ -1040,5 +1047,31 @@ mod tests {
         assert_eq!(opcoes.timeout(), super::TIMEOUT_PADRAO);
         assert!(opcoes.pos.is_empty());
         assert_eq!(socket::TETO_LINHA, 64 * 1024);
+    }
+}
+
+#[cfg(test)]
+mod broadcast_cli_tests {
+    use super::*;
+
+    fn argv(itens: &[&str]) -> Vec<String> {
+        itens.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn broadcast_vira_pedido_com_texto_e_escopo() {
+        let opcoes = analisar(&argv(&["broadcast", "-i", "teste tudo", "--all"])).expect("opções");
+        assert_eq!(
+            montar("broadcast", &opcoes).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::Difundir {
+                    texto: "teste tudo".into(),
+                    todos: true,
+                },
+                origem: Origem::Cli,
+            }
+        );
+        let sem_texto = analisar(&argv(&["broadcast", "--all"])).expect("opções");
+        assert!(montar("broadcast", &sem_texto).is_err());
     }
 }

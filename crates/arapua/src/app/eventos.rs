@@ -176,6 +176,7 @@ impl Root {
         escopo: core_state::Escopo,
     ) -> Result<(), String> {
         let cwd = self.worktree_directory(tab);
+        self.checkpoint_antes_de(tab);
         let mut ambiente = self.ambiente_da_aba(tab);
         ambiente.push(("ARAPUA_SCRIPT_ID".to_owned(), script.id.clone()));
         ambiente.push((
@@ -531,6 +532,26 @@ impl Root {
             return;
         }
 
+        if matches!(self.overlay, Some(Overlay::Atencao { .. })) {
+            self.atencao_key(keystroke, cx);
+            return;
+        }
+
+        if matches!(self.overlay, Some(Overlay::Revisao)) {
+            self.revisao_key(keystroke, cx);
+            return;
+        }
+
+        if matches!(self.overlay, Some(Overlay::Checkpoints { .. })) {
+            self.checkpoints_key(keystroke, cx);
+            return;
+        }
+
+        if matches!(self.overlay, Some(Overlay::Broadcast { .. })) {
+            self.broadcast_key(keystroke, cx);
+            return;
+        }
+
         if matches!(self.overlay, Some(Overlay::NovoScript { .. })) {
             self.script_dialog_key(keystroke, cx);
             return;
@@ -665,11 +686,25 @@ impl Root {
         }
 
         match keystroke.key.as_str() {
-            "escape" => self.close_overlay(cx),
+            "escape" => match self.confirm_dialog() {
+                Some(Dialog::DescartarAlteracao { .. }) => {
+                    self.overlay = Some(Overlay::Revisao);
+                    cx.notify();
+                }
+                Some(Dialog::RestaurarCheckpoint { .. })
+                | Some(Dialog::DescartarCheckpoint { .. }) => {
+                    self.overlay = None;
+                    self.reabrir_checkpoints(cx);
+                }
+                _ => self.close_overlay(cx),
+            },
             "enter" => match self.confirm_dialog() {
                 Some(Dialog::NewWorktree { .. }) => self.confirm_new_worktree(cx),
                 Some(Dialog::DeleteWorktree { id, .. }) => self.confirm_delete(id, cx),
                 Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
+                Some(Dialog::DescartarAlteracao { .. }) => self.confirmar_descarte_alteracao(cx),
+                Some(Dialog::RestaurarCheckpoint { .. }) => self.confirmar_restaurar_checkpoint(cx),
+                Some(Dialog::DescartarCheckpoint { .. }) => self.confirmar_descartar_checkpoint(cx),
                 Some(Dialog::AcaoExterna { .. }) => self.confirmar_acao_externa(cx),
                 None => {}
             },

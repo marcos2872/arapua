@@ -152,6 +152,18 @@ impl Root {
                         ..
                     })
             )
+            || matches!(self.overlay, Some(Overlay::Revisao))
+                && self
+                    .revisao
+                    .as_ref()
+                    .is_some_and(|sessao| sessao.editando_commit)
+            || matches!(
+                self.overlay,
+                Some(Overlay::Broadcast {
+                    etapa: EtapaBroadcast::Editar,
+                    ..
+                })
+            )
     }
 
     /// Atualiza o rótulo de ocioso da barra de status (sem redesenhar à toa).

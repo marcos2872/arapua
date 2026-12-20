@@ -37,6 +37,8 @@ pub enum MenuAction {
     Palette,
     /// Abre o inspetor de notificações.
     Notificacoes,
+    /// Abre a palette filtrada pelos agentes instalados.
+    Agentes,
     /// Fecha o menu sem escolher nada.
     Close,
 }
@@ -183,11 +185,26 @@ pub fn menu(
         },
     );
 
+    let item_agentes = item(
+        &palette,
+        "menu-agentes",
+        IconName::Play,
+        "abrir agente",
+        None,
+        None,
+        true,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::Agentes, window, cx)
+        },
+    );
+
     let itens: Vec<AnyElement> = vec![
         item_about.into_any_element(),
         item_settings.into_any_element(),
         divider(&palette).into_any_element(),
         item_palette.into_any_element(),
+        item_agentes.into_any_element(),
         item_notificacoes.into_any_element(),
         divider(&palette).into_any_element(),
         item_sidebar.into_any_element(),

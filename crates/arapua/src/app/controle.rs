@@ -3,7 +3,7 @@
 //! `specs/001-arapua/fase-5-plano.md` §4.3: a tradução `control::Acao` → `core_state::Event`
 //! mora aqui e em nenhum outro lugar. `crates/control` não conhece o domínio nem o GPUI.
 
-use super::{Dialog, Overlay, Root, classify, presets_de_agente};
+use super::{Dialog, Overlay, Root, classify};
 use crate::ui::settings::Section;
 use core_state::{Axis, Direction, Event, Layout, PaneId, RepoKind, TabId, WorktreeId};
 use gpui::Context;
@@ -181,6 +181,10 @@ impl Root {
                 );
                 None
             }
+            control::Acao::Difundir { texto, todos } => {
+                self.executar_broadcast_externo(&texto, todos, cx)?;
+                None
+            }
             control::Acao::EnviarTexto { aba, texto } => {
                 let aba = self.aba_existente(aba)?;
                 self.selecionar_dona(aba, cx);
@@ -322,7 +326,7 @@ impl Root {
                 let tarefa = prompt
                     .map(|prompt| prompt.trim().to_owned())
                     .filter(|prompt| !prompt.is_empty())
-                    .map(|prompt| (presets_de_agente().into_iter().next(), prompt))
+                    .map(|prompt| (self.preset_de_agente_escolhido(), prompt))
                     .and_then(|(agente, prompt)| agente.map(|agente| (agente, prompt)));
                 self.create_worktree_named(repo, branch, base, tarefa, cx);
                 None
@@ -651,7 +655,7 @@ impl Root {
         cx.notify();
     }
 
-    fn ativar_janela(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ativar_janela(&mut self, cx: &mut Context<Self>) {
         let Some(janela) = self.window else {
             return;
         };
@@ -743,6 +747,15 @@ fn texto_resumido(texto: &str) -> String {
 /// Descreve para o usuário o que um pedido externo vai fazer na PTY.
 fn resumo_da_acao(acao: &control::Acao) -> String {
     match acao {
+        control::Acao::Difundir { texto, todos } => format!(
+            "Um pedido externo quer digitar `{}` e pressionar Enter em todos os agentes vivos {}.",
+            texto_resumido(texto),
+            if *todos {
+                "da janela"
+            } else {
+                "da worktree ativa"
+            }
+        ),
         control::Acao::EnviarTexto { texto, .. } => format!(
             "Um pedido externo quer digitar `{}` e pressionar Enter na aba focada.",
             texto_resumido(texto)

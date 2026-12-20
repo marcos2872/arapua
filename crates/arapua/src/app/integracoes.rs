@@ -118,7 +118,7 @@ impl Root {
     }
 
     /// Sobe o agente como processo da PTY (com `zmx`, se disponível) e agenda o prompt.
-    fn abrir_agente_na_aba(
+    pub(super) fn abrir_agente_na_aba(
         &mut self,
         tab: TabId,
         agente: &'static str,
@@ -126,6 +126,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let cwd = self.worktree_directory(tab);
+        self.checkpoint_antes_de(tab);
         let prefixo = self.sessao_para(tab);
         let com_zmx = !prefixo.is_empty();
         let ambiente = self.ambiente_da_aba(tab);
@@ -152,11 +153,13 @@ impl Root {
                 if com_zmx {
                     self.com_zmx.insert(tab.get());
                 }
-                self.prompt_pendente = Some(PromptPendente {
-                    tab,
-                    texto: prompt,
-                    quando: Instant::now() + Duration::from_millis(600),
-                });
+                if !prompt.is_empty() {
+                    self.prompt_pendente = Some(PromptPendente {
+                        tab,
+                        texto: prompt,
+                        quando: Instant::now() + Duration::from_millis(600),
+                    });
+                }
             }
             Err(erro) => {
                 self.state.last_error = Some(format!("agente não abriu: {erro}"));

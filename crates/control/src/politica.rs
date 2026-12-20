@@ -69,6 +69,7 @@ pub fn sensivel(acao: &Acao) -> bool {
     matches!(
         acao,
         Acao::ApagarWorktree(_)
+            | Acao::Difundir { .. }
             | Acao::EnviarTexto { .. }
             | Acao::NovaAba {
                 entrada: Some(_),
@@ -159,6 +160,10 @@ mod tests {
     fn apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao() {
         assert!(sensivel(&apagar()));
         assert!(sensivel(&enviar()));
+        assert!(sensivel(&Acao::Difundir {
+            texto: "oi".into(),
+            todos: false
+        }));
         assert!(sensivel(&Acao::NovaAba {
             worktree: None,
             alvo: None,

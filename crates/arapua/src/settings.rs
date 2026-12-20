@@ -101,6 +101,10 @@ pub const APP_FONT_SIZE_MAX: f32 = 20.0;
 pub const APP_FONT_SIZE_DEFAULT: f32 = 16.0;
 /// Retenção de notificações por worktree aceita em `notificationRetentionLimit` (`0` = ilimitado).
 pub const RETENCAO_OPCOES: [usize; 5] = [100, 200, 500, 1000, 0];
+/// Dias sem atividade oferecidos para arquivamento automático (`0` = desligado).
+pub const AUTO_ARQUIVO_OPCOES: [u32; 5] = [0, 7, 14, 30, 60];
+/// Dias sem atividade oferecidos para pedir confirmação de apagar arquivadas (`0` = desligado).
+pub const AUTO_PRUNE_OPCOES: [u32; 4] = [0, 30, 60, 90];
 
 /// Preferências do app.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +153,16 @@ pub struct Settings {
     pub do_not_disturb: bool,
     /// Copia `.env`/arquivos ignorados do checkout principal para worktree nova.
     pub copy_local_files: bool,
+    /// Agente escolhido para o item "abrir agente" (`None` = o primeiro instalado).
+    pub default_agent: Option<String>,
+    /// Arquiva worktrees sem atividade há N dias (`0` = desligado).
+    pub auto_archive_days: u32,
+    /// Arquiva worktree cuja branch já foi integrada na padrão.
+    pub auto_archive_merged: bool,
+    /// Pede confirmação para apagar worktrees arquivadas e sem atividade há N dias (`0` = desligado).
+    pub auto_prune_days: u32,
+    /// Tray StatusNotifierItem (desligado por padrão).
+    pub tray_enabled: bool,
     /// Chord escolhido para cada atalho do app.
     pub shortcuts: Shortcuts,
 }
@@ -178,6 +192,11 @@ impl Default for Settings {
             notification_sound: false,
             do_not_disturb: false,
             copy_local_files: true,
+            default_agent: None,
+            auto_archive_days: 0,
+            auto_archive_merged: false,
+            auto_prune_days: 0,
+            tray_enabled: false,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -294,6 +313,11 @@ impl Settings {
             |fonte| format!("\"{}\"", escape(fonte)),
         );
 
+        let default_agent = self.default_agent.as_ref().map_or_else(
+            || "null".to_owned(),
+            |agente| format!("\"{}\"", escape(agente)),
+        );
+
         let shortcuts: String = Shortcut::ALL
             .map(|shortcut| {
                 format!(
@@ -306,7 +330,7 @@ impl Settings {
 
         format!(
             "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"terminal_font\": {terminal_font},\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
-  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {}\n}}\n",
+  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {},\n  \"defaultAgent\": {default_agent},\n  \"autoArchiveDays\": {},\n  \"autoArchiveMerged\": {},\n  \"autoPruneDays\": {},\n  \"trayEnabled\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -330,6 +354,10 @@ impl Settings {
             self.notification_sound,
             self.do_not_disturb,
             self.copy_local_files,
+            self.auto_archive_days,
+            self.auto_archive_merged,
+            self.auto_prune_days,
+            self.tray_enabled,
         )
     }
 
@@ -428,6 +456,39 @@ impl Settings {
 
         if let Some(value) = boolean_of(text, "copyLocalFilesEnabled") {
             settings.copy_local_files = value;
+        }
+
+        if let Some(value) = value_of(text, "defaultAgent") {
+            let agente = value.trim();
+            if !agente.is_empty() {
+                settings.default_agent = Some(agente.to_owned());
+            }
+        }
+
+        if let Some(value) = number_of(text, "autoArchiveDays") {
+            let dias = value.max(0.0) as u32;
+            settings.auto_archive_days = if AUTO_ARQUIVO_OPCOES.contains(&dias) {
+                dias
+            } else {
+                0
+            };
+        }
+
+        if let Some(value) = boolean_of(text, "autoArchiveMerged") {
+            settings.auto_archive_merged = value;
+        }
+
+        if let Some(value) = number_of(text, "autoPruneDays") {
+            let dias = value.max(0.0) as u32;
+            settings.auto_prune_days = if AUTO_PRUNE_OPCOES.contains(&dias) {
+                dias
+            } else {
+                0
+            };
+        }
+
+        if let Some(value) = boolean_of(text, "trayEnabled") {
+            settings.tray_enabled = value;
         }
 
         if let Some(value) = number_of(text, "notificationRetentionLimit") {
@@ -892,6 +953,26 @@ mod tests {
 
         assert_eq!(settings.theme, ThemePref::System);
         assert_eq!(settings.terminal_theme, TerminalTheme::Xterm);
+    }
+
+    #[test]
+    fn preferencias_da_fase_9_ida_e_volta() {
+        let settings = Settings {
+            default_agent: Some("codex".to_owned()),
+            auto_archive_days: 14,
+            auto_archive_merged: true,
+            auto_prune_days: 60,
+            tray_enabled: true,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&settings.to_json()), settings);
+
+        let torto = Settings::parse(
+            r#"{"autoArchiveDays": 999, "autoPruneDays": 5, "defaultAgent": "  "}"#,
+        );
+        assert_eq!(torto.auto_archive_days, 0);
+        assert_eq!(torto.auto_prune_days, 0);
+        assert_eq!(torto.default_agent, None);
     }
 
     #[test]

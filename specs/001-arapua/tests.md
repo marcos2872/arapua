@@ -311,6 +311,21 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | CLI e deeplinks de `repo`, `worktree new/list` e `settings` | `control::cli::tests::repo_worktree_e_settings_viram_pedido`, `control::deeplink::tests::rotas_de_repo_e_worktree_novo` |
 | Temas de terminal: todas as paletas distintas e roundtrip do nome | `terminal::palette::tests::paletas_diferem_entre_si` |
 
+## Spec 002 — Fase 9
+
+| Funcionalidade | Teste |
+|---|---|
+| Fila de atenção: ordem por espera, deduplicação aba/agente e agente sem notificação | `core_state::atencao::tests::{ordena_pelo_inicio_da_espera_e_deduplica_aba_agente, agente_esperando_sem_notificacao_entra_na_fila}` |
+| Ações de atenção: focar superfície marca como vista; marcar lido respeita o agente | `core_state::event::atencao_event_tests::{focar_superficie_seleciona_a_aba_e_marca_como_vista, marcar_atencao_lida_marca_so_o_agente_escolhido}` |
+| Revisão: alterações staged/árvore/não rastreado e diff; preparar/despreparar/descartar/commit | `git_repo::fase9_tests::{alteracoes_e_diff_mostram_staged_arvore_e_nao_rastreado, preparar_despreparar_descartar_e_commit}` |
+| Checkpoints: snapshot sem tocar HEAD/índice, listar, restaurar e descartar | `git_repo::fase9_tests::checkpoint_salva_restaura_lista_e_descarta_sem_mexer_no_head` |
+| Atividade pelo último commit e branch integrada na padrão | `git_repo::fase9_tests::atividade_e_branch_integrada` |
+| Broadcast no CLI/deeplink e na política como ação sensível | `control::cli::broadcast_cli_tests::broadcast_vira_pedido_com_texto_e_escopo`, `control::deeplink::broadcast_tests::broadcast_ida_e_volta`, `control::politica::tests::apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao` |
+| Preferências da fase 9 (`defaultAgent`, auto-arquivo/prune, tray) ida e volta e valores inválidos | `arapua::settings::tests::preferencias_da_fase_9_ida_e_volta` |
+| Presets de agente acham PATH, pastas próprias e incluem `amp` | `arapua::app::fase9_presets_tests::presets_acham_path_e_diretorio_proprio_e_incluem_amp` |
+| Ícone ARGB32 do tray e degradação silenciosa sem D-Bus | `arapua::app::tray::tests::icone_argb_tem_tamanho_e_alpha` |
+| Auto-arquivo/prune: limite em dias, branch integrada, pin/principal e prune só com confirmação | `arapua::app::fluxo::fase9_auto_tests::{auto_arquivo_respeita_limite_integracao_e_pin, prune_so_pergunta_para_arquivada_e_nunca_apaga_sozinho}` |
+
 ## Desempenho (`#[ignore]`, `make bench` e `make quadro`)
 
 Bancadas de medição, não de correção: `#[ignore]` para não entrarem no `make test`, e sempre em

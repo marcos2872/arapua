@@ -31,29 +31,34 @@ use gpui::{
 };
 
 mod acoes;
+mod atencao;
 mod busca;
 mod controle;
 mod eventos;
 mod fallback;
+mod fluxo;
 mod gravador;
 mod integracoes;
 mod paleta;
 mod render;
+mod revisao;
 mod sessao;
 mod sistema;
 mod superficie;
 mod telas;
 pub(crate) mod texto;
+mod tray;
 mod views;
 
 use crate::{
     about::{DESCRIPTION, NAME, VERSION, links},
     actions::{
-        CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
-        JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings,
-        Palette as PaletteAction_, PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab,
-        PreviousWorktree, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode,
-        TogglePaneZoom, ToggleSidebar, ZoomIn, ZoomOut,
+        Attention as AttentionAction_, CloseTab, CopySelection, GrowHeight, GrowWidth,
+        InspectorGit, InspectorNotifications, JumpToLatestUnread, NewTab, NextPane, NextTab,
+        NextWorktree, OpenSettings, Palette as PaletteAction_, PaletteWorktree, PasteClipboard,
+        PreviousPane, PreviousTab, PreviousWorktree, Review as ReviewAction_, ShrinkHeight,
+        ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode, TogglePaneZoom, ToggleSidebar, ZoomIn,
+        ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
@@ -63,6 +68,7 @@ use crate::{
     ui::{
         about::{AboutProps, about},
         agent_badge,
+        broadcast::{Etapa as EtapaBroadcast, Resultado as ResultadoBroadcast},
         dialog::{DialogProps, dialog, lista, opcao},
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
@@ -160,6 +166,22 @@ pub struct Root {
     overlay: Option<Overlay>,
     /// Busca no terminal focado (`Ctrl+F`), quando aberta.
     busca: Option<busca::BuscaTerminal>,
+    /// Estado da revisão aberta (`Overlay::Revisao`).
+    revisao: Option<revisao::RevisaoSessao>,
+    /// Leitura da lista de arquivos da revisão rodando fora da thread de UI.
+    revisao_lista_rx: Option<std::sync::mpsc::Receiver<Result<Vec<git_repo::Alteracao>, String>>>,
+    /// Leitura do diff do arquivo selecionado.
+    revisao_diff_rx: Option<std::sync::mpsc::Receiver<(String, Result<String, String>)>>,
+    /// Escrita (stage/descarte/commit) da revisão rodando fora da thread de UI.
+    revisao_acao_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Quando verificar auto-arquivo/prune de worktrees.
+    auto_arquivo_due: Option<Instant>,
+    /// Leitura assíncrona da atividade das worktrees para auto-arquivo.
+    auto_arquivo_rx: Option<std::sync::mpsc::Receiver<Vec<fluxo::AvaliacaoAuto>>>,
+    /// Worktrees já sugeridas para apagar (não repetir a pergunta na mesma sessão).
+    auto_prune_sugeridos: std::collections::HashSet<WorktreeId>,
+    /// Tray StatusNotifierItem ativo (quando ligado em Configurações).
+    tray: Option<tray::TrayAtivo>,
     /// Maior id de notificação já avisado no desktop (evita repetir no próximo quadro).
     ultima_notificacao_id: u64,
     /// Última leitura do fallback de presença (título/tela/processo).
@@ -451,6 +473,16 @@ enum Acao {
     ApagarWorktree(WorktreeId),
     /// Abre a worktree no gerenciador de arquivos configurado.
     AbrirNoGerenciador,
+    /// Abre a fila de atenção.
+    Atencao,
+    /// Abre a revisão da worktree ativa.
+    Revisao,
+    /// Abre os checkpoints da worktree ativa.
+    Checkpoints,
+    /// Abre o broadcast (worktree ativa ou todos).
+    Broadcast(bool),
+    /// Abre um preset de agente.
+    AbrirAgente(&'static str),
     /// Item sem contexto: nunca executa.
     Nada,
 }
@@ -595,6 +627,35 @@ enum Overlay {
         /// Restringe a uma categoria (`Ctrl+Alt+K` abre só worktrees).
         categoria: Option<core_state::paleta::Categoria>,
     },
+    /// Fila de atenção (agentes/superfícies esperando o usuário).
+    Atencao {
+        /// Item selecionado.
+        selecao: usize,
+    },
+    /// Revisão da worktree ativa (diff/stage/commit).
+    Revisao,
+    /// Checkpoints da worktree selecionada.
+    Checkpoints {
+        /// Checkpoints lidos do git.
+        itens: Vec<git_repo::Checkpoint>,
+        /// Item selecionado.
+        selecao: usize,
+        /// Erro da última leitura/ação.
+        erro: Option<String>,
+    },
+    /// Broadcast para agentes vivos.
+    Broadcast {
+        /// Todos os projetos ou só a worktree ativa.
+        todos: bool,
+        /// Texto digitado.
+        texto: String,
+        /// Etapa atual.
+        etapa: EtapaBroadcast,
+        /// Alvos encontrados ao abrir.
+        alvos: Vec<fluxo::AlvoBroadcast>,
+        /// Relatório por alvo após o envio.
+        relatorio: Vec<ResultadoBroadcast>,
+    },
     /// Galeria do kit de componentes (demo `ARAPUA_UI_DEMO_OVERLAY=kit`).
     Kit,
     /// Tela de Configurações, no lugar do workspace.
@@ -642,6 +703,37 @@ enum Dialog {
         acao: control::Acao,
         /// Explicação curta para o diálogo.
         resumo: String,
+    },
+    /// Confirmação de descartar as alterações de um arquivo na revisão.
+    DescartarAlteracao {
+        /// Diretório da worktree.
+        caminho: PathBuf,
+        /// Caminho relativo do arquivo.
+        arquivo: String,
+        /// Código `XY` do status.
+        estado: String,
+    },
+    /// Confirmação de restaurar um checkpoint (mexe no índice e na árvore de trabalho).
+    RestaurarCheckpoint {
+        /// Worktree dona.
+        worktree: WorktreeId,
+        /// Diretório da worktree.
+        caminho: PathBuf,
+        /// Namespace das refs de checkpoint.
+        escopo: String,
+        /// Id do checkpoint.
+        checkpoint: String,
+    },
+    /// Confirmação de descartar a ref de um checkpoint.
+    DescartarCheckpoint {
+        /// Worktree dona.
+        worktree: WorktreeId,
+        /// Diretório da worktree.
+        caminho: PathBuf,
+        /// Namespace das refs de checkpoint.
+        escopo: String,
+        /// Id do checkpoint.
+        checkpoint: String,
     },
     /// Nome da branch da worktree nova, prompt opcional e base escolhida.
     NewWorktree {
@@ -700,21 +792,34 @@ struct PromptPendente {
     quando: Instant,
 }
 
-/// Presets de agente que existem no `PATH` desta máquina, na ordem de preferência.
+/// Presets de agente que existem nesta máquina, na ordem de preferência.
 fn presets_de_agente() -> Vec<&'static str> {
-    presets_em(std::env::var_os("PATH").as_deref())
+    let path = std::env::var_os("PATH").map(|p| p.to_os_string());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    presets_em(path.as_deref(), home.as_deref())
 }
 
-/// Presets presentes em uma variável `PATH` (testável sem tocar no ambiente).
-fn presets_em(path: Option<&std::ffi::OsStr>) -> Vec<&'static str> {
-    let Some(path) = path else {
-        return Vec::new();
-    };
-    let diretorios: Vec<PathBuf> = std::env::split_paths(path).collect();
-    ["claude", "codex", "opencode", "pi"]
+/// Presets presentes no `PATH` ou nos diretórios próprios do agente (testável sem o ambiente).
+fn presets_em(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Vec<&'static str> {
+    let diretorios: Vec<PathBuf> = path
+        .map(std::env::split_paths)
         .into_iter()
-        .filter(|binario| diretorios.iter().any(|dir| dir.join(binario).is_file()))
-        .collect()
+        .flatten()
+        .collect();
+    [
+        ("claude", ".claude/local/claude"),
+        ("codex", ".codex/bin/codex"),
+        ("opencode", ".opencode/bin/opencode"),
+        ("pi", ".pi/agent/bin/pi"),
+        ("amp", ".amp/bin/amp"),
+    ]
+    .into_iter()
+    .filter(|(binario, proprio)| {
+        diretorios.iter().any(|dir| dir.join(binario).is_file())
+            || home.is_some_and(|home| home.join(proprio).is_file())
+    })
+    .map(|(binario, _)| binario)
+    .collect()
 }
 
 /// Trabalho de I/O que saiu da thread de UI porque pode demorar (git em worktree grande, branches
@@ -916,6 +1021,14 @@ impl Root {
             focus: cx.focus_handle(),
             overlay: None,
             busca: None,
+            revisao: None,
+            revisao_lista_rx: None,
+            revisao_diff_rx: None,
+            revisao_acao_rx: None,
+            auto_arquivo_due: None,
+            auto_arquivo_rx: None,
+            auto_prune_sugeridos: std::collections::HashSet::new(),
+            tray: None,
             ultima_notificacao_id: 0,
             fallback_check: None,
             tarefa_pendente: None,
@@ -1021,6 +1134,7 @@ impl Root {
         };
 
         crate::log_info!("arapua {VERSION} iniciado");
+        root.atualizar_tray(cx);
 
         // Controle externo: o CLI e os deeplinks falam por este socket (`05` §7).
         match control::Servidor::iniciar() {
@@ -1279,6 +1393,10 @@ impl Root {
                 root.carregar_resumo();
             }
             Ok("notificacoes") => root.inspector = Some(Painel::Notificacoes),
+            Ok("atencao") => root.abrir_atencao(cx),
+            Ok("revisao") => root.abrir_revisao(cx),
+            Ok("checkpoints") => root.abrir_checkpoints(cx),
+            Ok("broadcast") => root.abrir_broadcast(false, cx),
             Ok("comandos") => {
                 if root.state.scripts.is_empty() {
                     root.abrir_novo_script(cx);
@@ -1346,6 +1464,9 @@ impl Root {
                         root.varrer_agentes(cx);
                         root.receber_contas_gh(cx);
                         root.atender_trabalhos(cx);
+                        root.atender_revisao(cx);
+                        root.atender_auto_arquivo(cx);
+                        root.atender_tray(cx);
                         if !root.restauracao_concluida
                             && !root.trabalhos.iter().any(|trabalho| {
                                 matches!(trabalho, Trabalho::CarregarWorktrees { .. })
@@ -2140,5 +2261,29 @@ mod tests {
         );
 
         assert!(escolhidas.is_empty(), "nunca vista conta como vista agora");
+    }
+}
+
+#[cfg(test)]
+mod fase9_presets_tests {
+    use super::*;
+
+    #[test]
+    fn presets_acham_path_e_diretorio_proprio_e_incluem_amp() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path_dir = dir.path().join("bin");
+        std::fs::create_dir_all(&path_dir).expect("bin");
+        std::fs::write(path_dir.join("claude"), "").expect("claude");
+        std::fs::write(path_dir.join("amp"), "").expect("amp");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join(".opencode/bin")).expect("opencode");
+        std::fs::write(home.join(".opencode/bin/opencode"), "").expect("bin");
+
+        let path = std::ffi::OsString::from(path_dir.as_os_str());
+        let encontrados = presets_em(Some(&path), Some(&home));
+        assert!(encontrados.contains(&"claude"));
+        assert!(encontrados.contains(&"amp"));
+        assert!(encontrados.contains(&"opencode"));
+        assert!(!encontrados.contains(&"codex"));
     }
 }

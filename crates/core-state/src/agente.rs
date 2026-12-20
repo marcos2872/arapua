@@ -553,6 +553,7 @@ fn agente_do_processo(processo: &str) -> Option<&'static str> {
         "codex" | "codex-cli" => Some("codex"),
         "opencode" | "open-code" => Some("opencode"),
         "pi" | "pi-coding-agent" => Some("pi"),
+        "amp" => Some("amp"),
         _ => None,
     }
 }
@@ -565,6 +566,7 @@ fn agente_do_texto(texto: &str) -> Option<&'static str> {
         ("codex", &["codex"][..]),
         ("opencode", &["opencode", "open-code"][..]),
         ("pi", &["pi-coding-agent", "pi"][..]),
+        ("amp", &["amp"][..]),
     ] {
         for alias in aliases {
             let mut inicio = 0;

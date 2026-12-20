@@ -10,11 +10,11 @@
 use gpui::{App, KeyBinding, Keystroke};
 
 use crate::actions::{
-    CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
-    JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings, Palette,
-    PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, PreviousWorktree, ShrinkHeight,
-    ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode, TogglePaneZoom, ToggleSidebar, ZoomIn,
-    ZoomOut,
+    Attention, CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit,
+    InspectorNotifications, JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree,
+    OpenSettings, Palette, PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab,
+    PreviousWorktree, Review, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode,
+    TogglePaneZoom, ToggleSidebar, ZoomIn, ZoomOut,
 };
 
 /// Identificador do contexto de teclado da janela principal.
@@ -77,11 +77,15 @@ pub enum Shortcut {
     TogglePaneZoom,
     /// Esconde a moldura da área de trabalho (sidebar, abas e status).
     ToggleFocusMode,
+    /// Fila única de agentes/superfícies esperando você.
+    Attention,
+    /// Revisão da worktree ativa (diff, stage, commit).
+    Review,
 }
 
 impl Shortcut {
     /// Todos os atalhos, na ordem da tela de Configurações.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::NewTab,
         Self::CloseTab,
         Self::SplitRight,
@@ -109,6 +113,8 @@ impl Shortcut {
         Self::InspectorGit,
         Self::TogglePaneZoom,
         Self::ToggleFocusMode,
+        Self::Attention,
+        Self::Review,
     ];
 
     /// Nome estável no arquivo de configuração (`shortcut.<nome>`).
@@ -142,6 +148,8 @@ impl Shortcut {
             Self::InspectorGit => "inspector_git",
             Self::TogglePaneZoom => "toggle_pane_zoom",
             Self::ToggleFocusMode => "toggle_focus_mode",
+            Self::Attention => "attention",
+            Self::Review => "review",
         }
     }
 
@@ -176,6 +184,8 @@ impl Shortcut {
             Self::InspectorGit => "inspetor de git",
             Self::TogglePaneZoom => "maximizar painel",
             Self::ToggleFocusMode => "modo foco",
+            Self::Attention => "atenção",
+            Self::Review => "revisão",
         }
     }
 
@@ -216,6 +226,8 @@ impl Shortcut {
             Self::InspectorGit => "ctrl-alt-g",
             Self::TogglePaneZoom => "ctrl-alt-z",
             Self::ToggleFocusMode => "ctrl-alt-f",
+            Self::Attention => "ctrl-alt-a",
+            Self::Review => "ctrl-alt-e",
         }
     }
 
@@ -258,6 +270,8 @@ impl Shortcut {
             Self::InspectorGit => KeyBinding::new(chord, InspectorGit, context),
             Self::TogglePaneZoom => KeyBinding::new(chord, TogglePaneZoom, context),
             Self::ToggleFocusMode => KeyBinding::new(chord, ToggleFocusMode, context),
+            Self::Attention => KeyBinding::new(chord, Attention, context),
+            Self::Review => KeyBinding::new(chord, Review, context),
         }
     }
 }

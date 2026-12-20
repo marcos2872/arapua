@@ -7,6 +7,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// Erro de leitura do git.
@@ -857,5 +858,609 @@ mod tests {
         assert_eq!(list[1].branch.as_deref(), Some("main"));
         assert!(list[0].is_main);
         assert!(!list[1].is_main);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Revisão (diff/stage/commit), checkpoints e atividade para a Fase 9.
+// ---------------------------------------------------------------------------
+
+/// Um arquivo alterado no working tree/índice, já classificado para a tela de revisão.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alteracao {
+    /// Caminho relativo à raiz da worktree.
+    pub caminho: String,
+    /// Código `XY` do `git status --porcelain=v1` (ex.: ` M`, `M `, `??`).
+    pub estado: String,
+    /// Tem mudança no índice (staged).
+    pub staged: bool,
+    /// Tem mudança na árvore de trabalho.
+    pub unstaged: bool,
+    /// Arquivo não rastreado.
+    pub nao_rastreado: bool,
+}
+
+impl Alteracao {
+    /// Rótulo curto em pt-BR para a lista.
+    #[must_use]
+    pub fn rotulo(&self) -> &'static str {
+        if self.nao_rastreado || self.estado.starts_with('?') {
+            "novo"
+        } else if self.estado.starts_with('A') {
+            "adicionado"
+        } else if self.estado.starts_with('D') || self.estado.ends_with('D') {
+            "apagado"
+        } else if self.estado.starts_with('R') || self.estado.starts_with('C') {
+            "renomeado"
+        } else if self.staged && self.unstaged {
+            "parcial"
+        } else if self.staged {
+            "staged"
+        } else {
+            "modificado"
+        }
+    }
+}
+
+/// Lista os arquivos alterados de uma worktree (working tree + staged + não rastreados).
+///
+/// `--no-renames` evita o par `R`/`D` com dois campos NUL e mantém o parser simples; o diff por
+/// arquivo continua correto.
+pub fn alteracoes(path: &Path) -> Result<Vec<Alteracao>, Error> {
+    if classify(path) != Kind::Git {
+        return Ok(Vec::new());
+    }
+
+    let saida = git(
+        path,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+        ],
+    )?;
+
+    Ok(parse_alteracoes(&saida))
+}
+
+fn parse_alteracoes(saida: &str) -> Vec<Alteracao> {
+    let mut lista = Vec::new();
+
+    for registro in saida.split('\0').filter(|registro| registro.len() >= 3) {
+        let bytes = registro.as_bytes();
+        if bytes[2] != b' ' {
+            continue;
+        }
+        let x = bytes[0] as char;
+        let y = bytes[1] as char;
+        let caminho = registro[3..].to_owned();
+        if caminho.is_empty() {
+            continue;
+        }
+        let nao_rastreado = x == '?' && y == '?';
+        lista.push(Alteracao {
+            caminho,
+            estado: format!("{x}{y}"),
+            staged: if nao_rastreado { false } else { x != ' ' },
+            unstaged: if nao_rastreado { false } else { y != ' ' },
+            nao_rastreado,
+        });
+    }
+
+    lista
+}
+
+/// Diff de um arquivo, separando o índice (staged) da árvore de trabalho; para arquivo não
+/// rastreado mostra o conteúdo como linhas adicionadas (limitado a 400 linhas).
+pub fn diff_do_arquivo(path: &Path, arquivo: &str) -> Result<String, Error> {
+    let staged = git(
+        path,
+        &[
+            "diff",
+            "--cached",
+            "--no-color",
+            "--no-ext-diff",
+            "--",
+            arquivo,
+        ],
+    )?;
+    let trabalho = git(
+        path,
+        &["diff", "--no-color", "--no-ext-diff", "--", arquivo],
+    )?;
+
+    let mut saida = String::new();
+    if !staged.trim().is_empty() {
+        saida.push_str("── staged ──\n");
+        saida.push_str(staged.trim_end());
+        saida.push('\n');
+    }
+    if !trabalho.trim().is_empty() {
+        saida.push_str("── árvore de trabalho ──\n");
+        saida.push_str(trabalho.trim_end());
+        saida.push('\n');
+    }
+
+    if saida.is_empty() && caminho_seguro(arquivo) {
+        let caminho = path.join(arquivo);
+        if caminho.is_file()
+            && let Ok(conteudo) = std::fs::read_to_string(&caminho)
+        {
+            saida.push_str("── não rastreado ──\n");
+            for linha in conteudo.lines().take(400) {
+                saida.push('+');
+                saida.push_str(linha);
+                saida.push('\n');
+            }
+            if conteudo.lines().count() > 400 {
+                saida.push_str("… (conteúdo cortado em 400 linhas)\n");
+            }
+        }
+    }
+
+    if saida.is_empty() {
+        saida.push_str("sem diferenças");
+    }
+    Ok(saida)
+}
+
+/// Caminho relativo sem `..`, absoluto nem componente especial.
+fn caminho_seguro(relativo: &str) -> bool {
+    let caminho = Path::new(relativo);
+    !caminho.is_absolute()
+        && caminho
+            .components()
+            .all(|componente| matches!(componente, std::path::Component::Normal(_)))
+}
+
+/// Prepara (`git add`) um arquivo.
+pub fn preparar_arquivo(path: &Path, arquivo: &str) -> Result<(), Error> {
+    git(path, &["add", "--", arquivo]).map(|_| ())
+}
+
+/// Tira um arquivo do índice (`git reset HEAD --`), preservando a árvore de trabalho.
+pub fn despreparar_arquivo(path: &Path, arquivo: &str) -> Result<(), Error> {
+    git(path, &["reset", "-q", "HEAD", "--", arquivo]).map(|_| ())
+}
+
+/// Descarta as alterações de um arquivo, voltando-o ao `HEAD`; para não rastreado/adicionado
+/// novo, tira do índice e apaga o arquivo do disco.
+pub fn descartar_arquivo(path: &Path, arquivo: &str, estado: &str) -> Result<(), Error> {
+    if !caminho_seguro(arquivo) {
+        return Err(Error::Git {
+            code: None,
+            message: format!("caminho inválido: {arquivo}"),
+        });
+    }
+
+    if estado.starts_with("??") || estado.starts_with('A') {
+        let _ = git(path, &["rm", "-f", "--cached", "--", arquivo]);
+        let alvo = path.join(arquivo);
+        let resultado = if alvo.is_dir() {
+            std::fs::remove_dir_all(&alvo)
+        } else {
+            std::fs::remove_file(&alvo)
+        };
+        match resultado {
+            Ok(()) => {}
+            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {}
+            Err(erro) => return Err(Error::Io(erro)),
+        }
+        return Ok(());
+    }
+
+    git(
+        path,
+        &[
+            "restore",
+            "--staged",
+            "--worktree",
+            "--source=HEAD",
+            "--",
+            arquivo,
+        ],
+    )
+    .map(|_| ())
+}
+
+/// Faz commit com a mensagem dada (o índice já preparado).
+pub fn commit(path: &Path, mensagem: &str) -> Result<(), Error> {
+    if mensagem.trim().is_empty() {
+        return Err(Error::Git {
+            code: None,
+            message: "mensagem de commit vazia".to_owned(),
+        });
+    }
+    git(path, &["commit", "-q", "-m", mensagem]).map(|_| ())
+}
+
+/// Identificador estável de namespace de checkpoint para uma worktree (FNV-1a de 64 bits).
+#[must_use]
+pub fn namespace_checkpoint(path: &Path) -> String {
+    let texto = path.to_string_lossy();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in texto.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Um checkpoint de worktree guardado numa ref oculta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkpoint {
+    /// Id curto dentro do namespace da worktree.
+    pub id: String,
+    /// Hash do commit de snapshot.
+    pub commit: String,
+    /// Quando foi criado (segundos Unix), quando o git souber.
+    pub quando_unix: Option<i64>,
+}
+
+fn ref_de_checkpoint(escopo: &str, id: &str) -> String {
+    format!("refs/arapua/checkpoints/{escopo}/{id}")
+}
+
+/// Roda o git com variáveis de ambiente extras (usado no índice temporário do checkpoint).
+fn git_com_env(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<String, Error> {
+    let mut comando = Command::new("git");
+    comando.arg("-C").arg(cwd).args(args);
+    for (chave, valor) in envs {
+        comando.env(chave, valor);
+    }
+    let output = comando.output().map_err(Error::Io)?;
+    if !output.status.success() {
+        return Err(Error::Git {
+            code: output.status.code(),
+            message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Salva um snapshot da árvore de trabalho (inclui não rastreados não ignorados) numa ref oculta,
+/// sem tocar no `HEAD` nem no índice real.
+pub fn salvar_checkpoint(path: &Path, escopo: &str) -> Result<Checkpoint, Error> {
+    let head = git(path, &["rev-parse", "--verify", "HEAD"])?
+        .trim()
+        .to_owned();
+    static SEQUENCIA: AtomicU64 = AtomicU64::new(0);
+    let agora_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let sequencia = SEQUENCIA.fetch_add(1, Ordering::Relaxed);
+    let temporario = std::env::temp_dir().join(format!(
+        "arapua-checkpoint-{}-{agora_ms}-{sequencia}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&temporario).map_err(Error::Io)?;
+    let indice = temporario.join("index");
+    let indice_str = indice.to_string_lossy().into_owned();
+    let envs = [("GIT_INDEX_FILE", indice_str.as_str())];
+
+    let resultado = (|| -> Result<String, Error> {
+        git_com_env(path, &["read-tree", "HEAD"], &envs)?;
+        git_com_env(path, &["add", "-A"], &envs)?;
+        let tree = git_com_env(path, &["write-tree"], &envs)?;
+        let commit = git(
+            path,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                &head,
+                "-m",
+                "checkpoint arapua",
+            ],
+        )?;
+        Ok(commit.trim().to_owned())
+    })();
+    let _ = std::fs::remove_dir_all(&temporario);
+    let commit = resultado?;
+
+    // Id único no namespace: timestamp em ms, com sufixo se a ref já existir.
+    let base = agora_ms.to_string();
+    let mut id = base.clone();
+    let mut sufixo = 0u32;
+    loop {
+        let refname = ref_de_checkpoint(escopo, &id);
+        let existe = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(&refname)
+            .output()
+            .map_err(Error::Io)?
+            .status
+            .success();
+        if !existe {
+            break;
+        }
+        sufixo += 1;
+        id = format!("{base}-{sufixo}");
+    }
+
+    git(
+        path,
+        &["update-ref", &ref_de_checkpoint(escopo, &id), &commit],
+    )?;
+    Ok(Checkpoint {
+        id,
+        commit,
+        quando_unix: Some((agora_ms / 1000) as i64),
+    })
+}
+
+/// Lista os checkpoints do namespace, do mais recente para o mais antigo.
+pub fn listar_checkpoints(path: &Path, escopo: &str) -> Result<Vec<Checkpoint>, Error> {
+    let prefixo = format!("refs/arapua/checkpoints/{escopo}/");
+    let formato = "--format=%(refname)%00%(objectname)%00%(creatordate:unix)";
+    let filtro = format!("{prefixo}*");
+    let saida = git(path, &["for-each-ref", formato, &filtro])?;
+    let mut lista = Vec::new();
+    for linha in saida.lines() {
+        let mut campos = linha.split('\0');
+        let Some(refname) = campos.next() else {
+            continue;
+        };
+        let Some(id) = refname.strip_prefix(&prefixo) else {
+            continue;
+        };
+        let commit = campos.next().unwrap_or_default().to_owned();
+        let quando_unix = campos.next().and_then(|v| v.parse::<i64>().ok());
+        lista.push(Checkpoint {
+            id: id.to_owned(),
+            commit,
+            quando_unix,
+        });
+    }
+    lista.reverse();
+    Ok(lista)
+}
+
+/// Restaura o índice e a árvore de trabalho ao snapshot do checkpoint, sem mexer no `HEAD`.
+///
+/// Arquivos não rastreados criados depois do snapshot não são apagados (o git não os conhece);
+/// o snapshot restaura o conteúdo dos arquivos que ele guardou.
+pub fn restaurar_checkpoint(path: &Path, escopo: &str, id: &str) -> Result<(), Error> {
+    let refname = ref_de_checkpoint(escopo, id);
+    let commit = git(path, &["rev-parse", "--verify", &refname])?;
+    git(path, &["read-tree", "--reset", "-u", commit.trim()]).map(|_| ())
+}
+
+/// Remove a ref do checkpoint (os objetos ficam para o gc do git).
+pub fn descartar_checkpoint(path: &Path, escopo: &str, id: &str) -> Result<(), Error> {
+    git(path, &["update-ref", "-d", &ref_de_checkpoint(escopo, id)]).map(|_| ())
+}
+
+/// Último commit da worktree em segundos Unix (`None` quando ainda não há commit).
+pub fn ultimo_commit_unix(path: &Path) -> Result<Option<i64>, Error> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["log", "-1", "--format=%ct"])
+        .output()
+        .map_err(Error::Io)?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().parse().ok())
+}
+
+/// Branch de referência para integração: `origin/HEAD`, senão `main`/`master` locais, senão a
+/// branch atual (numa worktree de feature a atual é a própria feature, por isso a ordem importa).
+fn base_de_integracao(path: &Path) -> Result<String, Error> {
+    if let Ok(saida) = git(
+        path,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) {
+        let branch = saida.trim().trim_start_matches("origin/").to_owned();
+        if !branch.is_empty() {
+            return Ok(branch);
+        }
+    }
+    for candidata in ["main", "master"] {
+        let refname = format!("refs/heads/{candidata}");
+        let existe = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["rev-parse", "--verify", "--quiet", &refname])
+            .output()
+            .map_err(Error::Io)?
+            .status
+            .success();
+        if existe {
+            return Ok(candidata.to_owned());
+        }
+    }
+    default_branch(path)
+}
+
+/// A branch já foi integrada na branch padrão do repositório?
+pub fn branch_integrada(path: &Path, branch: &str) -> Result<bool, Error> {
+    let base = base_de_integracao(path)?;
+    if base == branch || base.is_empty() {
+        return Ok(false);
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["merge-base", "--is-ancestor", branch, &base])
+        .output()
+        .map_err(Error::Io)?;
+    if output.status.success() {
+        return Ok(true);
+    }
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    Err(Error::Git {
+        code: output.status.code(),
+        message: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+    })
+}
+
+#[cfg(test)]
+mod fase9_tests {
+    use super::*;
+
+    fn rodar_git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "arapua")
+            .env("GIT_AUTHOR_EMAIL", "arapua@example.com")
+            .env("GIT_COMMITTER_NAME", "arapua")
+            .env("GIT_COMMITTER_EMAIL", "arapua@example.com")
+            .status()
+            .expect("git disponível");
+        assert!(status.success(), "git {args:?} falhou");
+    }
+
+    fn repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        rodar_git(dir.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.path().join("arquivo.txt"), "um\ndois\n").expect("arquivo");
+        rodar_git(dir.path(), &["add", "."]);
+        rodar_git(dir.path(), &["commit", "-q", "-m", "inicial"]);
+        dir
+    }
+
+    #[test]
+    fn alteracoes_e_diff_mostram_staged_arvore_e_nao_rastreado() {
+        let dir = repo();
+        std::fs::write(dir.path().join("arquivo.txt"), "um\nDOIS\n").expect("modifica");
+        std::fs::write(dir.path().join("novo.txt"), "novo\n").expect("novo");
+        rodar_git(dir.path(), &["add", "arquivo.txt"]);
+
+        let lista = alteracoes(dir.path()).expect("lê");
+        assert_eq!(lista.len(), 2);
+        let alterado = lista
+            .iter()
+            .find(|a| a.caminho == "arquivo.txt")
+            .expect("arquivo");
+        assert!(alterado.staged, "add staged");
+        let novo = lista
+            .iter()
+            .find(|a| a.caminho == "novo.txt")
+            .expect("novo");
+        assert!(novo.nao_rastreado);
+
+        let diff = diff_do_arquivo(dir.path(), "novo.txt").expect("diff");
+        assert!(diff.contains("não rastreado"));
+        assert!(diff.contains("+novo"));
+
+        rodar_git(dir.path(), &["reset", "-q", "HEAD", "--", "arquivo.txt"]);
+        let diff = diff_do_arquivo(dir.path(), "arquivo.txt").expect("diff");
+        assert!(diff.contains("árvore de trabalho"));
+        assert!(diff.contains("+DOIS"));
+    }
+
+    #[test]
+    fn preparar_despreparar_descartar_e_commit() {
+        let dir = repo();
+        std::fs::write(dir.path().join("arquivo.txt"), "mudou\n").expect("modifica");
+        preparar_arquivo(dir.path(), "arquivo.txt").expect("add");
+        assert!(
+            alteracoes(dir.path())
+                .expect("lê")
+                .iter()
+                .any(|a| a.caminho == "arquivo.txt" && a.staged)
+        );
+        despreparar_arquivo(dir.path(), "arquivo.txt").expect("reset");
+        assert!(
+            alteracoes(dir.path())
+                .expect("lê")
+                .iter()
+                .any(|a| a.caminho == "arquivo.txt" && a.unstaged)
+        );
+        descartar_arquivo(dir.path(), "arquivo.txt", " M").expect("descarta");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("arquivo.txt")).expect("lê"),
+            "um\ndois\n"
+        );
+
+        std::fs::write(dir.path().join("outro.txt"), "novo\n").expect("novo");
+        descartar_arquivo(dir.path(), "outro.txt", "??").expect("apaga novo");
+        assert!(!dir.path().join("outro.txt").exists());
+
+        std::fs::write(dir.path().join("arquivo.txt"), "tres\n").expect("modifica");
+        preparar_arquivo(dir.path(), "arquivo.txt").expect("add");
+        commit(dir.path(), "altera arquivo").expect("commit");
+        let assunto = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["log", "-1", "--format=%s"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+        assert_eq!(assunto, "altera arquivo");
+        assert!(commit(dir.path(), "  ").is_err());
+    }
+
+    #[test]
+    fn checkpoint_salva_restaura_lista_e_descarta_sem_mexer_no_head() {
+        let dir = repo();
+        let head_antes = super::git(dir.path(), &["rev-parse", "HEAD"]).expect("head");
+        std::fs::write(dir.path().join("arquivo.txt"), "snapshot\n").expect("modifica");
+        std::fs::write(dir.path().join("novo.txt"), "guardado\n").expect("novo");
+
+        let escopo = namespace_checkpoint(dir.path());
+        let cp = salvar_checkpoint(dir.path(), &escopo).expect("salva");
+        assert_eq!(
+            super::git(dir.path(), &["rev-parse", "HEAD"]).expect("head"),
+            head_antes
+        );
+        assert!(dir.path().join("novo.txt").exists());
+        // Índice real intacto: o arquivo modificado continua não staged.
+        assert!(
+            alteracoes(dir.path())
+                .expect("lê")
+                .iter()
+                .any(|a| a.caminho == "arquivo.txt" && a.unstaged && !a.staged)
+        );
+
+        std::fs::write(dir.path().join("arquivo.txt"), "depois\n").expect("modifica");
+        restaurar_checkpoint(dir.path(), &escopo, &cp.id).expect("restaura");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("arquivo.txt")).expect("lê"),
+            "snapshot\n"
+        );
+        assert_eq!(
+            super::git(dir.path(), &["rev-parse", "HEAD"]).expect("head"),
+            head_antes
+        );
+
+        let lista = listar_checkpoints(dir.path(), &escopo).expect("lista");
+        assert_eq!(lista.len(), 1);
+        assert_eq!(lista[0].id, cp.id);
+        descartar_checkpoint(dir.path(), &escopo, &cp.id).expect("descarta");
+        assert!(
+            listar_checkpoints(dir.path(), &escopo)
+                .expect("lista")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn atividade_e_branch_integrada() {
+        let dir = repo();
+        assert!(ultimo_commit_unix(dir.path()).expect("lê").is_some());
+
+        rodar_git(dir.path(), &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(dir.path().join("feature.txt"), "f\n").expect("feature");
+        rodar_git(dir.path(), &["add", "."]);
+        rodar_git(dir.path(), &["commit", "-q", "-m", "feature"]);
+        assert!(!branch_integrada(dir.path(), "feature").expect("consulta"));
+
+        rodar_git(dir.path(), &["checkout", "-q", "main"]);
+        rodar_git(
+            dir.path(),
+            &["merge", "-q", "--no-ff", "feature", "-m", "merge"],
+        );
+        assert!(branch_integrada(dir.path(), "feature").expect("consulta"));
     }
 }

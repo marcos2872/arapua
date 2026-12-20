@@ -127,6 +127,16 @@ pub enum SettingsAction {
     Retencao(usize),
     /// Liga/desliga a cópia de arquivos locais ignorados na worktree nova.
     CopiarArquivosLocais(bool),
+    /// Agente padrão para abrir (`""` = automático).
+    AgentePadrao(String),
+    /// Arquiva worktrees sem atividade há N dias (`0` = desligado).
+    AutoArquivoDias(u32),
+    /// Arquiva worktree cuja branch já foi integrada.
+    AutoArquivoIntegrada(bool),
+    /// Pede confirmação para apagar arquivadas sem atividade há N dias.
+    AutoPruneDias(u32),
+    /// Liga/desliga o tray StatusNotifierItem.
+    Tray(bool),
     /// Cria o `scripts.json` de exemplo.
     CriarScriptsExemplo,
     /// Abre o gerenciador dos scripts globais.
@@ -233,6 +243,18 @@ pub struct SettingsProps<'a> {
     pub capturing: Option<Shortcut>,
     /// Agentes e o estado de cada integração.
     pub agentes: &'a [AgentRow],
+    /// Presets de agente detectados no PATH/home.
+    pub presets_agente: &'a [&'static str],
+    /// Agente padrão configurado (`None` = automático).
+    pub default_agent: Option<&'a str>,
+    /// Dias para auto-arquivar (`0` = desligado).
+    pub auto_archive_days: u32,
+    /// Auto-arquivar branch integrada.
+    pub auto_archive_merged: bool,
+    /// Dias para pedir confirmação de apagar arquivadas (`0` = desligado).
+    pub auto_prune_days: u32,
+    /// Tray ligado.
+    pub tray_enabled: bool,
     /// Marca/ponto de agente (`03` §5.3).
     pub agent_presence_badges: bool,
     /// Coleta notificação in-app (`03` §6.2).
@@ -388,6 +410,98 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 "copiar arquivos locais",
                 locais.into_any_element(),
                 Some("leva .env, .envrc e configs ignoradas para a worktree nova".into()),
+            ));
+
+            let mut auto_arquivo = segmented("auto-arquivo-dias");
+            for dias in crate::settings::AUTO_ARQUIVO_OPCOES {
+                let on_action = on_action.clone();
+                auto_arquivo = auto_arquivo.child(choice(
+                    palette,
+                    format!("auto-arquivo-{dias}"),
+                    if dias == 0 {
+                        "desligado".to_owned()
+                    } else {
+                        format!("{dias} dias")
+                    },
+                    props.auto_archive_days == dias,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AutoArquivoDias(dias), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "auto-arquivo-dias",
+                "arquivar worktrees inativas",
+                auto_arquivo.into_any_element(),
+                Some("arquiva após N dias sem commit; o layout e as abas são preservados".into()),
+            ));
+
+            let mut auto_integrada = segmented("auto-arquivo-integrada");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                auto_integrada = auto_integrada.child(choice(
+                    palette,
+                    format!("auto-integrada-{texto}"),
+                    texto,
+                    props.auto_archive_merged == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AutoArquivoIntegrada(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "auto-arquivo-integrada",
+                "arquivar branch integrada",
+                auto_integrada.into_any_element(),
+                Some("arquiva quando a branch já é ancestral da branch padrão".into()),
+            ));
+
+            let mut auto_prune = segmented("auto-prune-dias");
+            for dias in crate::settings::AUTO_PRUNE_OPCOES {
+                let on_action = on_action.clone();
+                auto_prune = auto_prune.child(choice(
+                    palette,
+                    format!("auto-prune-{dias}"),
+                    if dias == 0 {
+                        "desligado".to_owned()
+                    } else {
+                        format!("{dias} dias")
+                    },
+                    props.auto_prune_days == dias,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AutoPruneDias(dias), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "auto-prune-dias",
+                "sugerir apagar arquivadas",
+                auto_prune.into_any_element(),
+                Some("pede confirmação para apagar worktrees arquivadas sem atividade; nunca apaga sozinho".into()),
+            ));
+
+            let mut tray = segmented("tray");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                tray = tray.child(choice(
+                    palette,
+                    format!("tray-{texto}"),
+                    texto,
+                    props.tray_enabled == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::Tray(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "tray",
+                "ícone na bandeja",
+                tray.into_any_element(),
+                Some("StatusNotifierItem opcional; some sem erro quando não há bandeja".into()),
             ));
 
             let minus = {
@@ -947,6 +1061,40 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     on_action(SettingsAction::RecarregarAgentes, window, cx)
                 }
             };
+
+            let mut padrao = segmented("agente-padrao");
+            padrao = padrao.child(choice(
+                palette,
+                "agente-padrao-automatico",
+                "automático",
+                props.default_agent.is_none(),
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgentePadrao(String::new()), window, cx)
+                    }
+                },
+            ));
+            for agente in props.presets_agente {
+                let on_action = on_action.clone();
+                let nome = (*agente).to_owned();
+                padrao = padrao.child(choice(
+                    palette,
+                    format!("agente-padrao-{agente}"),
+                    *agente,
+                    props.default_agent == Some(*agente),
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgentePadrao(nome.clone()), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "agente-padrao",
+                "agente padrão",
+                padrao.into_any_element(),
+                Some("usado ao abrir agente com prompt e como primeiro item da paleta".into()),
+            ));
 
             // Ciclo de vida do agente, não notificação: a retomada reabre a conversa depois de
             // reiniciar a máquina (`03` §5.2).
