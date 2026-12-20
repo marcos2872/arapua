@@ -511,6 +511,10 @@ impl Root {
             Dialog::NewWorktree {
                 repository,
                 name,
+                prompt,
+                campo,
+                agentes,
+                agente,
                 bases,
                 base,
                 erro,
@@ -522,9 +526,28 @@ impl Root {
                 // Enquanto cria, o cursor não pisca: o campo está bloqueado.
                 let message = if criando {
                     format!("branch: {name}")
-                } else {
+                } else if *campo == CampoNovaWorktree::Nome {
                     let (antes, depois) = texto::dividir(name, self.caret);
                     format!("branch: {antes}▏{depois}")
+                } else {
+                    format!("branch: {name}")
+                };
+                let prompt_linha = if criando {
+                    format!("prompt: {prompt}")
+                } else if *campo == CampoNovaWorktree::Prompt {
+                    let (antes, depois) = texto::dividir(prompt, self.caret);
+                    format!("prompt: {antes}▏{depois}")
+                } else if prompt.is_empty() {
+                    "prompt: (vazio · Tab para editar · abre o agente se preenchido)".to_owned()
+                } else {
+                    format!("prompt: {prompt}")
+                };
+                let agente_linha = match (campo, agentes.get(*agente)) {
+                    (CampoNovaWorktree::Agente, Some(nome)) => {
+                        format!("agente: ‹ {nome} › (↑↓ escolhe)")
+                    }
+                    (_, Some(nome)) => format!("agente: {nome} (Tab escolhe)"),
+                    _ => "agente: nenhum instalado no PATH".to_owned(),
                 };
                 let escolhida = bases.get(*base).map_or("HEAD", String::as_str);
 
@@ -537,6 +560,18 @@ impl Root {
                         .flex()
                         .flex_col()
                         .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(prompt_linha),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(agente_linha),
+                        )
                         .child(
                             div()
                                 .text_xs()
@@ -634,6 +669,9 @@ impl Root {
         let Some(Dialog::NewWorktree {
             repository,
             name,
+            prompt,
+            agentes,
+            agente,
             bases,
             base,
             ..
@@ -663,7 +701,15 @@ impl Root {
             *erro = None;
         }
 
-        self.create_worktree_named(repository, name, base, cx);
+        let tarefa = (!prompt.trim().is_empty())
+            .then(|| {
+                agentes
+                    .get(agente)
+                    .copied()
+                    .map(|agente| (agente, prompt.trim().to_owned()))
+            })
+            .flatten();
+        self.create_worktree_named(repository, name, base, tarefa, cx);
     }
 
     pub(super) fn confirm_remove_repository(&mut self, id: RepoId, cx: &mut Context<Self>) {
@@ -702,6 +748,7 @@ impl Root {
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
+        self.font_draft = self.settings.terminal_font.clone().unwrap_or_default();
         self.overlay = Some(Overlay::Settings {
             section: Section::default(),
             editing_path: false,
@@ -734,6 +781,10 @@ impl Root {
         if self.editing_manager {
             self.editing_manager = false;
             self.commit_manager();
+        }
+        if self.editing_font {
+            self.editing_font = false;
+            self.commit_font();
         }
         if editando_caminho {
             self.commit_default_path(cx);
@@ -892,6 +943,15 @@ impl Root {
                     crate::ui::settings::ChaveDeAgente::Retomada => {
                         self.settings.resume_sessions = !self.settings.resume_sessions;
                     }
+                    crate::ui::settings::ChaveDeAgente::Sistema => {
+                        self.settings.system_notifications = !self.settings.system_notifications;
+                    }
+                    crate::ui::settings::ChaveDeAgente::Som => {
+                        self.settings.notification_sound = !self.settings.notification_sound;
+                    }
+                    crate::ui::settings::ChaveDeAgente::NaoPerturbe => {
+                        self.settings.do_not_disturb = !self.settings.do_not_disturb;
+                    }
                 }
                 self.save_settings();
                 cx.notify();
@@ -901,6 +961,11 @@ impl Root {
                 self.state
                     .notificacoes
                     .definir_limite((limite > 0).then_some(limite));
+                self.save_settings();
+                cx.notify();
+            }
+            SettingsAction::CopiarArquivosLocais(ligado) => {
+                self.settings.copy_local_files = ligado;
                 self.save_settings();
                 cx.notify();
             }
@@ -1007,6 +1072,20 @@ impl Root {
                 }
                 cx.notify();
             }
+            SettingsAction::FocusFont => {
+                self.font_draft = self.settings.terminal_font.clone().unwrap_or_default();
+                self.editing_font = true;
+                self.caret = usize::MAX;
+                cx.notify();
+            }
+            SettingsAction::FontPadrao => {
+                self.settings.terminal_font = None;
+                self.font_draft.clear();
+                self.editing_font = false;
+                self.cell_font_family = None;
+                self.save_settings();
+                cx.notify();
+            }
             SettingsAction::ShowFps(show) => {
                 self.settings.show_fps = show;
                 self.save_settings();
@@ -1088,6 +1167,8 @@ impl Root {
                 editing_path: editing,
                 file_manager: &self.manager_draft,
                 editing_manager: self.editing_manager,
+                font_family: &self.font_draft,
+                editing_font: self.editing_font,
                 cursor: self.blink_on,
                 caret: self.caret,
                 show_fps: self.settings.show_fps,
@@ -1105,6 +1186,10 @@ impl Root {
                 rich_agent_notifications: self.settings.rich_agent_notifications,
                 resume_sessions: self.settings.resume_sessions,
                 notification_retention: self.settings.notification_retention,
+                system_notifications: self.settings.system_notifications,
+                notification_sound: self.settings.notification_sound,
+                do_not_disturb: self.settings.do_not_disturb,
+                copy_local_files: self.settings.copy_local_files,
                 scripts: &self.scripts_globais_da_tela(),
                 scripts_globais_path: persistence::scripts::caminho_global().map_or_else(
                     || "sem diretório de configuração".to_owned(),
@@ -1123,6 +1208,14 @@ impl Root {
     pub(super) fn commit_manager(&mut self) {
         let comando = self.manager_draft.trim().to_owned();
         self.settings.file_manager = (!comando.is_empty()).then_some(comando);
+        self.save_settings();
+    }
+
+    /// Grava a família de fonte do terminal digitada (vazio = padrão do tema).
+    pub(super) fn commit_font(&mut self) {
+        let fonte = self.font_draft.trim().to_owned();
+        self.settings.terminal_font = (!fonte.is_empty()).then_some(fonte);
+        self.cell_font_family = None;
         self.save_settings();
     }
 
@@ -1227,6 +1320,7 @@ impl Root {
         repository: RepoId,
         branch: String,
         base: String,
+        tarefa: Option<(&'static str, String)>,
         cx: &mut Context<Self>,
     ) {
         let Some(repo) = self
@@ -1240,6 +1334,13 @@ impl Root {
 
         let directory = branch.replace('/', "-");
         let path = worktrees_base_directory().join(&repo.name).join(directory);
+        if let Some((agente, prompt)) = tarefa {
+            self.tarefa_pendente = Some(TarefaPendente {
+                path: path.clone(),
+                agente,
+                prompt,
+            });
+        }
         // O `setup` (e o prazo da worktree) só começa quando o git termina: o trabalho é assíncrono.
         self.dispatch(
             Event::CreateWorktree {
@@ -1258,7 +1359,7 @@ impl Root {
 
         // Com inspetor sobreposto a sidebar não cabe: escondê-la devolve largura ao terminal
         // sem mudar a preferência do usuário (ela volta quando o painel fecha).
-        let largura_sidebar = if self.sidebar_visible {
+        let largura_sidebar = if self.sidebar_visible && !self.focus_mode {
             self.sidebar_width + theme::DIVIDER
         } else {
             0.0
@@ -1267,7 +1368,7 @@ impl Root {
         let inspetor_sobreposto = self.inspector.is_some()
             && largura_workspace
                 < theme::WORKSPACE_MIN_WIDTH + self.inspector_width + theme::DIVIDER;
-        let sidebar_visivel = self.sidebar_visible && !inspetor_sobreposto;
+        let sidebar_visivel = self.sidebar_visible && !inspetor_sobreposto && !self.focus_mode;
 
         if sidebar_visivel {
             let sidebar: AnyElement = if let Some(view) = self.sidebar_view.clone() {
@@ -1303,7 +1404,7 @@ impl Root {
         };
         row = row.child(workspace);
 
-        if self.inspector.is_some() {
+        if self.inspector.is_some() && !self.focus_mode {
             let inspetor: AnyElement = if let Some(view) = self.inspector_view.clone() {
                 AnyView::from(view)
                     .cached(crate::ui::inspector::estilo(&palette, self.inspector_width))
@@ -1386,8 +1487,17 @@ impl Root {
         let dicas = DicasDoPainel::novas(&self.settings.shortcuts);
         let mut raiz = div();
         *raiz.style() = estilo_workspace_interno();
-        raiz.child(self.layout_element(&layout, &dicas, cx))
-            .into_any_element()
+        if let Some(pane) = self
+            .pane_zoom
+            .and_then(|pane| self.state.layout.pane(pane))
+            .cloned()
+        {
+            let zoom = Layout::Pane(pane);
+            raiz.child(self.layout_element(&zoom, &dicas, cx))
+        } else {
+            raiz.child(self.layout_element(&layout, &dicas, cx))
+        }
+        .into_any_element()
     }
 
     /// Desenha o conteúdo do inspetor (notificações ou resumo do git) com os dados de agora.
@@ -2121,16 +2231,17 @@ impl Root {
             rgb(palette.border)
         };
 
-        div()
+        let mut quadro = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
             .min_h(px(0.0))
             .border_1()
-            .border_color(border)
-            .child(tab_strip(&palette, tabs, actions))
-            .child(self.pane_content(pane, cx))
-            .into_any_element()
+            .border_color(border);
+        if !self.focus_mode {
+            quadro = quadro.child(tab_strip(&palette, tabs, actions));
+        }
+        quadro.child(self.pane_content(pane, cx)).into_any_element()
     }
 }

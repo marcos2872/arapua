@@ -216,6 +216,130 @@ pub fn create_worktree(root: &Path, path: &Path, branch: &str, base: &str) -> Re
     Ok(())
 }
 
+/// Padrões padrão de arquivos locais ignorados que acompanham a worktree nova.
+const PADROES_LOCAIS: [&str; 5] = [
+    ".env",
+    ".env.*",
+    ".envrc",
+    ".claude/settings.local.json",
+    ".codex/config.toml",
+];
+
+/// Padrões de arquivos locais do repositório: os padrões padrão + `.arapua/arapuaignore`.
+#[must_use]
+pub fn padroes_locais(root: &Path) -> Vec<String> {
+    let mut padroes: Vec<String> = PADROES_LOCAIS.iter().map(|p| (*p).to_owned()).collect();
+    if let Ok(texto) = std::fs::read_to_string(root.join(".arapua").join("arapuaignore")) {
+        for linha in texto.lines() {
+            let linha = linha.trim();
+            if !linha.is_empty() && !linha.starts_with('#') {
+                padroes.push(linha.to_owned());
+            }
+        }
+    }
+    padroes
+}
+
+/// Copia do checkout principal para a worktree nova os arquivos locais **ignorados pelo git**
+/// que casam com os padrões (`.env`, `.envrc`, configs locais). Arquivos não rastreados e não
+/// ignorados nunca entram; arquivo que já existe no destino não é sobrescrito.
+///
+/// # Erros
+/// Falha do git ao listar os ignorados.
+pub fn copiar_arquivos_locais(
+    root: &Path,
+    destino: &Path,
+    padroes: &[String],
+) -> Result<usize, Error> {
+    let saida = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
+    let mut copiados = 0;
+
+    for relativo in saida.split('\0').filter(|caminho| !caminho.is_empty()) {
+        let relativo = Path::new(relativo);
+        if relativo.is_absolute()
+            || relativo
+                .components()
+                .any(|componente| !matches!(componente, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        if !padroes
+            .iter()
+            .any(|padrao| combina_arquivo(padrao, relativo))
+        {
+            continue;
+        }
+
+        let origem = root.join(relativo);
+        let alvo = destino.join(relativo);
+        if !origem.is_file() || alvo.exists() {
+            continue;
+        }
+        if let Some(pai) = alvo.parent() {
+            std::fs::create_dir_all(pai).map_err(Error::Io)?;
+        }
+        std::fs::copy(&origem, &alvo).map_err(Error::Io)?;
+        copiados += 1;
+    }
+
+    Ok(copiados)
+}
+
+/// Padrão de arquivo local: sem `/` casa com o nome em qualquer pasta; com `/` casa com o
+/// caminho relativo. Suporta `*` e `?`.
+fn combina_arquivo(padrao: &str, relativo: &Path) -> bool {
+    let padrao = padrao.trim_start_matches("./");
+    let candidato = if padrao.contains('/') {
+        relativo.to_string_lossy().into_owned()
+    } else {
+        relativo
+            .file_name()
+            .map_or_else(String::new, |nome| nome.to_string_lossy().into_owned())
+    };
+    if padrao.contains('/') && !candidato.contains('/') {
+        return false;
+    }
+    casa_wildcard(padrao, &candidato)
+}
+
+/// Casa com `*` (qualquer sequência) e `?` (um caractere), sem dependência de glob.
+fn casa_wildcard(padrao: &str, texto: &str) -> bool {
+    let (padrao, texto) = (padrao.as_bytes(), texto.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    let (mut estrela, mut ultimo) = (None, 0);
+
+    while j < texto.len() {
+        if i < padrao.len() && (padrao[i] == b'?' || padrao[i] == texto[j]) {
+            i += 1;
+            j += 1;
+        } else if i < padrao.len() && padrao[i] == b'*' {
+            estrela = Some(i);
+            ultimo = j;
+            i += 1;
+        } else if let Some(pos) = estrela {
+            i = pos + 1;
+            ultimo += 1;
+            j = ultimo;
+        } else {
+            return false;
+        }
+    }
+
+    while i < padrao.len() && padrao[i] == b'*' {
+        i += 1;
+    }
+    i == padrao.len()
+}
+
 /// Remove a worktree do disco e, se pedido, a branch local.
 pub fn remove_worktree(root: &Path, path: &Path, branch: Option<&str>) -> Result<(), Error> {
     git(
@@ -651,6 +775,56 @@ mod tests {
         let alvo = dir.path().join("do-remoto");
         create_worktree(dir.path(), &alvo, "do-remoto", &nomes[1]).expect("worktree da remota");
         assert!(alvo.exists());
+    }
+
+    #[test]
+    fn wildcard_de_arquivo_local_casa_nome_e_caminho() {
+        assert!(casa_wildcard(".env.*", ".env.local"));
+        assert!(casa_wildcard(".env", ".env"));
+        assert!(!casa_wildcard(".env", ".env.local"));
+        assert!(casa_wildcard("a?c", "abc"));
+        let padrao = ".claude/settings.local.json";
+        assert!(combina_arquivo(
+            padrao,
+            Path::new(".claude/settings.local.json")
+        ));
+        assert!(!combina_arquivo(
+            padrao,
+            Path::new("outro/settings.local.json")
+        ));
+    }
+
+    #[test]
+    fn worktree_nova_herda_so_arquivos_locais_ignorados() {
+        let dir = repo();
+        std::fs::write(
+            dir.path().join(".gitignore"),
+            ".env\nnode_modules/\nlocal.txt\n",
+        )
+        .expect("gitignore");
+        git(dir.path(), &["add", ".gitignore"]);
+        git(dir.path(), &["commit", "-q", "-m", "ignora"]);
+        std::fs::write(dir.path().join(".env"), "SEGREDO=1").expect("env");
+        std::fs::write(dir.path().join("local.txt"), "local").expect("local");
+        std::fs::create_dir_all(dir.path().join("node_modules")).expect("pasta");
+        std::fs::write(dir.path().join("node_modules/x.js"), "x").expect("mod");
+        std::fs::write(dir.path().join("nao-ignorado.txt"), "solto").expect("solto");
+        std::fs::create_dir_all(dir.path().join(".arapua")).expect("arapua");
+        std::fs::write(dir.path().join(".arapua/arapuaignore"), "local.txt\n").expect("ignore");
+
+        let alvo = dir.path().join("nova");
+        create_worktree(dir.path(), &alvo, "nova", "main").expect("worktree");
+        let padroes = padroes_locais(dir.path());
+        let copiados = copiar_arquivos_locais(dir.path(), &alvo, &padroes).expect("copiar");
+
+        assert_eq!(copiados, 2);
+        assert_eq!(
+            std::fs::read_to_string(alvo.join(".env")).expect("env"),
+            "SEGREDO=1"
+        );
+        assert!(alvo.join("local.txt").exists());
+        assert!(!alvo.join("node_modules/x.js").exists());
+        assert!(!alvo.join("nao-ignorado.txt").exists());
     }
 
     #[test]

@@ -13,7 +13,8 @@ use crate::actions::{
     CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
     JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings, Palette,
     PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, PreviousWorktree, ShrinkHeight,
-    ShrinkWidth, SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
+    ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode, TogglePaneZoom, ToggleSidebar, ZoomIn,
+    ZoomOut,
 };
 
 /// Identificador do contexto de teclado da janela principal.
@@ -72,11 +73,15 @@ pub enum Shortcut {
     InspectorNotifications,
     /// Abre o inspetor de git.
     InspectorGit,
+    /// Maximiza ou restaura o painel focado.
+    TogglePaneZoom,
+    /// Esconde a moldura da área de trabalho (sidebar, abas e status).
+    ToggleFocusMode,
 }
 
 impl Shortcut {
     /// Todos os atalhos, na ordem da tela de Configurações.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 27] = [
         Self::NewTab,
         Self::CloseTab,
         Self::SplitRight,
@@ -102,6 +107,8 @@ impl Shortcut {
         Self::ToggleSidebar,
         Self::InspectorNotifications,
         Self::InspectorGit,
+        Self::TogglePaneZoom,
+        Self::ToggleFocusMode,
     ];
 
     /// Nome estável no arquivo de configuração (`shortcut.<nome>`).
@@ -133,6 +140,8 @@ impl Shortcut {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::InspectorNotifications => "inspector_notifications",
             Self::InspectorGit => "inspector_git",
+            Self::TogglePaneZoom => "toggle_pane_zoom",
+            Self::ToggleFocusMode => "toggle_focus_mode",
         }
     }
 
@@ -165,6 +174,8 @@ impl Shortcut {
             Self::ToggleSidebar => "mostrar/ocultar sidebar",
             Self::InspectorNotifications => "inspetor de notificações",
             Self::InspectorGit => "inspetor de git",
+            Self::TogglePaneZoom => "maximizar painel",
+            Self::ToggleFocusMode => "modo foco",
         }
     }
 
@@ -203,6 +214,8 @@ impl Shortcut {
             Self::ToggleSidebar => "ctrl-alt-h",
             Self::InspectorNotifications => "ctrl-alt-n",
             Self::InspectorGit => "ctrl-alt-g",
+            Self::TogglePaneZoom => "ctrl-alt-z",
+            Self::ToggleFocusMode => "ctrl-alt-f",
         }
     }
 
@@ -243,6 +256,8 @@ impl Shortcut {
             Self::ToggleSidebar => KeyBinding::new(chord, ToggleSidebar, context),
             Self::InspectorNotifications => KeyBinding::new(chord, InspectorNotifications, context),
             Self::InspectorGit => KeyBinding::new(chord, InspectorGit, context),
+            Self::TogglePaneZoom => KeyBinding::new(chord, TogglePaneZoom, context),
+            Self::ToggleFocusMode => KeyBinding::new(chord, ToggleFocusMode, context),
         }
     }
 }

@@ -134,6 +134,27 @@ pub enum Acao {
         /// Seção pedida (nome do `03` §10.1).
         secao: Option<String>,
     },
+    /// Abre um repositório/pasta na sidebar.
+    AbrirRepositorio {
+        /// Caminho do repositório ou pasta.
+        caminho: PathBuf,
+    },
+    /// Tira um repositório da sidebar (não apaga do disco).
+    RemoverRepositorio {
+        /// Caminho do repositório.
+        caminho: PathBuf,
+    },
+    /// Cria uma worktree nova, com prompt opcional para um agente.
+    CriarWorktree {
+        /// Caminho da raiz do repositório (ou de uma worktree dele).
+        repositorio: PathBuf,
+        /// Nome da branch nova.
+        branch: String,
+        /// Ref base; `None` usa `HEAD`.
+        base: Option<String>,
+        /// Prompt inicial de um agente na primeira aba.
+        prompt: Option<String>,
+    },
     /// Presença de agente reportada de fora do terminal (agente client/server, como o OpenCode).
     ///
     /// O agente shared-daemon não tem o tty da aba nem o env da sessão: ele fala pelo socket, e o
@@ -153,6 +174,8 @@ pub enum Acao {
 /// Consulta de estado, sem efeito colateral.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Consulta {
+    /// Repositórios abertos (sidebar).
+    Repos,
     /// Repositórios e worktrees abertos.
     Worktrees,
     /// Abas da worktree (ou da ativa).
@@ -217,6 +240,19 @@ impl Status {
     }
 }
 
+/// Um repositório na resposta de consulta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoInfo {
+    /// Caminho percent-encoded (id público).
+    pub id: String,
+    /// Nome exibido.
+    pub name: String,
+    /// `git` ou `folder`.
+    pub kind: String,
+    /// Quantas worktrees ele tem.
+    pub worktrees: usize,
+}
+
 /// Uma worktree na resposta de consulta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeInfo {
@@ -262,6 +298,8 @@ pub enum Resposta {
         /// Id criado.
         id: Option<u64>,
     },
+    /// Repositórios abertos.
+    Repos(Vec<RepoInfo>),
     /// Worktrees abertas.
     Worktrees(Vec<WorktreeInfo>),
     /// Abas.
@@ -296,6 +334,17 @@ struct Requisicao {
 struct Params {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RepoWire {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    worktrees: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -337,6 +386,8 @@ struct RespostaWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    repos: Option<Vec<RepoWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     worktrees: Option<Vec<WorktreeWire>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tabs: Option<Vec<TabWire>>,
@@ -358,6 +409,7 @@ pub fn codificar_pedido(pedido: &Pedido) -> String {
             deeplink: None,
             query: Some(
                 match consulta {
+                    Consulta::Repos => "repos",
                     Consulta::Worktrees => "worktrees",
                     Consulta::Tabs { .. } => "tabs",
                     Consulta::Panes { .. } => "panes",
@@ -365,7 +417,7 @@ pub fn codificar_pedido(pedido: &Pedido) -> String {
                 .to_owned(),
             ),
             params: match consulta {
-                Consulta::Worktrees => None,
+                Consulta::Repos | Consulta::Worktrees => None,
                 Consulta::Tabs { worktree } | Consulta::Panes { worktree } => {
                     worktree.as_ref().map(|caminho| Params {
                         worktree: Some(deeplink::codificar_id(caminho)),
@@ -404,6 +456,7 @@ pub fn decodificar_pedido(linha: &str) -> Result<Pedido, Erro> {
                 .transpose()?;
 
             match consulta.as_str() {
+                "repos" => Ok(Pedido::Consulta(Consulta::Repos)),
                 "worktrees" => Ok(Pedido::Consulta(Consulta::Worktrees)),
                 "tabs" => Ok(Pedido::Consulta(Consulta::Tabs { worktree })),
                 "panes" => Ok(Pedido::Consulta(Consulta::Panes { worktree })),
@@ -428,6 +481,21 @@ pub fn codificar_resposta(resposta: &Resposta) -> String {
         Resposta::Erro(erro) => RespostaWire {
             ok: false,
             error: Some(erro.clone()),
+            ..RespostaWire::default()
+        },
+        Resposta::Repos(lista) => RespostaWire {
+            ok: true,
+            repos: Some(
+                lista
+                    .iter()
+                    .map(|info| RepoWire {
+                        id: info.id.clone(),
+                        name: info.name.clone(),
+                        kind: info.kind.clone(),
+                        worktrees: info.worktrees,
+                    })
+                    .collect(),
+            ),
             ..RespostaWire::default()
         },
         Resposta::Worktrees(lista) => RespostaWire {
@@ -486,6 +554,20 @@ pub fn decodificar_resposta(linha: &str) -> Result<Resposta, Erro> {
 
     if let Some(erro) = wire.error {
         return Ok(Resposta::Erro(erro));
+    }
+
+    if let Some(lista) = wire.repos {
+        return Ok(Resposta::Repos(
+            lista
+                .into_iter()
+                .map(|info| RepoInfo {
+                    id: info.id,
+                    name: info.name,
+                    kind: info.kind,
+                    worktrees: info.worktrees,
+                })
+                .collect(),
+        ));
     }
 
     if let Some(lista) = wire.worktrees {

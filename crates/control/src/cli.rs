@@ -36,6 +36,12 @@ uso: arapua <comando> [opções]
   pane focus (-p <painel> | -d next|prev|left|right|up|down)
   pane split [-p <painel>] [-d h|v] [-i <texto>]
   pane close [-p <painel>]
+  repo list                                    TSV: id, nome, tipo, worktrees
+  repo add|remove <caminho>
+  worktree list                                TSV: id, branch, status, ativa
+  worktree new <repo> --branch <nome> [--base <ref>] [--prompt <texto>]
+  worktree select|archive|unarchive|pin|unpin|delete <caminho>
+  settings [geral|terminal|atalhos|agentes|scripts|dev]
 
 globais: --timeout <s> (0 = infinito, padrão 180), --socket <caminho>
 sem alvo, o comando usa o contexto da sessão (ARAPUA_TAB_ID / ARAPUA_WORKTREE_ID)";
@@ -57,7 +63,8 @@ pub enum Saida {
 pub fn e_comando(argv: &[String]) -> bool {
     match argv.first().map(String::as_str) {
         Some(
-            "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "help" | "-h" | "--help",
+            "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "repo" | "worktree"
+            | "settings" | "help" | "-h" | "--help",
         ) => true,
         // Qualquer flag é do CLI: sem isso, `arapua --versao` abriria uma janela por engano.
         Some(flag) if flag.starts_with('-') => true,
@@ -131,6 +138,10 @@ struct Opcoes {
     focused: bool,
     background: bool,
     worktree: Option<String>,
+    branch: Option<String>,
+    base: Option<String>,
+    prompt: Option<String>,
+    repo: Option<String>,
     agent: Option<String>,
     event: Option<String>,
     cwd: Option<std::path::PathBuf>,
@@ -164,6 +175,10 @@ fn analisar(argv: &[String]) -> Result<Opcoes, Erro> {
             "-f" | "--focused" => opcoes.focused = true,
             "--background" => opcoes.background = true,
             "-w" | "--worktree" => opcoes.worktree = Some(valor(item)?),
+            "--branch" => opcoes.branch = Some(valor(item)?),
+            "--base" => opcoes.base = Some(valor(item)?),
+            "--prompt" => opcoes.prompt = Some(valor(item)?),
+            "--repo" => opcoes.repo = Some(valor(item)?),
             "--agent" => opcoes.agent = Some(valor(item)?),
             "--event" => opcoes.event = Some(valor(item)?),
             "--cwd" => opcoes.cwd = Some(std::path::PathBuf::from(valor(item)?)),
@@ -197,6 +212,97 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
     let acao = match comando {
         "open" => Acao::AbrirJanela {
             worktree: worktree(opcoes)?,
+        },
+        "settings" => Acao::AbrirConfiguracoes {
+            secao: opcoes.pos.get(1).cloned(),
+        },
+        "repo" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => return Ok(Pedido::Consulta(Consulta::Repos)),
+            Some(acao @ ("add" | "remove")) => {
+                let caminho = opcoes
+                    .pos
+                    .get(2)
+                    .filter(|caminho| !caminho.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| opcoes.repo.clone().map(PathBuf::from))
+                    .ok_or_else(|| Erro::Comando(format!("`repo {acao}` precisa de <caminho>")))?;
+                if acao == "add" {
+                    Acao::AbrirRepositorio { caminho }
+                } else {
+                    Acao::RemoverRepositorio { caminho }
+                }
+            }
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `repo` (list, add, remove)".to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `repo` desconhecido: `{outro}`"
+                )));
+            }
+        },
+        "worktree" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => return Ok(Pedido::Consulta(Consulta::Worktrees)),
+            Some("new") => {
+                let repositorio = opcoes
+                    .repo
+                    .clone()
+                    .or_else(|| opcoes.pos.get(2).cloned())
+                    .or_else(|| std::env::var("ARAPUA_ROOT_PATH").ok())
+                    .map(PathBuf::from)
+                    .ok_or_else(|| {
+                        Erro::Comando("`worktree new` precisa do repositório".to_owned())
+                    })?;
+                Acao::CriarWorktree {
+                    repositorio,
+                    branch: exigir(&opcoes.branch, "--branch")?,
+                    base: opcoes.base.clone(),
+                    prompt: opcoes.prompt.clone(),
+                }
+            }
+            Some(acao @ ("select" | "archive" | "unarchive" | "pin" | "unpin" | "delete")) => {
+                let caminho = opcoes
+                    .pos
+                    .get(2)
+                    .map(PathBuf::from)
+                    .or_else(|| opcoes.worktree.clone().map(PathBuf::from))
+                    .ok_or_else(|| {
+                        Erro::Comando(format!("`worktree {acao}` precisa de <caminho>"))
+                    })?;
+                match acao {
+                    "select" => Acao::SelecionarWorktree(caminho),
+                    "archive" => Acao::ArquivarWorktree {
+                        caminho,
+                        arquivada: true,
+                    },
+                    "unarchive" => Acao::ArquivarWorktree {
+                        caminho,
+                        arquivada: false,
+                    },
+                    "pin" => Acao::DefinirFixo {
+                        caminho,
+                        fixa: true,
+                    },
+                    "unpin" => Acao::DefinirFixo {
+                        caminho,
+                        fixa: false,
+                    },
+                    _ => Acao::ApagarWorktree(caminho),
+                }
+            }
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `worktree` (list, new, select, archive, delete)"
+                        .to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `worktree` desconhecido: `{outro}`"
+                )));
+            }
         },
         "tab" => match opcoes.pos.get(1).map(String::as_str) {
             Some("list") => {
@@ -479,6 +585,15 @@ fn mostrar(resposta: Resposta, so_focada: bool) -> Saida {
             }
             Saida::Codigo(0)
         }
+        Resposta::Repos(lista) => {
+            for info in lista {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    info.id, info.name, info.kind, info.worktrees
+                );
+            }
+            Saida::Codigo(0)
+        }
         Resposta::Worktrees(lista) => {
             for info in lista {
                 println!(
@@ -672,6 +787,57 @@ mod tests {
             Pedido::Acao {
                 acao: Acao::AbrirJanela { worktree: None },
                 origem: Origem::Cli
+            }
+        );
+    }
+
+    #[test]
+    fn repo_worktree_e_settings_viram_pedido() {
+        let pedido = |itens: &[&str]| {
+            montar(itens[0], &analisar(&args(itens)).expect("opções")).expect("pedido")
+        };
+
+        assert_eq!(pedido(&["repo", "list"]), Pedido::Consulta(Consulta::Repos));
+        assert_eq!(
+            pedido(&["worktree", "list"]),
+            Pedido::Consulta(Consulta::Worktrees)
+        );
+        assert_eq!(
+            pedido(&[
+                "worktree",
+                "new",
+                "/home/ana/api",
+                "--branch",
+                "feat/x",
+                "--prompt",
+                "oi"
+            ]),
+            Pedido::Acao {
+                acao: Acao::CriarWorktree {
+                    repositorio: PathBuf::from("/home/ana/api"),
+                    branch: "feat/x".into(),
+                    base: None,
+                    prompt: Some("oi".into()),
+                },
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["settings", "terminal"]),
+            Pedido::Acao {
+                acao: Acao::AbrirConfiguracoes {
+                    secao: Some("terminal".into())
+                },
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["repo", "add", "/home/ana/api"]),
+            Pedido::Acao {
+                acao: Acao::AbrirRepositorio {
+                    caminho: PathBuf::from("/home/ana/api")
+                },
+                origem: Origem::Cli,
             }
         );
     }

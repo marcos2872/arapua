@@ -245,6 +245,13 @@ impl Root {
                 this.state.layout.pane(pane_id).and_then(|p| p.selected),
             ) && let Some(terminal) = this.terminal_for(tab)
             {
+                // Ctrl+clique num hyperlink OSC 8 abre no navegador/gerenciador do sistema.
+                if event.modifiers.control
+                    && let Some(uri) = terminal.hyperlink_at(linha, coluna)
+                {
+                    super::busca::abrir_uri(&uri);
+                    return;
+                }
                 terminal.selecionar_de(linha, coluna);
                 cx.notify();
             }
@@ -276,6 +283,7 @@ impl Root {
             }
         });
 
+        let fonte_terminal = self.settings.terminal_font_family().to_owned();
         let (content, mouse_do_app) = match pane.selected {
             Some(tab) => {
                 let cell = self.cell;
@@ -298,6 +306,7 @@ impl Root {
                             images,
                             desenhos,
                             tab_id,
+                            &fonte_terminal,
                         )
                         .into_any_element(),
                         terminal.mouse_tracking(),

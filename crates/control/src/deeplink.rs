@@ -158,6 +158,16 @@ pub fn parse(url: &str) -> Result<Acao, Erro> {
         ["settings", secao] => Ok(Acao::AbrirConfiguracoes {
             secao: Some(desescapar(secao)?),
         }),
+        ["repo", id, acao] => {
+            let caminho = decodificar_id(id)?;
+            match *acao {
+                "add" => Ok(Acao::AbrirRepositorio { caminho }),
+                "remove" => Ok(Acao::RemoverRepositorio { caminho }),
+                outra => Err(Erro::Deeplink(format!(
+                    "ação de repo desconhecida: `{outra}`"
+                ))),
+            }
+        }
         ["worktree", id, resto @ ..] => {
             let caminho = decodificar_id(id)?;
             acao_da_worktree(&caminho, resto, &query)
@@ -193,6 +203,15 @@ fn acao_da_worktree(caminho: &Path, resto: &[&str], query: &Query) -> Result<Aca
             fixa: false,
         }),
         ["delete"] => Ok(Acao::ApagarWorktree(caminho.to_path_buf())),
+        ["new"] => Ok(Acao::CriarWorktree {
+            repositorio: caminho.to_path_buf(),
+            branch: query
+                .texto("branch")
+                .filter(|branch| !branch.trim().is_empty())
+                .ok_or_else(|| Erro::Deeplink("`worktree new` precisa de `branch=`".to_owned()))?,
+            base: query.texto("base"),
+            prompt: query.texto("prompt"),
+        }),
         ["tab", acao @ ..] => acao_da_aba(acao, query, Some(caminho.to_path_buf())),
         ["pane", acao @ ..] => acao_do_painel(acao, query),
         [] => Err(Erro::Deeplink(
@@ -326,6 +345,34 @@ pub fn codificar(acao: &Acao) -> String {
                 url.push('/');
                 url.push_str(&escapar(secao));
             }
+        }
+        Acao::AbrirRepositorio { caminho } => {
+            url.push_str("repo/");
+            url.push_str(&codificar_id(caminho));
+            url.push_str("/add");
+        }
+        Acao::RemoverRepositorio { caminho } => {
+            url.push_str("repo/");
+            url.push_str(&codificar_id(caminho));
+            url.push_str("/remove");
+        }
+        Acao::CriarWorktree {
+            repositorio,
+            branch,
+            base,
+            prompt,
+        } => {
+            url.push_str("worktree/");
+            url.push_str(&codificar_id(repositorio));
+            url.push_str("/new");
+            let mut query: Vec<(&str, String)> = vec![("branch", branch.clone())];
+            if let Some(base) = base {
+                query.push(("base", base.clone()));
+            }
+            if let Some(prompt) = prompt {
+                query.push(("prompt", prompt.clone()));
+            }
+            push_query(&mut url, &query);
         }
         Acao::SelecionarWorktree(caminho) => worktree_url(&mut url, caminho, "select"),
         Acao::ArquivarWorktree { caminho, arquivada } => worktree_url(
@@ -621,6 +668,34 @@ mod tests {
     }
 
     #[test]
+    fn rotas_de_repo_e_worktree_novo() {
+        let add = format!(
+            "arapua://repo/{}/add",
+            codificar_id(PathBuf::from("/home/ana/api").as_path())
+        );
+        assert_eq!(
+            parse(&add).expect("repo add"),
+            Acao::AbrirRepositorio {
+                caminho: PathBuf::from("/home/ana/api")
+            }
+        );
+        let novo = format!(
+            "{}?branch=feat%2Fnova&base=main&prompt=oi",
+            url_de_worktree("new")
+        );
+        assert_eq!(
+            parse(&novo).expect("worktree new"),
+            Acao::CriarWorktree {
+                repositorio: PathBuf::from(WORKTREE),
+                branch: "feat/nova".into(),
+                base: Some("main".into()),
+                prompt: Some("oi".into()),
+            }
+        );
+        assert!(parse(&url_de_worktree("new")).is_err(), "falta branch");
+    }
+
+    #[test]
     fn pid_acima_de_u32_e_recusado_em_vez_de_truncar() {
         assert!(
             parse("arapua://agent/opencode/busy?pid=4294967296").is_err(),
@@ -716,6 +791,18 @@ mod tests {
                 fixa: true,
             },
             Acao::ApagarWorktree(PathBuf::from(WORKTREE)),
+            Acao::AbrirRepositorio {
+                caminho: PathBuf::from("/home/ana/api"),
+            },
+            Acao::RemoverRepositorio {
+                caminho: PathBuf::from("/home/ana/api"),
+            },
+            Acao::CriarWorktree {
+                repositorio: PathBuf::from("/home/ana/api"),
+                branch: "feat/nova".into(),
+                base: Some("main".into()),
+                prompt: Some("corrija o teste".into()),
+            },
         ];
 
         for acao in acoes {

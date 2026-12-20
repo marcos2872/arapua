@@ -1,0 +1,35 @@
+# Receita AUR para o arapua. Ajuste pkgver/sha256sums ao publicar um release.
+pkgname=arapua
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Centro de comando nativo para agentes de codigo em terminal persistente"
+arch=('x86_64' 'aarch64')
+url="https://github.com/marcos2872/arapua"
+license=('MIT' 'Apache-2.0')
+depends=('wayland' 'libxkbcommon' 'fontconfig' 'freetype2' 'vulkan-icd-loader' 'libx11')
+makedepends=('rust' 'zig' 'cargo')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/marcos2872/arapua/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  cargo build --release --bin arapua
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  install -Dm755 target/release/arapua "$pkgdir/usr/bin/arapua"
+  install -Dm644 branding/arapua-icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/arapua.svg"
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/arapua.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=arapua
+Comment=Centro de comando para agentes de codigo
+Exec=arapua %u
+Icon=arapua
+Terminal=false
+Categories=Development;
+MimeType=x-scheme-handler/arapua;
+EOF
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/doc/arapua"
+}

@@ -20,6 +20,7 @@ impl Root {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (root_thread, path_thread) = (root, path.clone());
                 let (branch_thread, base_thread) = (branch.clone(), base);
+                let copiar_locais = self.settings.copy_local_files;
                 std::thread::spawn(move || {
                     if let Some(parent) = path_thread.parent() {
                         std::fs::create_dir_all(parent).ok();
@@ -30,7 +31,19 @@ impl Root {
                         &branch_thread,
                         &base_thread,
                     )
-                    .map_err(|error| error.to_string());
+                    .map_err(|error| error.to_string())
+                    .map(|()| {
+                        if copiar_locais {
+                            let padroes = git_repo::padroes_locais(&root_thread);
+                            if let Err(erro) = git_repo::copiar_arquivos_locais(
+                                &root_thread,
+                                &path_thread,
+                                &padroes,
+                            ) {
+                                crate::log_warn!("arquivos locais não copiados: {erro}");
+                            }
+                        }
+                    });
                     tx.send(resultado).ok();
                 });
                 self.trabalhos.push(Trabalho::CriarWorktree {
@@ -218,6 +231,12 @@ impl Root {
             return;
         }
 
+        // Busca aberta: o teclado edita a consulta e não vai para a PTY.
+        if self.busca.is_some() {
+            self.busca_key(&event.keystroke, cx);
+            return;
+        }
+
         // O popover de notificações é um cartão aberto pela marca da linha: `Esc` fecha como
         // qualquer outro card (ele não é `overlay`, então não passa pelo `overlay_key`).
         if self.notificacoes_popover.is_some() && event.keystroke.key == "escape" {
@@ -226,8 +245,31 @@ impl Root {
             return;
         }
 
-        // Chord que é atalho do app não vaza para o shell: o keymap já despachou a ação.
         let keystroke = &event.keystroke;
+
+        // `Ctrl+F` abre a busca no terminal (o terminal não usa o keymap de `Ctrl+Alt+…`
+        // porque buscar é uma ação de terminal como copiar/colar).
+        if keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+            && !keystroke.modifiers.shift
+            && keystroke.key.eq_ignore_ascii_case("f")
+        {
+            self.abrir_busca(cx);
+            return;
+        }
+
+        // `Ctrl+1…9` salta para a worktree visível na posição (atalho de terminal, como Ctrl+F).
+        if keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+            && !keystroke.modifiers.shift
+            && let Some(numero) = keystroke.key.chars().next().and_then(|c| c.to_digit(10))
+            && (1..=9).contains(&numero)
+        {
+            self.saltar_worktree(numero as usize, cx);
+            return;
+        }
+
+        // Chord que é atalho do app não vaza para o shell: o keymap já despachou a ação.
         if keymap::resolve(keystroke, &self.settings.shortcuts).is_some() {
             return;
         }
@@ -514,6 +556,40 @@ impl Root {
             return;
         }
 
+        if self.editing_font {
+            match keystroke.key.as_str() {
+                "escape" => {
+                    self.editing_font = false;
+                    self.font_draft = self.settings.terminal_font.clone().unwrap_or_default();
+                    cx.notify();
+                }
+                "enter" => {
+                    self.editing_font = false;
+                    self.commit_font();
+                    cx.notify();
+                }
+                "left" | "right" | "home" | "end" | "backspace" => {
+                    let caret = &mut self.caret;
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(&self.font_draft, caret),
+                        "right" => texto::avancar(&self.font_draft, caret),
+                        "home" => *caret = 0,
+                        "end" => *caret = usize::MAX,
+                        _ => texto::apagar(&mut self.font_draft, caret),
+                    }
+                    cx.notify();
+                }
+                _ => {
+                    let entrada = Self::colagem(keystroke, cx).or_else(|| typed_char(keystroke));
+                    if let Some(entrada) = entrada {
+                        texto::inserir(&mut self.font_draft, &mut self.caret, &entrada);
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
+
         if self.editing_manager {
             match keystroke.key.as_str() {
                 "escape" | "enter" => {
@@ -580,6 +656,11 @@ impl Root {
                     }
                 }
             }
+            return;
+        }
+
+        if matches!(self.confirm_dialog(), Some(Dialog::NewWorktree { .. })) {
+            self.nova_worktree_key(keystroke, cx);
             return;
         }
 
@@ -650,6 +731,143 @@ impl Root {
                         caret = 0;
                     }
                     texto::inserir(name, &mut caret, &entrada);
+                    cx.notify();
+                }
+                self.caret = caret;
+            }
+        }
+    }
+
+    /// Teclado do diálogo de worktree nova: Tab alterna nome/prompt/agente; setas escolhem base
+    /// ou agente conforme o campo; texto edita o campo ativo.
+    pub(super) fn nova_worktree_key(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialogo_em_andamento() {
+            return;
+        }
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.close_dialog(cx);
+                return;
+            }
+            "enter" => {
+                self.confirm_new_worktree(cx);
+                return;
+            }
+            "tab" => {
+                if let Some(Dialog::NewWorktree { campo, .. }) = self.confirm_dialog_mut() {
+                    *campo = match *campo {
+                        CampoNovaWorktree::Nome => CampoNovaWorktree::Prompt,
+                        CampoNovaWorktree::Prompt => CampoNovaWorktree::Agente,
+                        CampoNovaWorktree::Agente => CampoNovaWorktree::Nome,
+                    };
+                }
+                self.caret = usize::MAX;
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+
+        match keystroke.key.as_str() {
+            "up" | "down" => {
+                let passo = if keystroke.key == "up" { -1 } else { 1 };
+                if let Some(Dialog::NewWorktree {
+                    campo,
+                    bases,
+                    base,
+                    agentes,
+                    agente,
+                    erro,
+                    ..
+                }) = self.confirm_dialog_mut()
+                {
+                    *erro = None;
+                    if *campo == CampoNovaWorktree::Agente && !agentes.is_empty() {
+                        *agente =
+                            (*agente as i64 + passo).rem_euclid(agentes.len() as i64) as usize;
+                    } else if !bases.is_empty() {
+                        *base = (*base as i64 + passo).rem_euclid(bases.len() as i64) as usize;
+                    }
+                    cx.notify();
+                }
+            }
+            "left" | "right" | "home" | "end" | "backspace" => {
+                let mut caret = self.caret;
+                if let Some(Dialog::NewWorktree {
+                    name,
+                    prompt,
+                    campo,
+                    intocado,
+                    erro,
+                    ..
+                }) = self.confirm_dialog_mut()
+                    && *campo != CampoNovaWorktree::Agente
+                {
+                    *erro = None;
+                    let alvo = match *campo {
+                        CampoNovaWorktree::Nome => &mut *name,
+                        CampoNovaWorktree::Prompt => &mut *prompt,
+                        CampoNovaWorktree::Agente => unreachable!(),
+                    };
+                    match keystroke.key.as_str() {
+                        "left" => texto::recuar(alvo, &mut caret),
+                        "right" => texto::avancar(alvo, &mut caret),
+                        "home" => caret = 0,
+                        "end" => caret = usize::MAX,
+                        _ => {
+                            texto::apagar(alvo, &mut caret);
+                            if *campo == CampoNovaWorktree::Nome {
+                                *intocado = false;
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
+                self.caret = caret;
+            }
+            _ => {
+                let Some(Dialog::NewWorktree { campo, .. }) = self.confirm_dialog() else {
+                    return;
+                };
+                let colado = Self::colagem(keystroke, cx).map(|texto| {
+                    if campo == CampoNovaWorktree::Nome {
+                        texto.replace(' ', "-")
+                    } else {
+                        texto
+                    }
+                });
+                let entrada = colado.or_else(|| typed_char(keystroke));
+                let Some(entrada) = entrada else {
+                    return;
+                };
+                let mut caret = self.caret;
+                if let Some(Dialog::NewWorktree {
+                    name,
+                    prompt,
+                    intocado,
+                    erro,
+                    ..
+                }) = self.confirm_dialog_mut()
+                {
+                    *erro = None;
+                    match campo {
+                        CampoNovaWorktree::Nome => {
+                            if *intocado {
+                                *intocado = false;
+                                name.clear();
+                                caret = 0;
+                            }
+                            texto::inserir(name, &mut caret, &entrada);
+                        }
+                        CampoNovaWorktree::Prompt => {
+                            texto::inserir(prompt, &mut caret, &entrada);
+                        }
+                        CampoNovaWorktree::Agente => return,
+                    }
                     cx.notify();
                 }
                 self.caret = caret;
@@ -739,6 +957,31 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         self.ciclar_worktree(-1, cx);
+    }
+
+    /// Worktrees visíveis na ordem da sidebar (pinned e ativas; repouso oculto fica fora).
+    pub(super) fn worktrees_visiveis(&self) -> Vec<WorktreeId> {
+        self.state
+            .repositories
+            .iter()
+            .filter(|repo| !repo.collapsed)
+            .flat_map(|repo| {
+                repo.by_bucket(Bucket::Pinned)
+                    .chain(repo.by_bucket(Bucket::Active))
+            })
+            .map(|worktree| worktree.id)
+            .collect()
+    }
+
+    /// `Ctrl+1…9`: salta para a worktree visível de índice 1..9.
+    pub(super) fn saltar_worktree(&mut self, numero: usize, cx: &mut Context<Self>) {
+        if let Some(id) = self
+            .worktrees_visiveis()
+            .get(numero.saturating_sub(1))
+            .copied()
+        {
+            self.dispatch(Event::SelectWorktree(id), cx);
+        }
     }
 
     /// Percorre as worktrees não arquivadas na ordem da sidebar (`Ctrl+Alt+↑/↓`).

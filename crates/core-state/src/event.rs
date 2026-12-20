@@ -148,6 +148,13 @@ pub enum Event {
         /// Superfície que recebeu o sinal.
         tab: TabId,
     },
+    /// Presença inferida sem hook/OSC (processo em primeiro plano, título e tela).
+    PresencaDeProcesso {
+        /// Superfície observada.
+        tab: TabId,
+        /// Agente detectado; `None` limpa os registros de fallback da aba.
+        detectado: Option<agente::Detectado>,
+    },
     /// Resultado do sweep de liveness: os pids que existem.
     AgentesVivos {
         /// Pids vivos do sistema.
@@ -859,6 +866,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
         Event::AvisoDeComando { tab } => {
             if let Some(alvo) = tab_mut(state, tab) {
                 agente::aplicar_status(&mut alvo.agents, Status::Limpar);
+            }
+        }
+        Event::PresencaDeProcesso { tab, detectado } => {
+            if let Some(alvo) = tab_mut(state, tab) {
+                agente::aplicar_fallback(&mut alvo.agents, detectado.as_ref());
             }
         }
         Event::AgentesVivos { vivos, perguntados } => {

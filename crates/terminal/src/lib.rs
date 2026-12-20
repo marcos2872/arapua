@@ -14,7 +14,7 @@ pub use input::{KeyChord, key_event};
 pub use pty::Session;
 pub use screen::{
     Attributes, Cell, CellWidth, Cursor, CursorShape, Glyph, Grid, ImageLayer, ImagePlacement,
-    Requests, Rgb, Screen, Underline,
+    Requests, Rgb, Screen, SearchHit, Underline,
 };
 
 /// Bytes que um `pump` consome por chamada, para uma saída enorme (`cat` de arquivo grande) não
@@ -202,6 +202,31 @@ impl Terminal {
         self.screen.selecao_texto()
     }
 
+    /// Define a busca no scrollback e na tela ativa (`vazio` desliga).
+    pub fn set_search(&mut self, needle: &str) {
+        self.screen.set_search(needle);
+    }
+
+    /// Quantos matches a busca ativa encontrou.
+    pub fn search_total(&mut self) -> usize {
+        self.screen.search_total()
+    }
+
+    /// Vai para o próximo match (`forward`) ou o anterior.
+    pub fn search_next(&mut self, forward: bool) -> bool {
+        self.screen.search_next(forward)
+    }
+
+    /// Índice do match selecionado, quando há um.
+    pub fn search_selected(&self) -> Option<usize> {
+        self.screen.search_selected()
+    }
+
+    /// URI do hyperlink OSC 8 sob a célula da viewport.
+    pub fn hyperlink_at(&self, linha: u16, coluna: u16) -> Option<String> {
+        self.screen.hyperlink_at(linha, coluna)
+    }
+
     /// Desloca a viewport no histórico.
     pub fn scroll(&mut self, delta: isize) {
         self.screen.scroll(delta);
@@ -272,6 +297,11 @@ impl Terminal {
     /// Título reportado pelo programa (OSC 0/2), se houver.
     pub fn title(&self) -> Option<String> {
         self.screen.title()
+    }
+
+    /// Processo em primeiro plano da PTY, quando dá para ler do `/proc`.
+    pub fn foreground_process(&self) -> Option<String> {
+        self.session.foreground_process()
     }
 
     /// Drena o que o scanner viu: título, diretório, sino, `OSC 9`, `3008`, `7501` e `133`.

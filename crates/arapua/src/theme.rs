@@ -116,6 +116,12 @@ pub const WORKSPACE_MIN_WIDTH: f32 = 360.0;
 /// Largura do cartão da command palette.
 pub const PALETTE_WIDTH: f32 = 560.0;
 
+/// Largura da barra flutuante de busca do terminal.
+pub const SEARCH_BAR_WIDTH: f32 = 320.0;
+
+/// Altura fixa da grade de temas do terminal nas Configurações (rola dentro).
+pub const SETTINGS_THEME_GRID_HEIGHT: f32 = 320.0;
+
 /// Quantos itens a palette mostra por vez (o bastante para filtrar; sem rolagem).
 pub const PALETTE_MAX_ITENS: usize = 9;
 

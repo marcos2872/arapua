@@ -1,0 +1,45 @@
+app-id: org.arapua.Arapua
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: arapua
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: arapua
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+    build-commands:
+      - . /usr/lib/sdk/rust-stable/enable.sh && cargo build --release --bin arapua
+      - install -Dm755 target/release/arapua /app/bin/arapua
+      - install -Dm644 branding/arapua-icon.svg /app/share/icons/hicolor/scalable/apps/arapua.svg
+      - |
+        mkdir -p /app/share/applications
+        printf '%s\n' \
+          '[Desktop Entry]' \
+          'Type=Application' \
+          'Name=arapua' \
+          'Comment=Centro de comando para agentes de codigo' \
+          'Exec=arapua %u' \
+          'Icon=arapua' \
+          'Terminal=false' \
+          'Categories=Development;' \
+          'MimeType=x-scheme-handler/arapua;' \
+          > /app/share/applications/arapua.desktop
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - .git

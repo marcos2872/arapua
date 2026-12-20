@@ -34,6 +34,38 @@ impl Root {
         self.zoom(1.0, cx);
     }
 
+    pub(super) fn on_toggle_pane_zoom(
+        &mut self,
+        _: &TogglePaneZoom,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.alternar_zoom_painel(cx);
+    }
+
+    pub(super) fn on_toggle_focus_mode(
+        &mut self,
+        _: &ToggleFocusMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.alternar_modo_foco(cx);
+    }
+
+    pub(super) fn alternar_zoom_painel(&mut self, cx: &mut Context<Self>) {
+        if self.pane_zoom.is_some() {
+            self.pane_zoom = None;
+        } else if let Some(pane) = self.focused_pane() {
+            self.pane_zoom = Some(pane);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn alternar_modo_foco(&mut self, cx: &mut Context<Self>) {
+        self.focus_mode = !self.focus_mode;
+        cx.notify();
+    }
+
     pub(super) fn on_zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
         self.zoom(-1.0, cx);
     }
@@ -159,6 +191,7 @@ impl Root {
         // Só pede quadro se algo visível mudou: evento absorvido (worktree já selecionada,
         // presença repetida) não redesenha a janela inteira.
         let visivel_antes = core_state::assinatura_ui(&self.state);
+        let tab_antes = self.focused_tab();
         let trabalhos_antes = self.trabalhos.len();
         let scripts_antes = self.scripts_por_aba.len();
         let popover_antes = self.notificacoes_popover;
@@ -178,8 +211,32 @@ impl Root {
             // tick em vez de esperar os 30 s do sweep periódico.
             self.ultima_varredura = None;
         }
+        let muda_alvo = matches!(
+            event,
+            Event::SelectTab(_) | Event::SelectWorktree(_) | Event::CloseTab(_)
+        );
         let erro_antes = self.state.last_error.clone();
         let mut pending = update(&mut self.state, event);
+        self.avisar_novas_notificacoes();
+        if self
+            .pane_zoom
+            .is_some_and(|pane| self.state.layout.pane(pane).is_none())
+        {
+            self.pane_zoom = None;
+        }
+        if muda_alvo && self.busca.is_some() {
+            self.busca = None;
+            self.limpar_busca_dos_terminais();
+        } else if self.busca.is_some() && self.focused_tab() != tab_antes {
+            // Troca de painel com a busca aberta: a barra vai junto para o terminal focado e
+            // os destaques acompanham — sem deixar o painel anterior marcado.
+            self.limpar_busca_dos_terminais();
+            if self.focused_tab().is_some() {
+                self.aplicar_busca(cx);
+            } else {
+                self.fechar_busca(cx);
+            }
+        }
 
         while let Some(command) = pending.pop() {
             let follow_up = self.run(command);

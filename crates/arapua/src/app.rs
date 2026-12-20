@@ -31,13 +31,16 @@ use gpui::{
 };
 
 mod acoes;
+mod busca;
 mod controle;
 mod eventos;
+mod fallback;
 mod gravador;
 mod integracoes;
 mod paleta;
 mod render;
 mod sessao;
+mod sistema;
 mod superficie;
 mod telas;
 pub(crate) mod texto;
@@ -49,8 +52,8 @@ use crate::{
         CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
         JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings,
         Palette as PaletteAction_, PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab,
-        PreviousWorktree, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ToggleSidebar, ZoomIn,
-        ZoomOut,
+        PreviousWorktree, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode,
+        TogglePaneZoom, ToggleSidebar, ZoomIn, ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
@@ -145,12 +148,26 @@ pub struct Root {
     appearance_subscription: Option<Subscription>,
     /// A sidebar está visível (alternada pelo botão de menu).
     sidebar_visible: bool,
+    /// Painel maximizado sobre os outros splits (`None` = árvore normal).
+    pane_zoom: Option<core_state::PaneId>,
+    /// Modo foco: esconde sidebar, faixa de abas e barra de status.
+    focus_mode: bool,
     /// Contexto de worktree/branch a exibir na barra de título.
     context: Option<WorktreeContext>,
     /// Foco de teclado da janela (recebe as ações do `keymap`).
     focus: FocusHandle,
     /// Camada modal aberta (confirmação, menu, sobre ou configurações).
     overlay: Option<Overlay>,
+    /// Busca no terminal focado (`Ctrl+F`), quando aberta.
+    busca: Option<busca::BuscaTerminal>,
+    /// Maior id de notificação já avisado no desktop (evita repetir no próximo quadro).
+    ultima_notificacao_id: u64,
+    /// Última leitura do fallback de presença (título/tela/processo).
+    fallback_check: Option<Instant>,
+    /// Worktree recém-criada que deve abrir o agente com um prompt.
+    tarefa_pendente: Option<TarefaPendente>,
+    /// Prompt esperando o agente subir para ser digitado.
+    prompt_pendente: Option<PromptPendente>,
     /// Terminal de cada aba, por `TabId`.
     terminals: HashMap<u64, terminal::Terminal>,
     /// Abas cujo `Terminal` está preso a uma sessão `zmx` (as únicas que podem hibernar).
@@ -177,6 +194,12 @@ pub struct Root {
     cell: CellMetrics,
     /// Tamanho de fonte com que `cell` foi medido (`None` = ainda não medido na janela).
     cell_font_size: Option<f32>,
+    /// Família de fonte com que `cell` foi medido.
+    cell_font_family: Option<String>,
+    /// Rascunho da família de fonte do terminal (tela de Configurações).
+    font_draft: String,
+    /// O campo da família de fonte está em edição.
+    editing_font: bool,
     /// Rascunho do caminho padrão (a tela de Configurações edita este buffer).
     path_draft: String,
     /// Largura da janela no último quadro (ancora o card de comandos).
@@ -416,6 +439,10 @@ enum Acao {
     RodarScript(String),
     /// Para o script da aba.
     PararScript(u64),
+    /// Maximiza ou restaura o painel focado.
+    ZoomPainel,
+    /// Alterna o modo foco.
+    ModoFoco,
     /// Abre o diálogo de worktree nova no repositório principal.
     NovoWorktree,
     /// Abre a confirmação de apagar a worktree.
@@ -614,10 +641,18 @@ enum Dialog {
         /// Explicação curta para o diálogo.
         resumo: String,
     },
-    /// Nome da branch da worktree nova e a base escolhida (campo de texto).
+    /// Nome da branch da worktree nova, prompt opcional e base escolhida.
     NewWorktree {
         repository: RepoId,
         name: String,
+        /// Prompt opcional para já iniciar um agente na worktree nova.
+        prompt: String,
+        /// Campo de texto em edição.
+        campo: CampoNovaWorktree,
+        /// Agentes instalados no `PATH`, na ordem de preferência.
+        agentes: Vec<&'static str>,
+        /// Índice do agente escolhido em `agentes`.
+        agente: usize,
         /// Branches locais e remotas do repositório (a padrão primeiro).
         bases: Vec<String>,
         /// Índice da base escolhida em `bases`.
@@ -627,6 +662,57 @@ enum Dialog {
         /// Erro da última tentativa (o diálogo fica aberto para corrigir o nome).
         erro: Option<String>,
     },
+}
+
+/// Campo editável do diálogo de worktree nova.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CampoNovaWorktree {
+    /// Nome da branch.
+    #[default]
+    Nome,
+    /// Prompt inicial do agente.
+    Prompt,
+    /// Agente que recebe o prompt.
+    Agente,
+}
+
+/// Tarefa para rodar na primeira aba de uma worktree recém-criada.
+#[derive(Debug, Clone)]
+struct TarefaPendente {
+    /// Caminho da worktree nova.
+    path: PathBuf,
+    /// Binário do agente escolhido.
+    agente: &'static str,
+    /// Prompt a digitar depois que o agente subir.
+    prompt: String,
+}
+
+/// Prompt esperando o agente abrir para ser digitado na aba.
+#[derive(Debug, Clone)]
+struct PromptPendente {
+    /// Aba onde digitar.
+    tab: TabId,
+    /// Texto do prompt.
+    texto: String,
+    /// Quando já dá para tentar digitar.
+    quando: Instant,
+}
+
+/// Presets de agente que existem no `PATH` desta máquina, na ordem de preferência.
+fn presets_de_agente() -> Vec<&'static str> {
+    presets_em(std::env::var_os("PATH").as_deref())
+}
+
+/// Presets presentes em uma variável `PATH` (testável sem tocar no ambiente).
+fn presets_em(path: Option<&std::ffi::OsStr>) -> Vec<&'static str> {
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    let diretorios: Vec<PathBuf> = std::env::split_paths(path).collect();
+    ["claude", "codex", "opencode", "pi"]
+        .into_iter()
+        .filter(|binario| diretorios.iter().any(|dir| dir.join(binario).is_file()))
+        .collect()
 }
 
 /// Trabalho de I/O que saiu da thread de UI porque pode demorar (git em worktree grande, branches
@@ -822,9 +908,16 @@ impl Root {
             appearance: WindowAppearance::Dark,
             appearance_subscription: None,
             sidebar_visible: true,
+            pane_zoom: None,
+            focus_mode: false,
             context: demo_context(),
             focus: cx.focus_handle(),
             overlay: None,
+            busca: None,
+            ultima_notificacao_id: 0,
+            fallback_check: None,
+            tarefa_pendente: None,
+            prompt_pendente: None,
             terminals: HashMap::new(),
             com_zmx: std::collections::HashSet::new(),
             pane_bounds: Rc::new(RefCell::new(HashMap::new())),
@@ -838,6 +931,9 @@ impl Root {
             font_size: settings.font_size,
             cell: CellMetrics::estimate(settings.font_size),
             cell_font_size: None,
+            cell_font_family: None,
+            font_draft: settings.terminal_font.clone().unwrap_or_default(),
+            editing_font: false,
             path_draft: String::new(),
             ui_width: 0.0,
             layout_cache: None,
@@ -1254,9 +1350,12 @@ impl Root {
                             root.concluir_restauracao();
                         }
                         root.refresh_scripts();
+                        root.atualizar_fallback_presenca(cx);
                         root.refresh_branches(cx);
                         let resumo_mudou = root.refresh_inspetor();
                         root.atender_setup_pendente(cx);
+                        root.atender_tarefa_pendente(cx);
+                        root.atender_prompt_pendente(cx);
                         // Saída de PTY visível: só o workspace muda (sidebar e inspetor seguem
                         // em cache). Eventos lidos e resumo do git avisam o que cabe.
                         if root.pump_terminals(cx) {

@@ -141,6 +141,7 @@ impl Root {
     /// Há um campo de texto com foco (o cursor dele pisca junto do terminal).
     pub(super) fn campo_de_texto_aberto(&self) -> bool {
         self.editing_manager
+            || self.editing_font
             || matches!(
                 self.overlay,
                 Some(Overlay::Paleta { .. })

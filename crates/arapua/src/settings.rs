@@ -109,6 +109,8 @@ pub struct Settings {
     pub theme: ThemePref,
     /// Paleta de 16 cores do terminal.
     pub terminal_theme: TerminalTheme,
+    /// Família de fonte do terminal; `None` usa a padrão do tema.
+    pub terminal_font: Option<String>,
     /// Tamanho da fonte do terminal, em pixels.
     pub font_size: f32,
     /// Tamanho da fonte da interface (barra, sidebar, tela de configurações).
@@ -139,6 +141,14 @@ pub struct Settings {
     pub rich_agent_notifications: bool,
     /// Teto de notificações por worktree; `0` é ilimitado.
     pub notification_retention: usize,
+    /// Manda notificação de desktop (freedesktop) quando um agente/terminal avisa.
+    pub system_notifications: bool,
+    /// Toca o som do sistema junto da notificação.
+    pub notification_sound: bool,
+    /// Silencia notificações de sistema e som ("não perturbe").
+    pub do_not_disturb: bool,
+    /// Copia `.env`/arquivos ignorados do checkout principal para worktree nova.
+    pub copy_local_files: bool,
     /// Chord escolhido para cada atalho do app.
     pub shortcuts: Shortcuts,
 }
@@ -148,6 +158,7 @@ impl Default for Settings {
         Self {
             theme: ThemePref::default(),
             terminal_theme: TerminalTheme::default(),
+            terminal_font: None,
             font_size: theme::TERMINAL_FONT_SIZE,
             app_font_size: APP_FONT_SIZE_DEFAULT,
             sidebar_width: theme::SIDEBAR_WIDTH,
@@ -163,6 +174,10 @@ impl Default for Settings {
             mute_notifications_for_active_surface: true,
             rich_agent_notifications: true,
             notification_retention: 200,
+            system_notifications: true,
+            notification_sound: false,
+            do_not_disturb: false,
+            copy_local_files: true,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -231,6 +246,15 @@ impl Settings {
         self.font_size = size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX).round();
     }
 
+    /// Família de fonte efetiva do terminal.
+    #[must_use]
+    pub fn terminal_font_family(&self) -> &str {
+        self.terminal_font
+            .as_deref()
+            .filter(|fonte| !fonte.trim().is_empty())
+            .unwrap_or(theme::TERMINAL_FONT_FAMILY)
+    }
+
     /// Retenção por worktree no formato do domínio (`None` = ilimitado).
     #[must_use]
     pub fn retention_limit(&self) -> Option<usize> {
@@ -265,6 +289,11 @@ impl Settings {
             .map(|path| format!("\"{}\"", escape(&path.to_string_lossy())))
             .unwrap_or_else(|| "null".to_owned());
 
+        let terminal_font = self.terminal_font.as_ref().map_or_else(
+            || "null".to_owned(),
+            |fonte| format!("\"{}\"", escape(fonte)),
+        );
+
         let shortcuts: String = Shortcut::ALL
             .map(|shortcut| {
                 format!(
@@ -276,8 +305,8 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
-  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"terminal_font\": {terminal_font},\n  \"font_size\": {},,\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
+  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -297,6 +326,10 @@ impl Settings {
             self.mute_notifications_for_active_surface,
             self.rich_agent_notifications,
             self.notification_retention,
+            self.system_notifications,
+            self.notification_sound,
+            self.do_not_disturb,
+            self.copy_local_files,
         )
     }
 
@@ -315,6 +348,13 @@ impl Settings {
             && let Some(theme) = TerminalTheme::from_name(&value)
         {
             settings.terminal_theme = theme;
+        }
+
+        if let Some(value) = value_of(text, "terminal_font") {
+            let fonte = value.trim();
+            if !fonte.is_empty() {
+                settings.terminal_font = Some(fonte.to_owned());
+            }
         }
 
         if let Some(value) = number_of(text, "font_size") {
@@ -372,6 +412,22 @@ impl Settings {
 
         if let Some(value) = boolean_of(text, "richAgentNotificationsEnabled") {
             settings.rich_agent_notifications = value;
+        }
+
+        if let Some(value) = boolean_of(text, "systemNotificationsEnabled") {
+            settings.system_notifications = value;
+        }
+
+        if let Some(value) = boolean_of(text, "notificationSoundEnabled") {
+            settings.notification_sound = value;
+        }
+
+        if let Some(value) = boolean_of(text, "doNotDisturb") {
+            settings.do_not_disturb = value;
+        }
+
+        if let Some(value) = boolean_of(text, "copyLocalFilesEnabled") {
+            settings.copy_local_files = value;
         }
 
         if let Some(value) = number_of(text, "notificationRetentionLimit") {
@@ -792,6 +848,28 @@ mod tests {
             None
         );
         assert_eq!(Settings::default().retention_limit(), Some(200));
+    }
+
+    #[test]
+    fn notificacao_do_sistema_som_e_fonte_do_terminal_vao_e_voltam() {
+        let settings = Settings {
+            system_notifications: false,
+            notification_sound: true,
+            do_not_disturb: true,
+            copy_local_files: false,
+            terminal_font: Some("Fira Code".to_owned()),
+            ..Settings::default()
+        };
+        let lido = Settings::parse(&settings.to_json());
+        assert_eq!(lido, settings);
+        assert_eq!(lido.terminal_font_family(), "Fira Code");
+        assert_eq!(
+            Settings::default().terminal_font_family(),
+            theme::TERMINAL_FONT_FAMILY
+        );
+
+        let vazio = Settings::parse(r#"{"terminal_font": "  "}"#);
+        assert_eq!(vazio.terminal_font, None);
     }
 
     #[test]

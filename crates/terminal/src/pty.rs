@@ -19,6 +19,8 @@ pub struct Session {
     writer: Box<dyn Write + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     rx: Receiver<Vec<u8>>,
+    /// Nome do tty da PTY (`/dev/pts/N`), para achar o processo em primeiro plano no `/proc`.
+    tty: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for Session {
@@ -123,6 +125,7 @@ impl Session {
             command.cwd(cwd);
         }
 
+        let tty = pair.master.tty_name();
         let child = pair.slave.spawn_command(command)?;
         drop(pair.slave);
 
@@ -154,6 +157,7 @@ impl Session {
             writer,
             child,
             rx,
+            tty,
         })
     }
 
@@ -180,6 +184,42 @@ impl Session {
         self.rx.try_recv().ok()
     }
 
+    /// Nome do processo em primeiro plano da PTY (lido do `/proc`, sem `unsafe`).
+    ///
+    /// É só o palpite do fallback de presença: com `zmx`, o processo em primeiro plano é o
+    /// `zmx attach`; quem lê título/tela continua sendo a fonte útil.
+    pub fn foreground_process(&self) -> Option<String> {
+        let tty = self.tty.as_ref()?;
+        let tty = tty.to_string_lossy();
+        let mut candidatos: Vec<(u32, i32, String)> = Vec::new();
+
+        for entrada in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Ok(pid) = entrada.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Ok(tty_do_processo) = std::fs::read_link(entrada.path().join("fd/0")) else {
+                continue;
+            };
+            if tty_do_processo.to_string_lossy() != tty {
+                continue;
+            }
+            let Ok(stat) = std::fs::read_to_string(entrada.path().join("stat")) else {
+                continue;
+            };
+            let Some((comm, pgrp, tpgid)) = parse_stat(&stat) else {
+                continue;
+            };
+            if i32::try_from(pid).ok() == Some(tpgid) || pgrp == tpgid {
+                candidatos.push((pid, tpgid, comm));
+            }
+        }
+
+        candidatos
+            .into_iter()
+            .min_by_key(|(pid, _, _)| *pid)
+            .map(|(_, _, comm)| comm)
+    }
+
     /// Mata o shell.
     pub fn kill(&mut self) {
         self.child.kill().ok();
@@ -195,6 +235,17 @@ impl Drop for Session {
 /// Shell do usuário, com fallback para `/bin/sh`.
 fn shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned())
+}
+
+/// `(comm, pgrp, tpgid)` de `/proc/<pid>/stat` (o campo `comm` pode conter espaços e parênteses).
+fn parse_stat(stat: &str) -> Option<(String, i32, i32)> {
+    let abre = stat.find('(')?;
+    let fecha = stat.rfind(')')?;
+    let comm = stat[abre + 1..fecha].to_owned();
+    let campos: Vec<&str> = stat[fecha + 1..].split_whitespace().collect();
+    let pgrp = campos.get(2)?.parse().ok()?;
+    let tpgid = campos.get(5)?.parse().ok()?;
+    Some((comm, pgrp, tpgid))
 }
 
 #[cfg(test)]
@@ -319,6 +370,12 @@ mod tests {
 
         let output = read_until(&session, "depois-do-resize");
         assert!(output.contains("depois-do-resize"));
+    }
+
+    #[test]
+    fn stat_do_proc_separa_comm_com_espacos() {
+        let stat = "123 (claude code) S 1 123 123 34816 123 4194304 0 0";
+        assert_eq!(parse_stat(stat), Some(("claude code".to_owned(), 123, 123)));
     }
 
     #[test]

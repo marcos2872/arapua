@@ -3,9 +3,9 @@
 //! `specs/001-arapua/fase-5-plano.md` §4.3: a tradução `control::Acao` → `core_state::Event`
 //! mora aqui e em nenhum outro lugar. `crates/control` não conhece o domínio nem o GPUI.
 
-use super::{Dialog, Overlay, Root};
+use super::{Dialog, Overlay, Root, classify, presets_de_agente};
 use crate::ui::settings::Section;
-use core_state::{Axis, Direction, Event, Layout, PaneId, TabId, WorktreeId};
+use core_state::{Axis, Direction, Event, Layout, PaneId, RepoKind, TabId, WorktreeId};
 use gpui::Context;
 use std::{
     path::{Path, PathBuf},
@@ -269,6 +269,64 @@ impl Root {
                 self.abrir_configuracoes(secao.as_deref(), cx);
                 None
             }
+            control::Acao::AbrirRepositorio { caminho } => {
+                if !caminho.is_dir() {
+                    return Err(format!("pasta não existe: {}", caminho.display()));
+                }
+                let kind = classify(&caminho);
+                self.dispatch(
+                    Event::OpenRepository {
+                        path: caminho,
+                        kind,
+                    },
+                    cx,
+                );
+                None
+            }
+            control::Acao::RemoverRepositorio { caminho } => {
+                let Some(repo) = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.path == caminho)
+                    .map(|repo| repo.id)
+                else {
+                    return Err(format!("repositório desconhecido: {}", caminho.display()));
+                };
+                self.dispatch(Event::RemoveRepository(repo), cx);
+                None
+            }
+            control::Acao::CriarWorktree {
+                repositorio,
+                branch,
+                base,
+                prompt,
+            } => {
+                let repo = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| {
+                        repo.path == repositorio
+                            || repo.worktrees.iter().any(|wt| wt.path == repositorio)
+                    })
+                    .map(|repo| repo.id)
+                    .ok_or_else(|| {
+                        format!("repositório desconhecido: {}", repositorio.display())
+                    })?;
+                let branch = branch.trim().to_owned();
+                if branch.is_empty() {
+                    return Err("a branch precisa de um nome".to_owned());
+                }
+                let base = base.unwrap_or_else(|| "HEAD".to_owned());
+                let tarefa = prompt
+                    .map(|prompt| prompt.trim().to_owned())
+                    .filter(|prompt| !prompt.is_empty())
+                    .map(|prompt| (presets_de_agente().into_iter().next(), prompt))
+                    .and_then(|(agente, prompt)| agente.map(|agente| (agente, prompt)));
+                self.create_worktree_named(repo, branch, base, tarefa, cx);
+                None
+            }
             control::Acao::PresencaDeAgente {
                 agente,
                 evento,
@@ -364,6 +422,21 @@ impl Root {
 
     fn consultar(&self, consulta: &control::Consulta) -> control::Resposta {
         match consulta {
+            control::Consulta::Repos => control::Resposta::Repos(
+                self.state
+                    .repositories
+                    .iter()
+                    .map(|repo| control::RepoInfo {
+                        id: control::deeplink::codificar_id(&repo.path),
+                        name: repo.name.clone(),
+                        kind: match repo.kind {
+                            RepoKind::Git => "git".to_owned(),
+                            RepoKind::Folder => "folder".to_owned(),
+                        },
+                        worktrees: repo.worktrees.len(),
+                    })
+                    .collect(),
+            ),
             control::Consulta::Worktrees => control::Resposta::Worktrees(
                 self.state
                     .repositories

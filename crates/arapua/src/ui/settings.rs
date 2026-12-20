@@ -97,6 +97,10 @@ pub enum SettingsAction {
     FocusPath,
     /// Começa a editar o comando do gerenciador de arquivos.
     FocusManager,
+    /// Começa a editar a família de fonte do terminal.
+    FocusFont,
+    /// Volta a fonte do terminal ao padrão do tema.
+    FontPadrao,
     /// Volta o gerenciador ao padrão do sistema (`xdg-open`).
     ManagerPadrao,
     /// Liga/desliga o fps na barra de status.
@@ -121,6 +125,8 @@ pub enum SettingsAction {
     AlternarChave(ChaveDeAgente),
     /// Troca o teto de retenção de notificações por worktree.
     Retencao(usize),
+    /// Liga/desliga a cópia de arquivos locais ignorados na worktree nova.
+    CopiarArquivosLocais(bool),
     /// Cria o `scripts.json` de exemplo.
     CriarScriptsExemplo,
     /// Abre o gerenciador dos scripts globais.
@@ -144,6 +150,12 @@ pub enum ChaveDeAgente {
     Rico,
     /// Reabre o agente da aba com o comando que ele reportou.
     Retomada,
+    /// Notificação de desktop (freedesktop).
+    Sistema,
+    /// Som junto da notificação.
+    Som,
+    /// Silencia notificações e som.
+    NaoPerturbe,
 }
 
 /// Uma linha da seção `scripts`, com o texto já resolvido.
@@ -199,6 +211,10 @@ pub struct SettingsProps<'a> {
     pub file_manager: &'a str,
     /// O campo do gerenciador está em edição.
     pub editing_manager: bool,
+    /// Família de fonte do terminal digitada.
+    pub font_family: &'a str,
+    /// O campo da fonte está em edição.
+    pub editing_font: bool,
     /// Fase da pisca do cursor (o do terminal).
     pub cursor: bool,
     /// Posição do cursor no campo em edição (byte).
@@ -229,6 +245,14 @@ pub struct SettingsProps<'a> {
     pub resume_sessions: bool,
     /// Teto de notificações por worktree (`0` = ilimitado).
     pub notification_retention: usize,
+    /// Notificação de desktop ligada.
+    pub system_notifications: bool,
+    /// Som junto da notificação.
+    pub notification_sound: bool,
+    /// Não perturbe.
+    pub do_not_disturb: bool,
+    /// Copia arquivos locais ignorados para worktree nova.
+    pub copy_local_files: bool,
     /// Scripts efetivos da worktree ativa.
     pub scripts: &'a [ScriptRow],
     /// Caminho do `scripts.json` global.
@@ -345,6 +369,27 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 Some("escuro, claro ou seguindo o sistema".into()),
             ));
 
+            let mut locais = segmented("copiar-locais");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                locais = locais.child(choice(
+                    palette,
+                    format!("copiar-locais-{texto}"),
+                    texto,
+                    props.copy_local_files == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::CopiarArquivosLocais(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "copiar-locais",
+                "copiar arquivos locais",
+                locais.into_any_element(),
+                Some("leva .env, .envrc e configs ignoradas para a worktree nova".into()),
+            ));
+
             let minus = {
                 let on_action = on_action.clone();
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -457,11 +502,17 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     "tema-terminal",
                     "tema do terminal",
                     {
-                        let mut lista = div().flex().flex_col().gap_1();
+                        let mut grade = div()
+                            .id(ElementId::Name("settings-temas-grade".into()))
+                            .flex_none()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_2()
+                            .w_full();
                         for tema in TerminalTheme::ALL {
                             let selected = props.terminal_theme == tema;
                             let on_action = on_action.clone();
-                            lista = lista.child(palette_preview(
+                            grade = grade.child(palette_preview(
                                 palette,
                                 tema,
                                 selected,
@@ -470,7 +521,15 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                                 },
                             ));
                         }
-                        lista.into_any_element()
+                        div()
+                            .id(ElementId::Name("settings-temas-lista".into()))
+                            .flex()
+                            .flex_col()
+                            .h(px(theme::SETTINGS_THEME_GRID_HEIGHT))
+                            .w_full()
+                            .overflow_y_scroll()
+                            .child(grade)
+                            .into_any_element()
                     },
                     Some(
                         "vale para o que já está na tela e para o que for desenhado depois".into(),
@@ -505,6 +564,51 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 )
                 .into_any_element(),
                 Some("vale para o terminal e para o Ctrl+= / Ctrl+-".into()),
+            ));
+
+            let font_focus = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FocusFont, window, cx)
+                }
+            };
+            let font_padrao = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FontPadrao, window, cx)
+                }
+            };
+            column = column.child(row(
+                palette,
+                "fonte-familia",
+                "família da fonte",
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(field(
+                        palette,
+                        "settings-font-family",
+                        campo_de_texto(
+                            props.font_family,
+                            "padrão (JetBrainsMono Nerd Font)",
+                            palette,
+                            props.editing_font,
+                            props.cursor,
+                            props.caret,
+                        ),
+                        font_focus,
+                    ))
+                    .child(choice(
+                        palette,
+                        "fonte-familia-padrao",
+                        "padrão",
+                        props.font_family.is_empty(),
+                        font_padrao,
+                    ))
+                    .into_any_element(),
+                Some("família instalada no sistema; Enter confirma, Esc sai".into()),
             ));
 
             let focus = {
@@ -627,6 +731,24 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     "notificação rica do agente",
                     props.rich_agent_notifications,
                     "título e corpo vindos do hook, não do OSC 9",
+                ),
+                (
+                    ChaveDeAgente::Sistema,
+                    "notificação do sistema",
+                    props.system_notifications,
+                    "envia para a central de notificações do desktop",
+                ),
+                (
+                    ChaveDeAgente::Som,
+                    "som da notificação",
+                    props.notification_sound,
+                    "toca o som do sistema quando um agente avisa",
+                ),
+                (
+                    ChaveDeAgente::NaoPerturbe,
+                    "não perturbe",
+                    props.do_not_disturb,
+                    "silencia notificação do sistema e som",
                 ),
             ] {
                 let mut segment = segmented(format!("chave-{}", rotulo));
@@ -1243,6 +1365,7 @@ fn grupo_da_secao(section: Section) -> &'static str {
 /// Título da seção aberta.
 fn section_title(palette: &Palette, section: Section) -> impl IntoElement {
     div()
+        .flex_none()
         .flex()
         .flex_col()
         .gap_2()
@@ -1286,6 +1409,7 @@ fn row(
 
     div()
         .id(ElementId::Name(format!("settings-row-{key}").into()))
+        .flex_none()
         .flex()
         .flex_row()
         .items_start()
@@ -1315,11 +1439,18 @@ fn palette_preview(
     let palette = *palette;
     let cores = tema.colors();
 
-    let mut amostras = div().flex().flex_row().items_center().gap_2();
+    let mut amostras = div().flex().flex_row().items_center().gap_1().w_full();
     for (indice, cor) in cores.iter().enumerate() {
         // Chips das 8 cores normais e das 8 vivas, na ordem ANSI.
         let _ = indice;
-        amostras = amostras.child(div().w(px(14.0)).h(px(10.0)).rounded(px(2.0)).bg(rgb(*cor)));
+        amostras = amostras.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(10.0))
+                .rounded(px(2.0))
+                .bg(rgb(*cor)),
+        );
     }
 
     let texto = |cor: u32, trecho: &'static str| {
@@ -1333,11 +1464,13 @@ fn palette_preview(
     div()
         .id(ElementId::Name(format!("paleta-{}", tema.name()).into()))
         .occlude()
+        .flex_none()
         .flex()
         .flex_col()
         .gap_1()
         .p_2()
-        .w(px(380.0))
+        .w_full()
+        .min_w(px(0.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(rgb(palette.terminal_bg))
         .border_1()

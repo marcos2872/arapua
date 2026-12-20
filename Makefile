@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check bench quadro deps zmx fonte coverage coverage-check clean
+.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check bench quadro deps zmx fonte coverage coverage-check clean package-deb package-rpm package-appimage package-flatpak packages
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -100,6 +100,98 @@ desktop: shell ## instala o .desktop, o ícone, o handler de `arapua://` e a int
 		gtk-update-icon-cache -f -t "$(ICON_THEME)" >/dev/null 2>&1 || true; \
 	fi
 	@echo "desktop: $(DESKTOP_DIR)/arapua.desktop -> $(EXEC_PATH)"
+
+# Empacotamento Linux: reaproveita o binário release, o desktop e o ícone da marca. Os alvos
+# exigem a ferramenta de cada formato (`dpkg-deb`, `rpmbuild`, `appimagetool`, `flatpak-builder`).
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+DIST    := dist
+ARCH    := $(shell uname -m)
+DEB_ARCH := $(if $(filter x86_64,$(ARCH)),amd64,$(if $(filter aarch64 arm64,$(ARCH)),arm64,$(ARCH)))
+STAGE   := $(DIST)/stage
+
+release-bin:
+	$(CARGO) build -p $(PKG) --release --bin $(PKG)
+
+stage: release-bin
+	@rm -rf "$(STAGE)"; mkdir -p "$(STAGE)/usr/bin" "$(STAGE)/usr/share/applications" "$(STAGE)/usr/share/icons/hicolor/scalable/apps"
+	@install -m 755 "target/release/$(PKG)" "$(STAGE)/usr/bin/$(PKG)"
+	@install -m 644 branding/arapua-icon.svg "$(STAGE)/usr/share/icons/hicolor/scalable/apps/arapua.svg"
+	@install -m 644 LICENSE-MIT LICENSE-APACHE "$(STAGE)/usr/share/doc/arapua/" 2>/dev/null || true
+	@{ \
+		echo '[Desktop Entry]'; \
+		echo 'Type=Application'; \
+		echo 'Name=arapua'; \
+		echo 'Comment=Centro de comando para agentes de código em terminal persistente'; \
+		echo 'Exec=arapua %u'; \
+		echo 'Icon=arapua'; \
+		echo 'Terminal=false'; \
+		echo 'Categories=Development;'; \
+		echo 'MimeType=x-scheme-handler/arapua;'; \
+	} > "$(STAGE)/usr/share/applications/arapua.desktop"
+	@mkdir -p "$(STAGE)/usr/share/doc/arapua"
+	@install -m 644 LICENSE-MIT LICENSE-APACHE "$(STAGE)/usr/share/doc/arapua/" 2>/dev/null || true
+
+package-deb: stage ## gera dist/arapua_<versão>_<arch>.deb (dpkg-deb)
+	@command -v dpkg-deb >/dev/null 2>&1 || { echo 'package-deb: instale dpkg-dev'; exit 1; }
+	@rm -rf "$(DIST)/deb"; cp -a "$(STAGE)" "$(DIST)/deb"
+	@mkdir -p "$(DIST)/deb/DEBIAN"; \
+	{ \
+		echo 'Package: arapua'; \
+		echo 'Version: $(VERSION)'; \
+		echo 'Section: devel'; \
+		echo 'Priority: optional'; \
+		echo 'Architecture: $(DEB_ARCH)'; \
+		echo 'Maintainer: arapua <arapua@localhost>'; \
+		echo 'Depends: libc6, libwayland-client0, libxkbcommon0, libfontconfig1, libfreetype6, libvulkan1, libx11-6'; \
+		echo 'Description: Centro de comando nativo para agentes de codigo'; \
+		echo ' Terminal GPU com worktrees, sessoes persistentes (zmx) e presenca de agentes.'; \
+	} > "$(DIST)/deb/DEBIAN/control"; \
+	dpkg-deb --root-owner-group --build "$(DIST)/deb" "$(DIST)/arapua_$(VERSION)_$(DEB_ARCH).deb"
+	@echo "deb: $(DIST)/arapua_$(VERSION)_$(DEB_ARCH).deb"
+
+package-rpm: stage ## gera dist/arapua-<versão>-1.<arch>.rpm (rpmbuild)
+	@command -v rpmbuild >/dev/null 2>&1 || { echo 'package-rpm: instale rpm-build'; exit 1; }
+	@rm -rf "$(DIST)/rpmbuild"; mkdir -p "$(DIST)/rpmbuild/SPECS" "$(DIST)/rpmbuild/RPMS"
+	@{ \
+		echo 'Name: arapua'; \
+		echo 'Version: $(VERSION)'; \
+		echo 'Release: 1'; \
+		echo 'Summary: Centro de comando nativo para agentes de codigo'; \
+		echo 'License: MIT OR Apache-2.0'; \
+		echo 'AutoReqProv: no'; \
+		echo '%description'; \
+		echo 'Terminal GPU com worktrees, sessoes persistentes (zmx) e presenca de agentes.'; \
+		echo '%install'; \
+		echo 'mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/applications %{buildroot}/usr/share/icons/hicolor/scalable/apps %{buildroot}/usr/share/doc/arapua'; \
+		echo 'cp -a $(CURDIR)/$(STAGE)/. %{buildroot}/'; \
+		echo '%files'; \
+		echo '/usr/bin/arapua'; \
+		echo '/usr/share/applications/arapua.desktop'; \
+		echo '/usr/share/icons/hicolor/scalable/apps/arapua.svg'; \
+		echo '%dir /usr/share/doc/arapua'; \
+	} > "$(DIST)/rpmbuild/SPECS/arapua.spec"
+	rpmbuild -bb --define "_topdir $(CURDIR)/$(DIST)/rpmbuild" "$(DIST)/rpmbuild/SPECS/arapua.spec"
+	@cp "$(DIST)"/rpmbuild/RPMS/*/*.rpm "$(DIST)/" 2>/dev/null || true
+	@echo "rpm: $(DIST)"
+
+package-appimage: release-bin ## gera dist/arapua-<versão>-<arch>.AppImage (appimagetool)
+	@command -v appimagetool >/dev/null 2>&1 || { echo 'package-appimage: instale appimagetool'; exit 1; }
+	@rm -rf "$(DIST)/Arapua.AppDir"; mkdir -p "$(DIST)/Arapua.AppDir/usr/bin" "$(DIST)/Arapua.AppDir/usr/share/icons/hicolor/scalable/apps"
+	@install -m 755 "target/release/$(PKG)" "$(DIST)/Arapua.AppDir/usr/bin/$(PKG)"
+	@install -m 644 branding/arapua-icon.svg "$(DIST)/Arapua.AppDir/arapua.svg"
+	@printf '#!/bin/sh\nexec "$$APPDIR/usr/bin/arapua" "$$@"\n' > "$(DIST)/Arapua.AppDir/AppRun"; chmod +x "$(DIST)/Arapua.AppDir/AppRun"
+	@printf '[Desktop Entry]\nType=Application\nName=arapua\nExec=arapua %%u\nIcon=arapua\nTerminal=false\nCategories=Development;\nMimeType=x-scheme-handler/arapua;\n' > "$(DIST)/Arapua.AppDir/arapua.desktop"
+	@ln -sf arapua.svg "$(DIST)/Arapua.AppDir/.DirIcon"
+	ARCH="$(ARCH)" appimagetool "$(DIST)/Arapua.AppDir" "$(DIST)/arapua-$(VERSION)-$(ARCH).AppImage"
+	@echo "appimage: $(DIST)/arapua-$(VERSION)-$(ARCH).AppImage"
+
+package-flatpak: ## constrói o Flatpak com packaging/flatpak/org.arapua.Arapua.yml
+	@command -v flatpak-builder >/dev/null 2>&1 || { echo 'package-flatpak: instale flatpak-builder e o runtime org.freedesktop.Sdk 24.08'; exit 1; }
+	flatpak-builder --force-clean --repo="$(DIST)/flatpak-repo" "$(DIST)/flatpak-build" packaging/flatpak/org.arapua.Arapua.yml
+	flatpak build-bundle "$(DIST)/flatpak-repo" "$(DIST)/arapua-$(VERSION).flatpak" org.arapua.Arapua
+	@echo "flatpak: $(DIST)/arapua-$(VERSION).flatpak"
+
+packages: package-deb package-rpm package-appimage package-flatpak ## gera todos os pacotes Linux
 
 fmt: ## formata o código
 	$(CARGO) fmt --all

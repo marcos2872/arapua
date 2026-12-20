@@ -296,6 +296,20 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Política: matriz 3 × 2 (política × origem) para apagar e digitar texto | `politica::tests::politica_e_origem_decidem_a_confirmacao` |
 | Política: ação comum nunca pergunta; apagar e digitar são sensíveis; nome ida e volta | `politica::tests::{acao_comum_nunca_espera_confirmacao, apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao, nome_da_politica_ida_e_volta}` |
 
+## Spec 002 — Fase 8
+
+| Funcionalidade | Teste |
+|---|---|
+| Busca no terminal alcança scrollback e destaca a viewport | `terminal::screen::tests::busca_alcanca_o_scrollback_e_destaca_na_viewport` |
+| OSC 8: URI do hyperlink por célula e no grid | `terminal::screen::tests::hyperlink_osc8_aponta_para_a_celula` |
+| Hyperlink só aceita esquemas seguros no clique | `arapua::app::busca::tests::hyperlink_so_aceita_esquemas_seguros` |
+| Fallback de presença por processo/título/tela e sem sobrescrever hook | `core_state::agente::tests::{fallback_detecta_agente_por_processo_titulo_e_tela, fallback_nao_sobrescreve_hook_real_e_some_quando_sai}` |
+| `/proc/<pid>/stat` do processo em primeiro plano | `terminal::pty::tests::stat_do_proc_separa_comm_com_espacos` |
+| Cópia de arquivos locais ignorados para worktree nova | `git_repo::tests::worktree_nova_herda_so_arquivos_locais_ignorados`, `git_repo::tests::wildcard_de_arquivo_local_casa_nome_e_caminho` |
+| Chaves novas de notificação/som/não perturbe/cópia local/fonte do terminal | `arapua::settings::tests::notificacao_do_sistema_som_e_fonte_do_terminal_vao_e_voltam` |
+| CLI e deeplinks de `repo`, `worktree new/list` e `settings` | `control::cli::tests::repo_worktree_e_settings_viram_pedido`, `control::deeplink::tests::rotas_de_repo_e_worktree_novo` |
+| Temas de terminal: todas as paletas distintas e roundtrip do nome | `terminal::palette::tests::paletas_diferem_entre_si` |
+
 ## Desempenho (`#[ignore]`, `make bench` e `make quadro`)
 
 Bancadas de medição, não de correção: `#[ignore]` para não entrarem no `make test`, e sempre em

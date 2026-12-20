@@ -85,6 +85,7 @@ pub fn marca(
         dica.push_str(" · não lida");
     }
 
+    // Anel discreto: o estado é a borda e o glifo, não um bloco colorido competindo com o texto.
     let chip = div()
         .id(id)
         .flex()
@@ -92,14 +93,15 @@ pub fn marca(
         .justify_center()
         .size(px(theme::AGENT_BADGE_SIZE))
         .rounded(px(theme::AGENT_BADGE_SIZE / 2.0))
-        .bg(cor)
+        .bg(rgb(palette.surface))
+        .border_1()
+        .border_color(cor)
         .text_size(px(theme::MICRO_TEXT))
-        .text_color(rgb(palette.background))
+        .text_color(cor)
         .tooltip(tooltip::hint(dica, *palette));
 
     match (IconName::do_agente(&agente.id), inicial) {
-        // Marca do agente, na cor do fundo do chip (o chip já carrega o estado).
-        (Some(marca), _) => chip.child(icon(marca, 10.0, rgb(palette.background))),
+        (Some(marca), _) => chip.child(icon(marca, 10.0, cor)),
         // `OSC 7501` não diz qual agente falou: o registro vira ponto de estado.
         (None, None) => chip,
         (None, Some(inicial)) => chip.child(inicial),

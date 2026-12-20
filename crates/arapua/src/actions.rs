@@ -58,5 +58,9 @@ actions!(
         InspectorNotifications,
         /// Abre o inspetor de git (Ctrl+Alt+G).
         InspectorGit,
+        /// Maximiza/restaura o painel focado (Ctrl+Alt+Z).
+        TogglePaneZoom,
+        /// Modo foco: esconde sidebar, abas e barra de status (Ctrl+Alt+F).
+        ToggleFocusMode,
     ]
 );

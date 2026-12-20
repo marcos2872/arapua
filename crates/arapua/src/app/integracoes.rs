@@ -79,6 +79,106 @@ impl Root {
         self.dispatch(Event::RunSetup(id), cx);
     }
 
+    /// Depois que a worktree nova aparece, seleciona-a, abre o agente escolhido na primeira aba
+    /// e deixa o prompt esperando o processo subir.
+    pub(super) fn atender_tarefa_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some(tarefa) = self.tarefa_pendente.clone() else {
+            return;
+        };
+        let Some(id) = self
+            .state
+            .repositories
+            .iter()
+            .flat_map(|repo| repo.worktrees.iter())
+            .find(|worktree| worktree.path == tarefa.path)
+            .map(|worktree| worktree.id)
+        else {
+            return;
+        };
+        if self.state.selected_worktree != Some(id) {
+            self.dispatch(Event::SelectWorktree(id), cx);
+            return;
+        }
+        let Some(pane) = self.focused_pane() else {
+            return;
+        };
+        self.tarefa_pendente = None;
+        self.dispatch(Event::NewTab(pane), cx);
+        let Some(tab) = self.focused_tab() else {
+            return;
+        };
+        self.dispatch(
+            Event::SetTabTitle {
+                tab,
+                title: tarefa.agente.to_owned(),
+            },
+            cx,
+        );
+        self.abrir_agente_na_aba(tab, tarefa.agente, tarefa.prompt, cx);
+    }
+
+    /// Sobe o agente como processo da PTY (com `zmx`, se disponível) e agenda o prompt.
+    fn abrir_agente_na_aba(
+        &mut self,
+        tab: TabId,
+        agente: &'static str,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cwd = self.worktree_directory(tab);
+        let prefixo = self.sessao_para(tab);
+        let com_zmx = !prefixo.is_empty();
+        let ambiente = self.ambiente_da_aba(tab);
+        let envs: Vec<(&str, &str)> = ambiente
+            .iter()
+            .map(|(chave, valor)| (chave.as_str(), valor.as_str()))
+            .collect();
+        let (cols, rows) = {
+            let bounds = self.pane_bounds.borrow();
+            tamanho_do_painel(&self.state, &bounds, self.cell, tab).unwrap_or((80, 24))
+        };
+        let comando = [std::ffi::OsString::from(agente)];
+        match terminal::Terminal::spawn_with(cols, rows, cwd.as_deref(), &prefixo, &envs, &comando)
+        {
+            Ok(mut terminal) => {
+                let palette = *self.palette();
+                terminal.set_colors(
+                    palette.terminal_fg,
+                    palette.terminal_bg,
+                    palette == Palette::LIGHT,
+                );
+                terminal.set_palette(self.settings.terminal_theme);
+                self.terminals.insert(tab.get(), terminal);
+                if com_zmx {
+                    self.com_zmx.insert(tab.get());
+                }
+                self.prompt_pendente = Some(PromptPendente {
+                    tab,
+                    texto: prompt,
+                    quando: Instant::now() + Duration::from_millis(600),
+                });
+            }
+            Err(erro) => {
+                self.state.last_error = Some(format!("agente não abriu: {erro}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Digita o prompt inicial quando o agente já teve tempo de subir.
+    pub(super) fn atender_prompt_pendente(&mut self, cx: &mut Context<Self>) {
+        let Some(pendente) = self.prompt_pendente.clone() else {
+            return;
+        };
+        if Instant::now() < pendente.quando {
+            return;
+        }
+        self.prompt_pendente = None;
+        if self.aba(pendente.tab).is_some() {
+            self.digitar(pendente.tab, &pendente.texto, cx);
+        }
+    }
+
     /// Relê o resumo do git do worktree selecionado, numa thread.
     pub(super) fn carregar_resumo(&mut self) {
         self.resumo_due = None;
@@ -546,6 +646,13 @@ impl Root {
                     self.dispatch(Event::ReloadWorktrees, cx);
                 }
                 Err(mensagem) => {
+                    if self
+                        .tarefa_pendente
+                        .as_ref()
+                        .is_some_and(|tarefa| tarefa.path == path)
+                    {
+                        self.tarefa_pendente = None;
+                    }
                     if let Some(Overlay::Confirm(Dialog::NewWorktree {
                         repository: alvo,
                         erro,
@@ -605,6 +712,10 @@ impl Root {
                 self.confirm(Dialog::NewWorktree {
                     repository,
                     name: core_state::worktree_name(seed),
+                    prompt: String::new(),
+                    campo: CampoNovaWorktree::Nome,
+                    agentes: presets_de_agente(),
+                    agente: 0,
                     bases,
                     base: 0,
                     intocado: true,

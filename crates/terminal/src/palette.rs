@@ -14,11 +14,36 @@ pub enum Theme {
     Tomorrow,
     /// Solarized Dark.
     SolarizedDark,
+    /// Dracula.
+    Dracula,
+    /// Gruvbox Dark.
+    GruvboxDark,
+    /// Nord.
+    Nord,
+    /// One Dark.
+    OneDark,
+    /// Catppuccin Mocha.
+    CatppuccinMocha,
+    /// Tokyo Night.
+    TokyoNight,
+    /// Kanagawa.
+    Kanagawa,
 }
 
 impl Theme {
     /// Todas as paletas, na ordem em que aparecem na UI.
-    pub const ALL: [Self; 3] = [Self::Xterm, Self::Tomorrow, Self::SolarizedDark];
+    pub const ALL: [Self; 10] = [
+        Self::Xterm,
+        Self::Tomorrow,
+        Self::SolarizedDark,
+        Self::Dracula,
+        Self::GruvboxDark,
+        Self::Nord,
+        Self::OneDark,
+        Self::CatppuccinMocha,
+        Self::TokyoNight,
+        Self::Kanagawa,
+    ];
 
     /// As 16 cores, na ordem ANSI.
     #[must_use]
@@ -78,6 +103,132 @@ impl Theme {
                 0x0093_A1A1,
                 0x00FD_F6E3,
             ],
+            Self::Dracula => [
+                0x0021_222C,
+                0x00FF_5555,
+                0x0050_FA7B,
+                0x00F1_FA8C,
+                0x00BD_93F9,
+                0x00FF_79C6,
+                0x008B_E9FD,
+                0x00F8_F8F2,
+                0x0062_72A4,
+                0x00FF_6E6E,
+                0x0069_FF94,
+                0x00FF_FFA5,
+                0x00D6_ACFF,
+                0x00FF_92DF,
+                0x00A4_FFFF,
+                0x00FF_FFFF,
+            ],
+            Self::GruvboxDark => [
+                0x0028_2828,
+                0x00CC_241D,
+                0x0098_971A,
+                0x00D7_9921,
+                0x0045_8588,
+                0x00B1_6286,
+                0x0068_9D6A,
+                0x00A8_9984,
+                0x0092_8374,
+                0x00FB_4934,
+                0x00B8_BB26,
+                0x00FA_BD2F,
+                0x0083_A598,
+                0x00D3_869B,
+                0x008E_C07C,
+                0x00EB_DBB2,
+            ],
+            Self::Nord => [
+                0x003B_4252,
+                0x00BF_616A,
+                0x00A3_BE8C,
+                0x00EB_CB8B,
+                0x0081_A1C1,
+                0x00B4_8EAD,
+                0x0088_C0D0,
+                0x00E5_E9F0,
+                0x004C_566A,
+                0x00BF_616A,
+                0x00A3_BE8C,
+                0x00EB_CB8B,
+                0x0081_A1C1,
+                0x00B4_8EAD,
+                0x008F_BCBB,
+                0x00EC_EFF4,
+            ],
+            Self::OneDark => [
+                0x001E_2127,
+                0x00E0_6C75,
+                0x0098_C379,
+                0x00E5_C07B,
+                0x0061_AFEF,
+                0x00C6_78DD,
+                0x0056_B6C2,
+                0x00AB_B2BF,
+                0x005C_6370,
+                0x00E0_6C75,
+                0x0098_C379,
+                0x00E5_C07B,
+                0x0061_AFEF,
+                0x00C6_78DD,
+                0x0056_B6C2,
+                0x00FF_FFFF,
+            ],
+            Self::CatppuccinMocha => [
+                0x0045_475A,
+                0x00F3_8BA8,
+                0x00A6_E3A1,
+                0x00F9_E2AF,
+                0x0089_B4FA,
+                0x00F5_C2E7,
+                0x0094_E2D5,
+                0x00BA_C2DE,
+                0x0058_5B70,
+                0x00F3_8BA8,
+                0x00A6_E3A1,
+                0x00F9_E2AF,
+                0x0089_B4FA,
+                0x00F5_C2E7,
+                0x0094_E2D5,
+                0x00A6_ADB8,
+            ],
+            Self::TokyoNight => [
+                0x0015_161E,
+                0x00F7_768E,
+                0x009E_CE6A,
+                0x00E0_AF68,
+                0x007A_A2F7,
+                0x00BB_9AF7,
+                0x007D_CFFF,
+                0x00A9_B1D6,
+                0x0041_4868,
+                0x00F7_768E,
+                0x009E_CE6A,
+                0x00E0_AF68,
+                0x007A_A2F7,
+                0x00BB_9AF7,
+                0x007D_CFFF,
+                0x00C0_CAF5,
+            ],
+            Self::Kanagawa => [
+                0x0009_0618,
+                0x00C3_4043,
+                0x0076_946A,
+                0x00C0_A36E,
+                0x007E_9CD8,
+                0x0095_7FB8,
+                0x006A_9589,
+                0x00C8_C093,
+                0x0072_7169,
+                0x00E8_2424,
+                0x0098_BB6C,
+                0x00E6_C384,
+                0x007F_B4CA,
+                0x0093_8AA9,
+                0x007A_A89F,
+                0x00DC_D7BA,
+            ],
         }
     }
 
@@ -88,6 +239,13 @@ impl Theme {
             Self::Xterm => "xterm",
             Self::Tomorrow => "tomorrow",
             Self::SolarizedDark => "solarized-dark",
+            Self::Dracula => "dracula",
+            Self::GruvboxDark => "gruvbox-dark",
+            Self::Nord => "nord",
+            Self::OneDark => "one-dark",
+            Self::CatppuccinMocha => "catppuccin-mocha",
+            Self::TokyoNight => "tokyo-night",
+            Self::Kanagawa => "kanagawa",
         }
     }
 
@@ -104,6 +262,13 @@ impl Theme {
             Self::Xterm => "xterm",
             Self::Tomorrow => "tomorrow",
             Self::SolarizedDark => "solarized",
+            Self::Dracula => "dracula",
+            Self::GruvboxDark => "gruvbox",
+            Self::Nord => "nord",
+            Self::OneDark => "one dark",
+            Self::CatppuccinMocha => "catppuccin",
+            Self::TokyoNight => "tokyo night",
+            Self::Kanagawa => "kanagawa",
         }
     }
 }
@@ -142,7 +307,10 @@ mod tests {
 
     #[test]
     fn paletas_diferem_entre_si() {
-        assert_ne!(Theme::Xterm.colors(), Theme::Tomorrow.colors());
-        assert_ne!(Theme::Tomorrow.colors(), Theme::SolarizedDark.colors());
+        for (i, a) in Theme::ALL.iter().enumerate() {
+            for b in Theme::ALL.iter().skip(i + 1) {
+                assert_ne!(a.colors(), b.colors(), "{} vs {}", a.name(), b.name());
+            }
+        }
     }
 }

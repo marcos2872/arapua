@@ -17,6 +17,7 @@ use ghostty_vt::{
         RowIterator, Snapshot,
     },
     screen::{CellWide, Screen as Tela, TrackedGridRef},
+    search::{Scroll as SearchScroll, Search},
     selection::{FormatOptions, Selection},
     style::RgbColor,
     terminal::{Mode, ModeKind, Point, PointCoordinate, PointSpace},
@@ -200,6 +201,8 @@ pub struct Cell {
     pub bg: Option<Rgb>,
     /// Estilos do app para a célula.
     pub attrs: Attributes,
+    /// URI do hyperlink OSC 8, quando a célula tem um.
+    pub link: Option<Arc<str>>,
 }
 
 /// Forma do cursor pedida pelo app (DECSCUSR).
@@ -273,6 +276,19 @@ pub struct ImagePlacement {
     pub rgba: Arc<[u8]>,
 }
 
+/// Um trecho de uma busca na viewport, já quebrado por linha para desenhar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchHit {
+    /// Linha da viewport.
+    pub row: u16,
+    /// Coluna inicial (inclusive).
+    pub start: u16,
+    /// Coluna final (inclusive).
+    pub end: u16,
+    /// É o match selecionado no momento?
+    pub current: bool,
+}
+
 /// Snapshot da tela.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grid {
@@ -291,6 +307,8 @@ pub struct Grid {
     /// Seleção ativa na viewport, inclusive nas duas pontas:
     /// `(linha do início, coluna do início, linha do fim, coluna do fim)`.
     pub selection: Option<(u16, u16, u16, u16)>,
+    /// Destaques da busca ativa na viewport.
+    pub search: Vec<SearchHit>,
 }
 
 /// Emulador de terminal com a tela atual.
@@ -324,6 +342,8 @@ pub struct Screen {
     imagens: HashMap<(u32, u64), Arc<[u8]>>,
     /// Seleção de texto, presa ao conteúdo (não à viewport).
     selecao: Option<Selecao>,
+    /// Busca ativa (scrollback + viewport) e o match selecionado.
+    busca: Option<Search>,
 }
 
 /// Seleção de texto presa ao conteúdo.
@@ -417,6 +437,7 @@ impl Screen {
             wraps: vec![false; usize::from(rows)],
             imagens: HashMap::new(),
             selecao: None,
+            busca: None,
         })
     }
 
@@ -611,6 +632,140 @@ impl Screen {
 
         // Clique sem arrasto seleciona uma célula só: não é o que `Ctrl+C`/`copiar` copiam.
         inicio != fim
+    }
+
+    /// Define a busca (vazio ou `None` desliga). A busca cobre o scrollback e a tela ativa,
+    /// com letras ASCII sem diferenciar maiúsculas/minúsculas.
+    pub fn set_search(&mut self, needle: &str) {
+        if needle.is_empty() {
+            self.busca = None;
+            return;
+        }
+
+        if self.busca.is_none() {
+            let Ok(mut nova) = Search::new(&self.terminal) else {
+                return;
+            };
+            nova.set_select_scroll(Some(SearchScroll::IfNeeded)).ok();
+            self.busca = Some(nova);
+        }
+        let Some(busca) = self.busca.as_mut() else {
+            return;
+        };
+        if busca.set_needle(&self.terminal, Some(needle)).is_err() {
+            self.busca = None;
+            return;
+        }
+        busca.run(&self.terminal).ok();
+    }
+
+    /// Quantos matches a busca encontrou até agora.
+    pub fn search_total(&mut self) -> usize {
+        let Some(busca) = &mut self.busca else {
+            return 0;
+        };
+        busca.feed(&self.terminal).ok();
+        busca.total_matches().unwrap_or(0)
+    }
+
+    /// Seleciona o próximo match (`forward`) ou o anterior, rolando a viewport quando preciso.
+    pub fn search_next(&mut self, forward: bool) -> bool {
+        let Some(busca) = &mut self.busca else {
+            return false;
+        };
+        let escolhido = if forward {
+            busca.select_next(&self.terminal)
+        } else {
+            busca.select_prev(&self.terminal)
+        };
+        matches!(escolhido, Ok(true))
+    }
+
+    /// Índice do match selecionado (0 = o mais novo), quando há um.
+    pub fn search_selected(&self) -> Option<usize> {
+        self.busca
+            .as_ref()
+            .and_then(|busca| busca.selected_index().ok().flatten())
+    }
+
+    /// Destaques da busca na viewport, com o match selecionado marcado.
+    fn search_highlights(&mut self) -> Vec<SearchHit> {
+        let Some(busca) = &mut self.busca else {
+            return Vec::new();
+        };
+        busca.feed(&self.terminal).ok();
+        let selecionado = busca
+            .selected_match(&self.terminal)
+            .ok()
+            .flatten()
+            .map(|selecao| {
+                let inicio = self
+                    .terminal
+                    .point_from_grid_ref(&selecao.start(), PointSpace::Viewport)
+                    .ok()
+                    .flatten();
+                let fim = self
+                    .terminal
+                    .point_from_grid_ref(&selecao.end(), PointSpace::Viewport)
+                    .ok()
+                    .flatten();
+                (inicio, fim)
+            });
+        let Ok(matches) = busca.viewport_matches(&self.terminal) else {
+            return Vec::new();
+        };
+        let mut hits = Vec::new();
+        for selecao in matches {
+            let (Ok(Some(inicio)), Ok(Some(fim))) = (
+                self.terminal
+                    .point_from_grid_ref(&selecao.start(), PointSpace::Viewport),
+                self.terminal
+                    .point_from_grid_ref(&selecao.end(), PointSpace::Viewport),
+            ) else {
+                continue;
+            };
+            let atual = selecionado.is_some_and(|(s, e)| s == Some(inicio) && e == Some(fim));
+            let (a, b) = if (inicio.y, inicio.x) <= (fim.y, fim.x) {
+                (inicio, fim)
+            } else {
+                (fim, inicio)
+            };
+            for y in a.y..=b.y {
+                if y >= u32::from(self.rows) {
+                    break;
+                }
+                let col_inicio = if y == a.y { a.x } else { 0 };
+                let col_fim = if y == b.y {
+                    b.x
+                } else {
+                    self.cols.saturating_sub(1)
+                };
+                hits.push(SearchHit {
+                    row: y as u16,
+                    start: col_inicio,
+                    end: col_fim,
+                    current: atual,
+                });
+            }
+        }
+        hits
+    }
+
+    /// URI do hyperlink OSC 8 sob a célula da viewport, se houver.
+    pub fn hyperlink_at(&self, linha: u16, coluna: u16) -> Option<String> {
+        if linha >= self.rows || coluna >= self.cols {
+            return None;
+        }
+        let referencia = self
+            .terminal
+            .grid_ref(ponto_da_viewport(linha, coluna))
+            .ok()?;
+        let mut buffer = [0_u8; 1024];
+        let tamanho = referencia.hyperlink_uri(&mut buffer).ok()?;
+        if tamanho == 0 {
+            return None;
+        }
+        String::from_utf8(buffer[..tamanho].to_vec()).ok()
     }
 
     /// Texto da seleção, do jeito que o Ghostty copia: sem espaços à direita e com as linhas
@@ -879,10 +1034,32 @@ impl Screen {
                     }
 
                     row.set_dirty(false).ok();
-                    let wrapped = row
-                        .raw_row()
-                        .and_then(|raw| raw.is_wrapped())
+                    let raw = row.raw_row().ok();
+                    let wrapped = raw
+                        .as_ref()
+                        .and_then(|raw| raw.is_wrapped().ok())
                         .unwrap_or(false);
+                    let has_link = raw
+                        .as_ref()
+                        .and_then(|raw| raw.has_hyperlink().ok())
+                        .unwrap_or(false);
+                    if has_link {
+                        let mut link_buf = [0_u8; 1024];
+                        for (col, cell) in line.iter_mut().enumerate() {
+                            let col = col as u16;
+                            let ponto = Point::Viewport(PointCoordinate {
+                                x: col,
+                                y: u32::from(y),
+                            });
+                            if let Ok(referencia) = self.terminal.grid_ref(ponto)
+                                && let Ok(tamanho) = referencia.hyperlink_uri(&mut link_buf)
+                                && tamanho > 0
+                                && let Ok(uri) = std::str::from_utf8(&link_buf[..tamanho])
+                            {
+                                cell.link = Some(Arc::from(uri));
+                            }
+                        }
+                    }
                     dirty.push((usize::from(y), line, wrapped));
                 }
             }
@@ -924,6 +1101,7 @@ impl Screen {
             cursor,
             images,
             selection: self.selecao_na_viewport(),
+            search: self.search_highlights(),
         }
     }
 }
@@ -1205,6 +1383,7 @@ fn cell_of(cell: &ghostty_vt::render::CellIteration<'_>) -> Cell {
             invisible: style.invisible,
             strikethrough: style.strikethrough,
         }),
+        link: None,
     }
 }
 
@@ -1345,6 +1524,7 @@ mod tests {
             fg: None,
             bg: None,
             attrs,
+            link: None,
         };
         let base = assinatura_da_linha(&[celula(Glyph::Char('a'), Attributes::default())]);
 
@@ -1629,6 +1809,48 @@ mod tests {
         assert!(!screen.tem_selecao());
         assert_eq!(screen.grid().selection, None);
         assert_eq!(screen.selecao_texto(), None);
+    }
+
+    #[test]
+    fn busca_alcanca_o_scrollback_e_destaca_na_viewport() {
+        let mut screen = Screen::new(20, 3).expect("tela");
+        for linha in 0..12 {
+            screen.feed(format!("linha {linha} alvo\r\n").as_bytes());
+        }
+
+        screen.set_search("ALVO");
+        assert_eq!(screen.search_total(), 12);
+        assert!(screen.search_next(true), "seleciona um match");
+        assert!(screen.search_selected().is_some());
+        let grid = screen.grid();
+        assert!(
+            !grid.search.is_empty(),
+            "a busca deve aparecer na viewport: {:?}",
+            grid.search
+        );
+        assert!(grid.search.iter().any(|hit| hit.current));
+
+        screen.set_search("");
+        assert_eq!(screen.search_total(), 0);
+        assert!(screen.grid().search.is_empty());
+    }
+
+    #[test]
+    fn hyperlink_osc8_aponta_para_a_celula() {
+        let mut screen = Screen::new(40, 3).expect("tela");
+        screen.feed(b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\");
+
+        assert_eq!(
+            screen.hyperlink_at(0, 1).as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(screen.hyperlink_at(0, 20), None);
+        let grid = screen.grid();
+        assert_eq!(
+            grid.lines[0][0].link.as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(grid.lines[0][20].link, None);
     }
 
     #[test]

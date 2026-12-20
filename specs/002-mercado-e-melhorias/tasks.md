@@ -1,0 +1,116 @@
+# Tarefas: arapua — mercado, lacunas e melhorias (spec 002)
+
+**Spec**: [spec.md](spec.md) | **Contrato base**: [../001-arapua/spec.md](../001-arapua/spec.md)
+
+Marcação: `[x]` feito, `[~]` em andamento, `[ ]` pendente. Cada tarefa fecha com `make check`
+verde. Teste novo entra em `specs/001-arapua/tests.md`; UI é validada com `ARAPUA_UI_DEMO_*` ou
+função pura testável. Nada aqui pode criar painel permanente na área de trabalho: recurso novo vive
+em paleta, overlay sob demanda, atalho ou Configurações.
+
+## Fase 8 — Onda 1: terminal e conforto (sem UI nova)
+
+- [x] **T701** Busca no terminal (`Ctrl+F`) com destaque, próximo/anterior e navegação no
+  scrollback; `Esc` fecha e devolve o foco à grade; sem busca na saída do shell (procura no buffer
+  do emulador). Feito com `ghostty_vt::search::Search` (scrollback + viewport), barra flutuante e
+  `Screen::search_*` testado; `Ctrl+F` é tratado no terminal como copiar/colar.
+- [x] **T702** Notificação do sistema via freedesktop (`org.freedesktop.Notifications`), com som
+  opcional, silenciar superfície/aba, "não perturbe" e fallback silencioso quando não há D-Bus;
+  chaves novas em Configurações → notificações e teste de ida e volta no `config.json`.
+- [x] **T703** Fallback de presença de agente: quando não houver hook/OSC, usar processo em
+  foreground e título da aba (regras puras em `core-state::agente`, leitura fora da thread de UI);
+  não degradar a precisão de quem já emite OSC 3008/7501.
+- [x] **T704** OSC 8: expor `GridRef::hyperlink_uri` no `Grid`, desenhar sublinhado/estado e abrir
+  no clique com validação de esquema; atualizar `terminal-fidelidade.md`.
+- [~] **T705** IME/composição de texto no terminal: spike mínimo no GPUI + implementação do caminho
+  escolhido; se o GPUI não expuser o necessário, registrar o bloqueio e a alternativa em
+  `terminal-fidelidade.md` em vez de deixar meia implementação. Spike feito: GPUI 0.2.2 não expõe
+  eventos de composição/IME (`KeyDownEvent`/`KeyUpEvent` só têm `key_char`); bloqueio e caminho
+  (API upstream ou ponte Wayland/X11) registrados em `terminal-fidelidade.md` §IME.
+- [x] **T706** `Ctrl+1…9` para saltar para as worktrees visíveis (índice na dica/tooltip e na
+  paleta); registrar em `Shortcut::ALL` e recusar conflito como os demais atalhos. Feito como
+  atalho direto do terminal (mesmo caminho de `Ctrl+F`, preservando a convenção `Ctrl+Alt+…` dos
+  atalhos configuráveis); a paleta mostra `Ctrl+N` nas nove primeiras worktrees.
+- [~] **T707** QoL de abas e painéis: renomear aba inline, arrastar/reordenar abas, mover aba entre
+  painéis, menu de contexto da aba (renomear, fechar, fechar outras) e fechar só no hover.
+  Parcial: `×` só aparece na aba selecionada/no hover; renomear inline, drag/reorder, mover entre
+  painéis e menu de contexto ficam pendentes.
+- [x] **T708** Zoom de painel: maximizar/restaurar um split preservando as razões; atalho e item de
+  paleta; distinto do zoom de fonte (`Ctrl+Alt+I/O`).
+- [x] **T709** Worktree nova herda arquivos locais ignorados do checkout principal (`.env`,
+  `.envrc`, configs locais), nunca arquivos não rastreados; padrões configuráveis por repositório
+  (`.arapua/arapuaignore` ou chave equivalente) e opção em Configurações.
+- [x] **T710** Criar worktree a partir de tarefa: campo opcional de prompt no diálogo de nova
+  worktree, escolha de preset de agente e início do agente já na primeira aba; nome da branch
+  derivado localmente/editável (sem LLM).
+- [x] **T711** Paridade de CLI e deeplinks: subcomandos `worktree` (list/new/archive/delete),
+  `repo` (list/add/remove) e `settings` (abrir seção) com rotas equivalentes em `arapua://`,
+  respeitando `automated_action_policy`.
+- [x] **T712** Temas e tipografia do terminal: 8–12 paletas curadas com preview em Configurações e
+  escolha de família de fonte persistida em `config.json`; manter `xterm` como default.
+- [x] **T713** Modo foco: atalho/paleta esconde sidebar, tab strip e barra de status e expande o
+  terminal; repetir restaura. Estado de sessão (não grava no disco) ou chave própria em
+  `config.json` se for útil entre boots — decidir no teste.
+- [~] **T714** Polimento minimalista da sidebar e abas: seleção com acento fino, ações no hover/`⋯`,
+  agente como ponto/anel pequeno, aba ativa discreta, `×` no hover e hoist opcional de quem espera
+  você (sem seção nova); atualizar `02-interface-e-aparencia.md`. Parcial: acento fino na linha
+  selecionada, anel discreto no agente e `×` no hover feitos; hoist opcional e atualização do
+  documento de interface ficam pendentes.
+- [ ] **T715** Passe visual de consistência: spacing/radii/contraste do kit, foco de teclado
+  visível, toasts, empty states, tema claro, transições de 120–180 ms e opção "reduzir movimento";
+  conferir com screenshots de `ARAPUA_UI_DEMO_*`.
+- [x] **T716** Empacotamento Linux: targets `make` para `.deb`, RPM, AppImage e Flatpak (e receita
+  AUR), usando o `make release` atual; reaproveitar a instalação de desktop/ícone já existente e
+  documentar em `docs/dev.md`. Feito (`package-deb`, `package-rpm`, `package-appimage`,
+  `package-flatpak`, `packages`), com manifest Flatpak, `PKGBUILD` AUR e seção em `docs/dev.md`;
+  os artefatos não foram gerados nesta máquina (ferramentas de pacote ausentes).
+
+## Fase 9 — Onda 2: atenção, revisão e fluxo de agentes
+
+- [ ] **T721** Overlay "Atenção": lista única dos agentes/superfícies esperando o usuário, ordenada
+  por tempo de espera, com salto por `Enter`, marcar como lido e fechar com `Esc`; atalho registrado
+  em `Shortcut::ALL` e item de paleta; sem painel fixo.
+- [ ] **T722** Overlay "Revisão" (leitura): para a worktree ativa, lista de arquivos alterados e
+  diff por arquivo/hunk (working tree + staged), aberto por paleta/atalho e fechado com `Esc`;
+  leitura do git fora da thread de UI.
+- [ ] **T723** Revisão (ações): stage/unstage, commit com mensagem, descartar alterações com
+  confirmação e abrir no `lazygit`/gerenciador configurado quando o usuário preferir; operações
+  destrutivas respeitam `automated_action_policy`.
+- [ ] **T724** Checkpoints de worktree: snapshot barato antes de rodar agente/script (refs ocultas
+  ou equivalente sem tocar HEAD/index), listar/restaurar/descartar checkpoint; testes em
+  `git-repo` com repositório real e `tempfile`.
+- [ ] **T725** Broadcast: enviar um texto a todos os agentes vivos do worktree/projeto (ou todos da
+  janela) com confirmação e relatório por alvo; disponível na paleta e no CLI, sem botão fixo na
+  barra.
+- [ ] **T726** Presets de agente: detectar binários instalados (Claude, Codex, OpenCode, Pi, Amp…),
+  abrir agente em nova aba a partir da paleta/menu com preset configurável em Configurações;
+  reutilizar o caminho de sessão/hook existente.
+- [ ] **T727** Auto-arquivo/prune de worktrees: opção em Configurações para arquivar ou apagar após
+  N dias sem atividade ou após branch integrada; nunca apagar sem confirmação/política explícita e
+  preservar layout até o arquivamento.
+- [ ] **T728** Tray opcional (StatusNotifierItem): ícone com contagem de quem espera você, clique
+  abre/joga para a janela, menu mínimo; desligado por padrão em Configurações; degradar sem erro
+  quando não houver tray.
+
+## Fase 10 — Onda 3: sob demanda
+
+- [ ] **T731** Busca e retomada de sessões: indexar conversas dos agentes por projeto e retomar uma
+  conversa; handover entre agentes diferentes fica como spike separado.
+- [ ] **T732** Uso de tokens/limites: leitura opcional do uso/contexto dos agentes com chip em
+  Configurações ou barra de status (desligado por padrão); sem envio de dados para fora.
+- [ ] **T733** Skills e MCP por agente em Configurações → agentes: instalar/listar/remover skills e
+  servidores MCP conhecidos por agente, idempotente e com dry-run.
+- [ ] **T734** Múltiplas contas de agente por projeto: diretório de configuração/env por conta,
+  escolhida ao abrir a aba, como o GitHub por projeto já faz; nunca guardar credenciais no app.
+- [ ] **T735** Agendamento simples: rodar script ou enviar prompt em horário/gatilho (ex.: script
+  falhou), com fila e cancelamento visíveis; não copiar "Overlord"/regras complexas.
+- [ ] **T736** SSH remoto (spike): validar `zmx` remoto, túnel multiplexado e leitura de OSC sobre
+  SSH; só implementar se o custo couber depois do loop local.
+- [ ] **T737** MCP local fino sobre o CLI/socket existente, se houver demanda de agentes controlando
+  o arapua; sem duplicar comandos nem expor I/O arbitrário.
+
+## Fora de escopo (não copiar agora)
+
+Kanban/task board, editor e árvore de arquivos embutidos, chat com LLM, nuvem/celular, relay de
+celular, mesh entre agentes, analytics/crash reporting, catálogo de editores externos, inspetor de
+forge/PR/CI (no máximo status somente leitura via `gh` atrás de Configurações, decisão futura),
+updater próprio (pacotes Linux cobrem).

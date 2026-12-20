@@ -9,9 +9,13 @@ impl Render for Root {
         // A célula é medida na fonte real: é ela que define colunas da PTY, desenho, mouse e
         // seleção. A métrica só muda com o tamanho da fonte — medir a cada quadro custava o
         // `resolve_font` (hash da família e dos fallbacks) e o `advance` sem necessidade.
-        if self.cell_font_size != Some(self.font_size) {
-            self.cell = cell_metrics(window, self.font_size);
+        let familia = self.settings.terminal_font_family().to_owned();
+        if self.cell_font_size != Some(self.font_size)
+            || self.cell_font_family.as_deref() != Some(familia.as_str())
+        {
+            self.cell = cell_metrics(window, self.font_size, &familia);
             self.cell_font_size = Some(self.font_size);
+            self.cell_font_family = Some(familia);
         }
         self.appearance = window.appearance();
 
@@ -138,6 +142,8 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_inspector_notifications))
             .on_action(cx.listener(Self::on_inspector_git))
+            .on_action(cx.listener(Self::on_toggle_pane_zoom))
+            .on_action(cx.listener(Self::on_toggle_focus_mode))
             .child(title_bar(
                 &palette,
                 props,
@@ -149,7 +155,11 @@ impl Render for Root {
                 Some(Overlay::Kit) => crate::ui::kit::gallery::gallery(&palette),
                 _ => self.content(cx).into_any_element(),
             })
-            .child(status_bar(&palette, self.status_line(), self.fps_line()))
+            .children(self.busca_bar_element(&palette, cx))
+            .children(
+                (!self.focus_mode)
+                    .then(|| status_bar(&palette, self.status_line(), self.fps_line())),
+            )
             // `deferred` garante que a camada modal pinte por cima da sidebar e do painel.
             .children(overlay_element.map(gpui::deferred));
 

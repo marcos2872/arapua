@@ -46,17 +46,23 @@ impl Root {
         let atalho = |shortcut| Some(self.chord_label(shortcut));
 
         // Worktrees: um item por linha da sidebar.
+        let numeradas = self.worktrees_visiveis();
         for repository in &self.state.repositories {
             for worktree in &repository.worktrees {
                 let detalhe = worktree.branch.as_ref().map_or_else(
                     || repository.name.clone(),
                     |branch| format!("{} · {branch}", repository.name),
                 );
+                let numero = numeradas
+                    .iter()
+                    .position(|id| *id == worktree.id)
+                    .filter(|indice| *indice < 9)
+                    .map(|indice| format!("Ctrl+{}", indice + 1));
                 itens.push(item(
                     format!("worktree-{}", worktree.id.get()),
                     format!("ir para {}", worktree.name),
                     Some(detalhe),
-                    None,
+                    numero,
                     Categoria::Worktree,
                     self.state.selected_worktree != Some(worktree.id),
                     "já está na tela",
@@ -259,6 +265,38 @@ impl Root {
             true,
             "",
             Acao::Sidebar,
+        ));
+        itens.push(item(
+            "maximizar-painel",
+            if self.pane_zoom.is_some() {
+                "restaurar painel"
+            } else {
+                "maximizar painel"
+            },
+            None,
+            atalho(Shortcut::TogglePaneZoom),
+            Categoria::Painel,
+            pane.is_some(),
+            "nenhum painel",
+            if pane.is_some() {
+                Acao::ZoomPainel
+            } else {
+                Acao::Nada
+            },
+        ));
+        itens.push(item(
+            "modo-foco",
+            if self.focus_mode {
+                "sair do modo foco"
+            } else {
+                "modo foco"
+            },
+            None,
+            atalho(Shortcut::ToggleFocusMode),
+            Categoria::Painel,
+            true,
+            "",
+            Acao::ModoFoco,
         ));
 
         // Notificações e inspetores.
@@ -491,6 +529,8 @@ impl Root {
                 });
             }
             Acao::Sidebar => self.sidebar_visible = !self.sidebar_visible,
+            Acao::ZoomPainel => self.alternar_zoom_painel(cx),
+            Acao::ModoFoco => self.alternar_modo_foco(cx),
             Acao::Inspetor(painel) => self.alternar_inspetor(painel, cx),
             Acao::RodarScript(id) => self.rodar_script(&id, cx),
             Acao::PararScript(aba) => self.parar_script(aba, cx),
