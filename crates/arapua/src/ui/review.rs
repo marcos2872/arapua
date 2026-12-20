@@ -334,7 +334,7 @@ pub fn review(
         )
         .child(modal::rodape(
             &palette,
-            Some("↑↓ arquivo · s prepara/desprepara · d descarta · c commit · r recarrega · g abre externo · Esc fecha"),
+            Some("↑↓ arquivo · s stage · d descarta · c commit · r recarrega · g externo · Esc fecha"),
             vec![
                 acao_btn(
                     "revisao-atualizar",
