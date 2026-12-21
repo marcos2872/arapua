@@ -112,7 +112,7 @@ pub fn run_button(
 
     primario = primario.child(match &state {
         RunButtonState::Criar => icon(IconName::Plus, theme::ICON_SIZE_SM, rgb(palette.accent)),
-        _ => icon(IconName::Play, theme::ICON_SIZE_SM, rgb(palette.success)),
+        _ => icon(IconName::Play, theme::ICON_SIZE_SM, rgb(palette.text_muted)),
     });
     primario = primario.child(div().text_xs().text_color(rgb(palette.text)).child(rotulo));
 

@@ -163,7 +163,6 @@ pub fn title_bar(
                     palette,
                     IconName::Worktree,
                     context.worktree,
-                    false,
                 )))
                 .child(separador(palette))
         };
@@ -171,7 +170,6 @@ pub fn title_bar(
             palette,
             IconName::Branch,
             context.branch,
-            true,
         ))));
     } else {
         bar = bar.child(div().flex_1());

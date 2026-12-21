@@ -246,8 +246,8 @@ e texto principal; com dica (tooltip) e variante de carregamento. Consome o `mou
 barra de título não arrastar a janela.
 
 **Chip e selo.** Chip discreto: ícone de 13 px + texto de 12 px em `shell-muted`. Chip técnico:
-mesma anatomia em mono 12 px para worktree/branch/conta; variante de destaque usa ícone âmbar e
-texto principal. Selo: texto de 12 px na cor pedida, com borda de 1 px e padding 4 px. Filtro:
+mesma anatomia em mono 12 px para worktree/branch/conta, sempre em `shell-muted` (contexto não é
+sinal). Selo: texto de 12 px na cor pedida, com borda de 1 px e padding 4 px. Filtro:
 ligado usa fundo `accent_soft`, borda e texto âmbar; desligado, superfície e texto apagado; hover
 troca fundo e sobe o texto.
 
@@ -270,18 +270,23 @@ padrão; Enter/Space confirmam apenas o botão focado.
 escolhido em `accent_soft` com borda âmbar); stepper `[−] valor [+]` com pontas desabilitadas no
 limite e valor de 56 px.
 
-**Abas.** Altura cheia do strip de 34 px, padding horizontal 12, texto de 14. Selecionada: fundo
-`surface`, texto principal e **sublinhado âmbar de 2 px** na base; as demais: fundo da janela, texto
-apagado, base sem destaque; hover sobe o texto. Fechar é um alvo de 24 px (ícone de 10 px) com raio 4.
+**Abas.** Altura cheia do strip de 34 px, padding horizontal 12, texto de 14. Selecionada no painel
+focado: fundo `surface`, texto principal e **sublinhado âmbar de 2 px** na base; selecionada em
+painel sem foco: fundo `surface`, texto principal e base sem acento; as demais: fundo da janela,
+texto apagado, base sem destaque; hover sobe o texto. Os acessórios do strip (`+`, dividir à
+direita, dividir abaixo) aparecem só no painel focado; os demais painéis ganham-nos ao receber foco
+(atalhos e paleta continuam valendo). Fechar é um alvo de 24 px (ícone de 10 px) com raio 4.
 
 **Barra de título.** 40 px, fundo de superfície, borda inferior de 1 px. À esquerda menu e nome;
 no meio um **breadcrumb técnico em mono** com ícone de worktree, separador `/`, worktree e branch
-(ícone âmbar na branch); à direita chip de conta em mono, botão de rodar (split retangular de 26 px
-com seta de 24 px), e controles de janela de 28 px. Arrasta a janela; duplo clique maximiza.
+(ambos neutros, sem âmbar); à direita chip de conta em mono, botão de rodar (split retangular de
+26 px com seta de 24 px; o ícone de play é neutro e só o ponto verde indica execução), e controles
+de janela de 28 px. Arrasta a janela; duplo clique maximiza.
 
 **Sidebar.** Fundo `surface` com borda direita de 1 px; cabeçalho `worktrees` em mono 12 px e `+`.
 Cabeçalhos de repositório têm hover e contagem em mono; worktree selecionada usa `accent_soft`,
-título âmbar e trilho âmbar de 2 px à esquerda; ações (`⋯`, `+`) ficam sempre visíveis.
+texto principal e trilho âmbar de 2 px à esquerda; o ponto de não lidas é um círculo contornado em
+ouro de cautela com a contagem; ações (`⋯`, `+`) ficam sempre visíveis.
 
 **Configurações.** Navegação à esquerda (200 px, fundo `surface`, grupos em mono, item ativo em
 `accent_soft` + borda âmbar); conteúdo à direita com largura máxima de 840 px; título da seção com

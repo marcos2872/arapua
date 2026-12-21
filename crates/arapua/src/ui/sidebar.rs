@@ -306,11 +306,7 @@ pub fn row(
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_sm()
-                                .text_color(rgb(if selected {
-                                    palette.accent
-                                } else {
-                                    palette.text
-                                }))
+                                .text_color(rgb(palette.text))
                                 .child(title.into()),
                         )
                         .children(detail.map(|detail| {

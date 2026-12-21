@@ -60,9 +60,11 @@ pub fn ponto(
         .justify_center()
         .size(px(theme::AGENT_BADGE_SIZE))
         .rounded(px(theme::AGENT_BADGE_SIZE / 2.0))
-        .bg(rgb(palette.warning))
+        .bg(rgb(palette.surface))
+        .border_1()
+        .border_color(rgb(palette.warning))
         .text_size(px(theme::MICRO_TEXT))
-        .text_color(rgb(palette.background));
+        .text_color(rgb(palette.warning));
 
     if let Some(texto) = texto {
         circulo = circulo.child(texto);

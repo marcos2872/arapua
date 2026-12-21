@@ -95,7 +95,7 @@ use crate::{
         settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
         status_bar::{error_banner, status_bar},
-        tab::tab,
+        tab::{EstadoDaAba, tab},
         tab_strip::tab_strip,
         terminal_images::TerminalImages,
         terminal_view::{CellMetrics, cell_metrics, terminal_view},

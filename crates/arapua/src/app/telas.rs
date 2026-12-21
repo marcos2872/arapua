@@ -2532,7 +2532,13 @@ impl Root {
         let mut tabs = Vec::new();
         for item in &pane.tabs {
             let id: TabId = item.id;
-            let selecionada = pane.selected == Some(id);
+            let estado_aba = if pane.selected == Some(id) && focused {
+                EstadoDaAba::SelecionadaComFoco
+            } else if pane.selected == Some(id) {
+                EstadoDaAba::Selecionada
+            } else {
+                EstadoDaAba::Normal
+            };
 
             // Marca do agente da aba (o mesmo glifo da sidebar, `02` §3.2).
             let badge =
@@ -2580,7 +2586,7 @@ impl Root {
                 id.get(),
                 titulo,
                 dicas.fechar_aba.clone(),
-                selecionada,
+                estado_aba,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.dispatch(Event::SelectTab(id), cx);
                 }),
@@ -2590,44 +2596,48 @@ impl Root {
             ));
         }
 
-        let actions = vec![
-            icon_button_with_hint(
-                &palette,
-                gpui::ElementId::NamedInteger(
-                    SharedString::new_static("pane-new-tab"),
-                    pane_id.get(),
+        let actions = if focused {
+            vec![
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("pane-new-tab"),
+                        pane_id.get(),
+                    ),
+                    IconName::Plus,
+                    dicas.nova_aba.clone(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Event::NewTab(pane_id), cx);
+                    }),
                 ),
-                IconName::Plus,
-                dicas.nova_aba.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::NewTab(pane_id), cx);
-                }),
-            ),
-            icon_button_with_hint(
-                &palette,
-                gpui::ElementId::NamedInteger(
-                    SharedString::new_static("pane-split-right"),
-                    pane_id.get(),
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("pane-split-right"),
+                        pane_id.get(),
+                    ),
+                    IconName::SplitRight,
+                    dicas.dividir_direita.clone(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
+                    }),
                 ),
-                IconName::SplitRight,
-                dicas.dividir_direita.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
-                }),
-            ),
-            icon_button_with_hint(
-                &palette,
-                gpui::ElementId::NamedInteger(
-                    SharedString::new_static("pane-split-down"),
-                    pane_id.get(),
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("pane-split-down"),
+                        pane_id.get(),
+                    ),
+                    IconName::SplitDown,
+                    dicas.dividir_abaixo.clone(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);
+                    }),
                 ),
-                IconName::SplitDown,
-                dicas.dividir_abaixo.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);
-                }),
-            ),
-        ];
+            ]
+        } else {
+            Vec::new()
+        };
 
         let border = if focused {
             rgb(palette.accent)

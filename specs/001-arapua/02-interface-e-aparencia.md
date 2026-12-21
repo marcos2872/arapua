@@ -178,7 +178,8 @@ alternativa.
 - Abas de largura fixa, em scroller horizontal quando transborda.
 - A aba ativa recebe o realce; abas de painéis não focados ficam desaturadas.
 - Acessórios no final do strip: botão de **nova aba** (`+`), dividir à direita, dividir abaixo e
-  o botão do inspetor.
+  o botão do inspetor. Só aparecem no painel focado; os demais painéis os revelam ao receber foco
+  (os atalhos e a paleta continuam valendo).
 - Não há renomear aba inline, nem arrastar aba para reordenar, nem drop na borda para criar
   split.
 
@@ -193,6 +194,8 @@ alternativa.
 - Progresso reportado pelo programa (`OSC 9;4`) pinta o indicador da aba: azul (indeterminado ou
   determinado), vermelho em erro, laranja em pausa.
 - O badge do agente é o mesmo glifo da sidebar (marca do agente + estado).
+- Só a aba selecionada do painel focado recebe o sublinhado âmbar; no painel sem foco a seleção
+  fica no fundo da superfície e no texto principal.
 - O `×` só aparece no hover/selecionada.
 - **Não existem**: shimmer de ocupado, cor de tint por aba, renomear inline (o nome vem do CLI e do
   `OSC 2`).

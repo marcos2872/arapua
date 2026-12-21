@@ -36,19 +36,8 @@ pub fn chip_tecnico(
     palette: &Palette,
     nome: IconName,
     texto: impl Into<SharedString>,
-    destaque: bool,
 ) -> impl IntoElement {
     let palette = *palette;
-    let cor_icone = if destaque {
-        palette.accent
-    } else {
-        palette.text_muted
-    };
-    let cor_texto = if destaque {
-        palette.text
-    } else {
-        palette.text_muted
-    };
     div()
         .flex()
         .items_center()
@@ -56,8 +45,8 @@ pub fn chip_tecnico(
         .min_w(px(0.0))
         .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
         .text_xs()
-        .text_color(rgb(cor_texto))
-        .child(icon(nome, theme::ICON_SIZE_SM, rgb(cor_icone)))
+        .text_color(rgb(palette.text_muted))
+        .child(icon(nome, theme::ICON_SIZE_SM, rgb(palette.text_muted)))
         .child(
             div()
                 .min_w(px(0.0))

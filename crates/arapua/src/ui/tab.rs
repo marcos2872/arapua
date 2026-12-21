@@ -13,6 +13,17 @@ use crate::{
     },
 };
 
+/// Estado visual da aba: o sublinhado âmbar só existe na selecionada do painel focado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EstadoDaAba {
+    /// Aba comum do strip.
+    Normal,
+    /// Aba selecionada de um painel sem foco: superfície e texto principal, sem âmbar.
+    Selecionada,
+    /// Aba selecionada do painel focado: superfície, texto principal e sublinhado âmbar.
+    SelecionadaComFoco,
+}
+
 /// Aba com título, marca de agente e botão de fechar.
 ///
 /// `key` identifica a aba para o `ElementId`; `title` já vem montado (título + badge) porque a
@@ -22,10 +33,12 @@ pub fn tab(
     key: u64,
     title: impl IntoElement,
     close_hint: impl Into<SharedString>,
-    selected: bool,
+    estado: EstadoDaAba,
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let selected = estado != EstadoDaAba::Normal;
+    let focused = estado == EstadoDaAba::SelecionadaComFoco;
     let background = if selected {
         rgb(palette.surface)
     } else {
@@ -82,8 +95,10 @@ pub fn tab(
         .text_sm()
         .text_color(text_color)
         .border_b_2()
-        .border_color(if selected {
+        .border_color(if focused {
             rgb(palette.accent)
+        } else if selected {
+            rgb(palette.surface)
         } else {
             rgb(palette.background)
         })
