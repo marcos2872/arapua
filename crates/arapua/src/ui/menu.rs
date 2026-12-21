@@ -115,7 +115,7 @@ pub fn menu(
         &palette,
         "about",
         IconName::Info,
-        "Sobre",
+        "sobre",
         None,
         None,
         true,
@@ -129,7 +129,7 @@ pub fn menu(
         &palette,
         "settings",
         IconName::Cog,
-        "Configurações",
+        "configurações",
         // O atalho vem do mapa: pode ter sido trocado em Configurações.
         Some(keymap::label(shortcuts, Shortcut::OpenSettings).into()),
         None,

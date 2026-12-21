@@ -27,10 +27,12 @@ pub fn status_bar(
         .h(px(theme::STATUS_BAR_HEIGHT))
         .px_3()
         .flex_none()
+        .bg(rgb(palette.surface))
+        .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
         .text_xs()
         .text_color(rgb(palette.text_muted))
         .border_t_1()
-        .border_color(rgb(palette.border))
+        .border_color(rgb(palette.divider))
         .child(
             div()
                 .flex_1()
@@ -71,11 +73,12 @@ pub fn error_banner(
         .py(px(theme::SPACE_XS))
         .flex_none()
         .bg(rgb(palette.surface))
-        .border_t_1()
+        .border_l_2()
         .border_color(rgb(palette.danger))
         .child(
             div()
                 .flex_none()
+                .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                 .text_xs()
                 .text_color(rgb(palette.danger))
                 .child("erro"),

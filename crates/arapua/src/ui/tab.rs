@@ -81,14 +81,18 @@ pub fn tab(
         .bg(background)
         .text_sm()
         .text_color(text_color)
-        .border_t_1()
+        .border_b_2()
         .border_color(if selected {
             rgb(palette.accent)
         } else {
-            rgb(palette.border)
+            rgb(palette.background)
         })
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(palette.surface_hover)))
+        .hover(move |style| {
+            style
+                .bg(rgb(palette.surface_hover))
+                .text_color(rgb(palette.text))
+        })
         .on_click(on_select)
         .child(title)
         .child(close)

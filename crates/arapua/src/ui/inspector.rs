@@ -196,7 +196,7 @@ pub fn inspector(
                     .tooltip(crate::ui::tooltip::hint("fechar", palette)),
             ),
     )
-    .child(div().h(px(1.0)).bg(rgb(palette.border)))
+    .child(div().h(px(1.0)).bg(rgb(palette.divider)))
     .child(corpo)
 }
 

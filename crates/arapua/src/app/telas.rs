@@ -513,7 +513,7 @@ impl Root {
                 props.confirm_loading = apagando;
                 props.error = erro.clone().map(SharedString::from);
                 props.foco = Some(self.confirm_focus_confirm);
-                props.dica = Some("Tab escolhe · ↵ confirma · Esc cancela".into());
+                props.dica = Some("Tab alterna · Esc cancela".into());
 
                 Some(
                     dialog(
@@ -636,7 +636,7 @@ impl Root {
                 let mut props = DialogProps::new("nova worktree", message, rotulo);
                 props.confirm_loading = criando;
                 props.error = erro.clone().map(SharedString::from);
-                props.dica = Some("Tab alterna campo · ↑↓ escolhe · ↵ cria · Esc fecha".into());
+                props.dica = Some("Tab campo · ↵ cria · Esc fecha".into());
                 let rotulo_kit = crate::ui::kit::section::rotulo;
                 props.body = Some(
                     div()
@@ -744,7 +744,7 @@ impl Root {
                 let mut props = DialogProps::new("remover repositório", &message, "remover");
                 props.confirmacao = Variante::Danger;
                 props.foco = Some(self.confirm_focus_confirm);
-                props.dica = Some("Tab escolhe · ↵ confirma · Esc cancela".into());
+                props.dica = Some("Tab alterna · Esc cancela".into());
 
                 Some(
                     dialog(
@@ -767,7 +767,7 @@ impl Root {
                 let mut props = DialogProps::new("descartar alterações", &message, "descartar");
                 props.confirmacao = Variante::Danger;
                 props.foco = Some(self.confirm_focus_confirm);
-                props.dica = Some("Tab escolhe · ↵ confirma · Esc cancela".into());
+                props.dica = Some("Tab alterna · Esc cancela".into());
                 Some(
                     dialog(
                         palette,
@@ -794,7 +794,7 @@ impl Root {
                 let mut props = DialogProps::new("restaurar checkpoint", &message, "restaurar");
                 props.confirmacao = Variante::Danger;
                 props.foco = Some(self.confirm_focus_confirm);
-                props.dica = Some("Tab escolhe · ↵ confirma · Esc cancela".into());
+                props.dica = Some("Tab alterna · Esc cancela".into());
                 Some(
                     dialog(
                         palette,
@@ -815,7 +815,7 @@ impl Root {
                 let mut props = DialogProps::new("descartar checkpoint", &message, "descartar");
                 props.confirmacao = Variante::Danger;
                 props.foco = Some(self.confirm_focus_confirm);
-                props.dica = Some("Tab escolhe · ↵ confirma · Esc cancela".into());
+                props.dica = Some("Tab alterna · Esc cancela".into());
                 Some(
                     dialog(
                         palette,
@@ -833,7 +833,7 @@ impl Root {
                 let mut props = DialogProps::new("ação externa", resumo, "executar");
                 props.confirmacao = Variante::Danger;
                 props.foco = Some(self.confirm_focus_confirm);
-                props.dica = Some("Tab escolhe · ↵ confirma · Esc cancela".into());
+                props.dica = Some("Tab alterna · Esc cancela".into());
 
                 Some(
                     dialog(
@@ -1804,21 +1804,16 @@ impl Root {
             } else {
                 self.sidebar_element(cx)
             };
-            row = row.child(sidebar).child(
-                div()
-                    .flex_none()
-                    .w(px(theme::DIVIDER))
-                    .h_full()
-                    .bg(rgb(palette.border))
-                    .cursor_col_resize()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.sidebar_drag = Some(event.position.x);
-                            cx.notify();
-                        }),
-                    ),
-            );
+            row = row.child(sidebar).child(divisor(
+                &palette,
+                "divisor-sidebar",
+                "divisor-sidebar",
+                true,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.sidebar_drag = Some(event.position.x);
+                    cx.notify();
+                }),
+            ));
         }
 
         let workspace: AnyElement = if let Some(view) = self.workspace_view.clone() {
@@ -1877,21 +1872,16 @@ impl Root {
                     );
             } else {
                 row = row
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(theme::DIVIDER))
-                            .h_full()
-                            .bg(rgb(palette.border))
-                            .cursor_col_resize()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                                    this.inspector_drag = Some(event.position.x);
-                                    cx.notify();
-                                }),
-                            ),
-                    )
+                    .child(divisor(
+                        &palette,
+                        "divisor-inspector",
+                        "divisor-inspector",
+                        true,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.inspector_drag = Some(event.position.x);
+                            cx.notify();
+                        }),
+                    ))
                     .child(inspetor);
             }
         }
@@ -2491,19 +2481,19 @@ impl Root {
                 };
                 let axis = split.axis;
 
-                // Divisor: arrastar move a razão, e o cursor mostra a direção.
-                let mut divider = div().flex_none().bg(rgb(palette.border)).on_mouse_down(
-                    gpui::MouseButton::Left,
+                // Divisor: arrastar move a razão; a linha é fina e o hover mostra a alça.
+                let segundo_pane = split.second.panes().first().map_or(0, |pane| pane.id.get());
+                let chave = format!("divisor-split-{}-{segundo_pane}", first_pane.get());
+                let alca = divisor(
+                    &palette,
+                    gpui::ElementId::Name(chave.clone().into()),
+                    chave,
+                    split.axis == Axis::Horizontal,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                         this.dragging = Some((first_pane, axis, event.position));
                         cx.notify();
                     }),
                 );
-
-                divider = match split.axis {
-                    Axis::Horizontal => divider.w(px(theme::DIVIDER)).h_full().cursor_col_resize(),
-                    Axis::Vertical => divider.h(px(theme::DIVIDER)).w_full().cursor_row_resize(),
-                };
 
                 container
                     .child(
@@ -2514,7 +2504,7 @@ impl Root {
                             .min_h(px(0.0))
                             .child(first),
                     )
-                    .child(divider)
+                    .child(alca)
                     .child(
                         div()
                             .flex()
@@ -2642,7 +2632,7 @@ impl Root {
         let border = if focused {
             rgb(palette.accent)
         } else {
-            rgb(palette.border)
+            rgb(palette.background)
         };
 
         let mut quadro = div()

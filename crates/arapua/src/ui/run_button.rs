@@ -74,10 +74,10 @@ pub fn run_button(
         .flex()
         .items_center()
         .h(px(theme::CONTROL_SIZE - 2.0))
-        .rounded_full()
+        .rounded(px(theme::RADIUS_SM))
         .border_1()
         .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_hover))
+        .bg(rgb(palette.surface))
         .overflow_hidden();
 
     if tem_menu {
@@ -101,7 +101,7 @@ pub fn run_button(
             theme::SPACE_S
         }))
         .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.surface)))
+        .hover(move |style| style.bg(rgb(palette.surface_hover)))
         .tooltip(tooltip::hint(dica, palette))
         .on_click(on_run);
 
@@ -149,7 +149,7 @@ pub fn run_button(
             .border_l_1()
             .border_color(rgb(palette.border))
             .cursor_pointer()
-            .hover(move |style| style.bg(rgb(palette.surface)))
+            .hover(move |style| style.bg(rgb(palette.surface_hover)))
             .tooltip(tooltip::hint("comandos do repositório", palette))
             .on_click(move |_: &ClickEvent, window, cx| abrir(window, cx))
             .child(icon(

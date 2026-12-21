@@ -73,6 +73,7 @@ use crate::{
         agent_badge,
         broadcast::{Etapa as EtapaBroadcast, Resultado as ResultadoBroadcast},
         dialog::{DialogProps, dialog, lista_com_altura, opcao},
+        divider::divisor,
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
         kit::{

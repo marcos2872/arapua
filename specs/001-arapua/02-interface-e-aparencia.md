@@ -316,8 +316,9 @@ referência (menus macOS, menu bar extra) fica na história do documento.
 ## 7. Configurações
 
 Implementado como **tela cheia dentro da janela** (`Ctrl+Alt+,` ou menu ☰ → Configurações), não
-como janela separada: header com voltar, conteúdo na coluna da esquerda e a **navegação das seções
-à direita**. Cada linha é `rótulo | controle`, com a dica curta embaixo.
+como janela separada: header com voltar, **navegação das seções à esquerda** (200 px, superfície
+própria) e conteúdo na coluna da direita com largura máxima de leitura de 840 px. Cada linha é
+`rótulo | controle`, com a dica curta embaixo.
 
 As oito seções (`ui::settings::Section`), na ordem da navegação: `geral`, `atalhos`, `terminal`,
 `notificações`, `agentes`, `scripts`, `agenda` e `dev`.
@@ -328,16 +329,15 @@ os grupos organizam a lista sem ocultar opções.
 ```
 ┌───────────────────────────────────────────────────────────────┐
 │ ←  configurações                                              │
-├──────────────────────────────────────────┬────────────────────┤
-│ terminal                                 │ geral              │
-│ ──────────────────────────────────────── │ terminal      ←    │
-│                                          │ dev                │
-│ tema do terminal   ▢ xterm  ■■■■■■■■■■■■■■■■  + - texto        │
-│                    ▢ tomorrow ■■■■■■■■■■■■■■■■  + - texto       │
-│                    ▢ solarized ■■■■■■■■■■■■■■■  + - texto      │
-│ fonte do terminal  [− 13 px +]                                │
-│ caminho padrão     [ /home/marcos ]                           │
-└──────────────────────────────────────────┴────────────────────┘
+├────────────────────┬──────────────────────────────────────────┤
+│ geral              │ terminal                                 │
+│ terminal           │ ──────────────────────────────────────── │
+│ dev                │                                          │
+│                    │ tema do terminal   ▢ xterm  ████████████  + - texto
+│                    │                    ▢ tomorrow ████████████  + - texto
+│                    │ fonte do terminal  [− 13 px +]            │
+│                    │ caminho padrão     [ /home/marcos ]        │
+└────────────────────┴──────────────────────────────────────────┘
 ```
 
 | Seção | Campo | Controle |

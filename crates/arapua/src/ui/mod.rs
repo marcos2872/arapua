@@ -22,6 +22,7 @@ pub mod box_draw;
 pub mod broadcast;
 pub mod checkpoints;
 pub mod dialog;
+pub mod divider;
 pub mod icon;
 pub mod inspector;
 pub mod kit;

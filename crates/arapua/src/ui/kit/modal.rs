@@ -100,12 +100,7 @@ pub fn cabecalho(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let palette = *palette;
-    let mut esquerda = div().flex().items_center().gap(px(theme::SPACE_S)).child(
-        div()
-            .text_sm()
-            .text_color(rgb(palette.text))
-            .child(titulo.into()),
-    );
+    let mut esquerda = crate::ui::kit::section::titulo_marcado(&palette, titulo);
 
     if let Some((nome, cor)) = icone {
         esquerda = div()
@@ -144,6 +139,7 @@ pub fn rodape(palette: &Palette, dica: Option<&str>, acoes: Vec<AnyElement>) -> 
                 .min_w(px(0.0))
                 .truncate()
                 .whitespace_nowrap()
+                .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
                 .child(dica.unwrap_or_default().to_owned()),

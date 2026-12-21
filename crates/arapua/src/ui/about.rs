@@ -45,8 +45,16 @@ pub fn about(
             div()
                 .flex()
                 .flex_row()
-                .items_baseline()
+                .items_center()
                 .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(2.0))
+                        .h(px(16.0))
+                        .rounded(px(theme::RADIUS_SM / 2.0))
+                        .bg(rgb(palette.accent)),
+                )
                 .child(
                     div()
                         .text_color(rgb(palette.text))
@@ -54,7 +62,8 @@ pub fn about(
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
+                        .text_xs()
                         .text_color(rgb(palette.text_muted))
                         .child(props.version.to_owned()),
                 ),

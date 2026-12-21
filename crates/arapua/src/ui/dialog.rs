@@ -67,7 +67,7 @@ pub fn dialog(
         modal::card(&palette, theme::CARD_WIDTH, Ancoragem::Centro)
             .gap(px(theme::SPACE_M))
             .p(px(theme::SPACE_L))
-            .child(section::titulo(&palette, props.title))
+            .child(section::titulo_marcado(&palette, props.title))
             .child(
                 div()
                     .text_sm()
@@ -113,7 +113,7 @@ pub fn lista_com_altura(palette: &Palette, key: &'static str, altura: f32) -> St
         Some(altura),
     )
     .border_1()
-    .border_color(rgb(palette.border))
+    .border_color(rgb(palette.divider))
     .rounded(px(theme::RADIUS_SM))
 }
 

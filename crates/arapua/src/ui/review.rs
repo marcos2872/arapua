@@ -274,7 +274,7 @@ pub fn review(
                         .h_full()
                         .overflow_y_scroll()
                         .border_1()
-                        .border_color(rgb(palette.border))
+                        .border_color(rgb(palette.divider))
                         .rounded(px(theme::RADIUS_SM))
                         .child(div().flex().flex_col().gap(px(2.0)).children(lista)),
                 )

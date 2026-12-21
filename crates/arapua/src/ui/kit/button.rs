@@ -69,9 +69,15 @@ pub fn cores(palette: &Palette, variante: Variante, desabilitado: bool) -> Cores
     }
 
     match variante {
-        Variante::Primary | Variante::Selected => Cores {
+        Variante::Primary => Cores {
             fundo: palette.accent,
             texto: palette.background,
+            borda: palette.accent,
+            escurece: true,
+        },
+        Variante::Selected => Cores {
+            fundo: palette.accent_soft,
+            texto: palette.accent,
             borda: palette.accent,
             escurece: true,
         },
@@ -82,10 +88,10 @@ pub fn cores(palette: &Palette, variante: Variante, desabilitado: bool) -> Cores
             escurece: true,
         },
         Variante::Secondary => Cores {
-            fundo: palette.surface_hover,
+            fundo: palette.surface,
             texto: palette.text,
-            borda: palette.surface_hover,
-            escurece: true,
+            borda: palette.border,
+            escurece: false,
         },
         Variante::Quiet => Cores {
             fundo: palette.surface,
@@ -304,24 +310,25 @@ mod tests {
     #[test]
     fn destaque_usa_o_ambar_do_tema_nos_dois_temas() {
         for palette in [Palette::DARK, Palette::LIGHT] {
-            for variante in [Variante::Primary, Variante::Selected] {
-                let normais = super::cores(&palette, variante, false);
-                assert_eq!(normais.fundo, palette.accent);
-                assert_eq!(normais.texto, palette.background);
-            }
+            let primario = super::cores(&palette, Variante::Primary, false);
+            assert_eq!(primario.fundo, palette.accent);
+            assert_eq!(primario.texto, palette.background);
+            let selecionado = super::cores(&palette, Variante::Selected, false);
+            assert_eq!(selecionado.fundo, palette.accent_soft);
+            assert_eq!(selecionado.texto, palette.accent);
         }
     }
 
     #[test]
     fn so_as_variantes_de_destaque_escurecem_no_hover() {
         let palette = Palette::DARK;
-        for variante in [Variante::Quiet, Variante::Ghost] {
+        for variante in [Variante::Quiet, Variante::Ghost, Variante::Secondary] {
             assert!(
                 !super::cores(&palette, variante, false).escurece,
                 "{variante:?}"
             );
         }
-        for variante in [Variante::Primary, Variante::Secondary, Variante::Danger] {
+        for variante in [Variante::Primary, Variante::Selected, Variante::Danger] {
             assert!(
                 super::cores(&palette, variante, false).escurece,
                 "{variante:?}"

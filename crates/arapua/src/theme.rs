@@ -13,8 +13,12 @@ pub struct Palette {
     pub surface: u32,
     /// Superfície sob o mouse (hover de botões e linhas).
     pub surface_hover: u32,
-    /// Borda fina entre regiões.
+    /// Fundo tênue de acento para seleção (palette, navegação ativa, linhas).
+    pub accent_soft: u32,
+    /// Borda de controle (botão, campo, cartão): precisa de 3:1.
     pub border: u32,
+    /// Linha estrutural entre seções, painéis e linhas: discreta, sem competir com controles.
+    pub divider: u32,
     /// Texto principal.
     pub text: u32,
     /// Texto secundário (rótulos e estado vazio).
@@ -40,43 +44,47 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Tema escuro (o da marca).
+    /// Tema escuro: grafite frio da estação de comando, com o âmbar da marca como sinal.
     pub const DARK: Self = Self {
-        background: 0x0E0E10,
-        surface: 0x161618,
-        surface_hover: 0x1F1F23,
-        border: 0x6A6A76,
-        text: 0xE6E6E9,
-        text_muted: 0x8A8A93,
+        background: 0x0E1013,
+        surface: 0x15181D,
+        surface_hover: 0x1E232A,
+        accent_soft: 0x382E22,
+        border: 0x646E7A,
+        divider: 0x2C323B,
+        text: 0xE8ECEF,
+        text_muted: 0xA0A9B3,
         accent: 0xF2A33C,
-        terminal_fg: 0xD8D8DC,
-        terminal_bg: 0x0A0A0C,
+        terminal_fg: 0xDDE2E7,
+        terminal_bg: 0x0A0C0F,
         terminal_cursor: 0xF2A33C,
-        selection_bg: 0x3A4A6B,
-        danger: 0xEC565B,
-        warning: 0xE5A50A,
-        success: 0x46A758,
-        info: 0x4C8DFF,
+        selection_bg: 0x344A66,
+        danger: 0xF05A60,
+        warning: 0xE6B24A,
+        success: 0x58B96D,
+        info: 0x5DA0FF,
     };
 
-    /// Tema claro, com o âmbar escurecido para manter contraste no texto.
+    /// Tema claro: papel frio, com o âmbar escurecido para manter contraste no texto.
     pub const LIGHT: Self = Self {
-        background: 0xF4F4F7,
+        background: 0xF2F3F5,
         surface: 0xFFFFFF,
-        surface_hover: 0xEDEDF1,
-        border: 0x84848F,
-        text: 0x1B1B20,
-        text_muted: 0x6A6A75,
+        surface_hover: 0xE6E9EE,
+        accent_soft: 0xEFE7DB,
+        border: 0x7C8590,
+        divider: 0xD5DAE1,
+        text: 0x171A1F,
+        text_muted: 0x5D6672,
         // Escurecido o bastante para passar AA (4,5:1) como texto nos três fundos do tema.
-        accent: 0x8F5A00,
-        terminal_fg: 0x2A2A31,
-        terminal_bg: 0xFBFBFC,
-        terminal_cursor: 0x8F5A00,
-        selection_bg: 0xC9D6F2,
-        danger: 0xC42A2F,
-        warning: 0x8F6100,
-        success: 0x2C7841,
-        info: 0x1E5FBF,
+        accent: 0x8A5600,
+        terminal_fg: 0x262A30,
+        terminal_bg: 0xFAFBFC,
+        terminal_cursor: 0x8A5600,
+        selection_bg: 0xC7D5EC,
+        danger: 0xC03036,
+        warning: 0x825B00,
+        success: 0x2A7040,
+        info: 0x1F5FB8,
     };
 }
 
@@ -88,14 +96,17 @@ pub const TAB_STRIP_HEIGHT: f32 = 34.0;
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
 /// Lado dos botões de controle da janela.
 pub const CONTROL_SIZE: f32 = 28.0;
-/// Raio de canto pequeno (botões e chips).
-pub const RADIUS_SM: f32 = 6.0;
+/// Raio de canto pequeno (botões e chips): quase reto, a geometria da estação.
+pub const RADIUS_SM: f32 = 4.0;
 /// Lado dos ícones.
 pub const ICON_SIZE: f32 = 16.0;
 /// Lado dos ícones dentro de chips.
 pub const ICON_SIZE_SM: f32 = 13.0;
-/// Espessura do divisor de splits.
-pub const DIVIDER: f32 = 4.0;
+/// Área de hit do divisor de splits/sidebar (a linha visível tem 1 px).
+pub const DIVIDER: f32 = 6.0;
+/// Diâmetro e espaçamento dos três pontos da alça de arraste do divisor.
+pub const DIVIDER_DOT_SIZE: f32 = 2.0;
+pub const DIVIDER_DOT_GAP: f32 = 2.0;
 /// Largura do popover do menu principal.
 pub const MENU_WIDTH: f32 = 264.0;
 
@@ -144,8 +155,12 @@ pub const SPACE_S: f32 = 8.0;
 pub const SPACE_M: f32 = 12.0;
 /// Largura da coluna de navegação da tela de Configurações.
 pub const SETTINGS_NAV_WIDTH: f32 = 200.0;
+/// Largura máxima da coluna de conteúdo de Configurações (medida de leitura).
+pub const SETTINGS_CONTENT_MAX_WIDTH: f32 = 840.0;
 /// Altura da lista de bases do diálogo de worktree nova (cabe na janela mínima de 400 px).
 pub const NEW_WORKTREE_LIST_HEIGHT: f32 = 112.0;
+/// Altura mínima do registro na seção `dev`: espaço para acompanhar logs enquanto o app roda.
+pub const LOG_MIN_HEIGHT: f32 = 560.0;
 /// Pilha de fontes do terminal: mono do sistema primeiro, depois fallback para símbolos e emoji.
 ///
 /// `JetBrainsMono Nerd Font` é a JetBrains Mono com os ícones de TUI colados dentro (instalada por
@@ -295,6 +310,19 @@ mod tests {
             // Rótulo sobre preenchimento de acento (botão primário/selecionado).
             let razao = contraste(palette.background, palette.accent);
             assert!(razao >= 4.5, "rótulo sobre âmbar: {razao:.2}:1");
+
+            // Texto e acento sobre o fundo tênue de seleção (palette, navegação ativa).
+            for (nome, cor) in [
+                ("text", palette.text),
+                ("text_muted", palette.text_muted),
+                ("accent", palette.accent),
+            ] {
+                let razao = contraste(cor, palette.accent_soft);
+                assert!(
+                    razao >= 4.5,
+                    "{nome} sobre accent_soft em {palette:?}: {razao:.2}:1"
+                );
+            }
 
             // Cursor e grade do terminal.
             let razao = contraste(palette.terminal_fg, palette.terminal_bg);

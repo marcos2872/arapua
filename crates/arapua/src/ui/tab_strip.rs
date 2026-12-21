@@ -21,7 +21,7 @@ pub fn tab_strip(
         .flex_none()
         .bg(rgb(palette.background))
         .border_b_1()
-        .border_color(rgb(palette.border));
+        .border_color(rgb(palette.divider));
 
     for tab in tabs {
         strip = strip.child(tab);
