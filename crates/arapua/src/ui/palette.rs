@@ -166,7 +166,7 @@ fn linha_da_palette(
     let estado = if !linha.habilitada {
         EstadoDaLinha::Desabilitada
     } else if selecionada {
-        EstadoDaLinha::Focada
+        EstadoDaLinha::Selecionada
     } else {
         EstadoDaLinha::Normal
     };

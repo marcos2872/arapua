@@ -13,6 +13,7 @@ use crate::{
     ui::{
         icon::{IconName, icon},
         kit::button::{Button, Variante},
+        tooltip,
     },
 };
 
@@ -123,7 +124,8 @@ pub fn cabecalho(
         .child(
             Button::new(&palette, "modal-fechar", "×", Variante::Ghost)
                 .on_click(on_close)
-                .render(),
+                .render()
+                .tooltip(tooltip::hint("fechar", palette)),
         )
 }
 

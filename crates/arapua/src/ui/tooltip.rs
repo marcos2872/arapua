@@ -22,7 +22,7 @@ impl Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .px_2()
-            .py(px(3.0))
+            .py(px(theme::SPACE_XS))
             .rounded(px(theme::RADIUS_SM))
             .bg(rgb(self.palette.surface))
             .border_1()

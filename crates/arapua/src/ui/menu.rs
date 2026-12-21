@@ -31,6 +31,8 @@ pub enum MenuAction {
     About,
     /// Abre a tela de Configurações.
     Settings,
+    /// Abre Configurações na seção de atalhos.
+    Shortcuts,
     /// Mostra ou esconde a sidebar.
     ToggleSidebar,
     /// Abre a command palette.
@@ -138,6 +140,20 @@ pub fn menu(
         },
     );
 
+    let item_shortcuts = item(
+        &palette,
+        "shortcuts",
+        IconName::Info,
+        "atalhos",
+        None,
+        None,
+        true,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::Shortcuts, window, cx)
+        },
+    );
+
     let sidebar_label = if sidebar_visible {
         "ocultar sidebar"
     } else {
@@ -202,6 +218,7 @@ pub fn menu(
     let itens: Vec<AnyElement> = vec![
         item_about.into_any_element(),
         item_settings.into_any_element(),
+        item_shortcuts.into_any_element(),
         divider(&palette).into_any_element(),
         item_palette.into_any_element(),
         item_agentes.into_any_element(),

@@ -90,7 +90,7 @@ impl Root {
         ));
         itens.push(item(
             "novo-worktree",
-            "novo worktree…",
+            "nova worktree…",
             None,
             None,
             Categoria::Worktree,
@@ -98,21 +98,62 @@ impl Root {
             "nenhum repositório git",
             Acao::NovoWorktree,
         ));
+        let linha_selecionada = selecionada.and_then(|id| self.state.worktree_location(id));
+        let fixada = linha_selecionada.is_some_and(|(_, linha)| linha.pinned);
+        let arquivada = linha_selecionada.is_some_and(|(_, linha)| linha.archived);
+        let repo_selecionado = linha_selecionada.map(|(repo, _)| (repo.id, repo.name.clone()));
+        itens.push(item(
+            "fixar-worktree",
+            if fixada {
+                "desafixar worktree"
+            } else {
+                "fixar worktree"
+            },
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            selecionada.map_or(Acao::Nada, Acao::FixarWorktree),
+        ));
         itens.push(item(
             "arquivar-worktree",
-            "arquivar worktree",
+            if arquivada {
+                "desarquivar worktree"
+            } else {
+                "arquivar worktree"
+            },
             None,
             None,
             Categoria::Worktree,
             selecionada.is_some(),
             "nenhuma worktree selecionada",
             selecionada.map_or(Acao::Nada, |worktree| {
-                Acao::Evento(Event::SetArchived {
-                    worktree,
-                    archived: true,
-                })
+                Acao::ArquivarWorktree(worktree, !arquivada)
             }),
         ));
+        itens.push(item(
+            "copiar-caminho-worktree",
+            "copiar caminho da worktree",
+            None,
+            None,
+            Categoria::Worktree,
+            selecionada.is_some(),
+            "nenhuma worktree selecionada",
+            selecionada.map_or(Acao::Nada, Acao::CopiarCaminhoWorktree),
+        ));
+        if let Some((repo, nome)) = &repo_selecionado {
+            itens.push(item(
+                "remover-repositorio",
+                "remover repositório…",
+                Some(nome.clone()),
+                None,
+                Categoria::Worktree,
+                true,
+                "",
+                Acao::RemoverRepositorio(*repo),
+            ));
+        }
         itens.push(item(
             "apagar-worktree",
             "apagar worktree…",
@@ -371,6 +412,26 @@ impl Root {
                 vivo.map_or(Acao::Nada, Acao::PararScript),
             ));
         }
+        itens.push(item(
+            "adicionar-comando",
+            "adicionar comando…",
+            None,
+            None,
+            Categoria::Script,
+            trabalho,
+            "nenhuma worktree selecionada",
+            Acao::AdicionarScript,
+        ));
+        itens.push(item(
+            "gerenciar-scripts",
+            "gerenciar scripts…",
+            None,
+            None,
+            Categoria::Script,
+            trabalho,
+            "nenhuma worktree selecionada",
+            Acao::GerenciarScripts,
+        ));
 
         // Atenção, revisão, checkpoints, broadcast e presets de agente (Fase 9).
         let atencao_total = core_state::atencao::itens(&self.state).len();
@@ -695,6 +756,19 @@ impl Root {
                 }
             }
             Acao::ApagarWorktree(worktree) => self.ask_delete(worktree, cx),
+            Acao::FixarWorktree(worktree) => self.dispatch(Event::TogglePin(worktree), cx),
+            Acao::ArquivarWorktree(worktree, archived) => {
+                self.dispatch(Event::SetArchived { worktree, archived }, cx);
+            }
+            Acao::CopiarCaminhoWorktree(worktree) => {
+                if let Some((_, linha)) = self.state.worktree_location(worktree) {
+                    let caminho = linha.path.display().to_string();
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(caminho));
+                }
+            }
+            Acao::RemoverRepositorio(repo) => self.ask_remove_repository(repo, cx),
+            Acao::AdicionarScript => self.abrir_novo_script(cx),
+            Acao::GerenciarScripts => self.abrir_gerenciador_de_scripts(EscopoDoModal::Repo, cx),
             Acao::AbrirNoGerenciador => self.abrir_no_gerenciador(cx),
             Acao::Atencao => self.abrir_atencao(cx),
             Acao::Revisao => self.abrir_revisao(cx),

@@ -192,7 +192,8 @@ pub fn inspector(
                         let on_action = on_action.clone();
                         move |_, window, cx| on_action(InspectorAction::Fechar, window, cx)
                     })
-                    .render(),
+                    .render()
+                    .tooltip(crate::ui::tooltip::hint("fechar", palette)),
             ),
     )
     .child(div().h(px(1.0)).bg(rgb(palette.border)))

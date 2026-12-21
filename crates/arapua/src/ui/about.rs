@@ -77,7 +77,7 @@ pub fn about(
     modal::veu("about-backdrop").child(
         card.child(
             div().flex().flex_row().justify_end().child(
-                Button::new(&palette, "about-close", "Fechar", Variante::Primary)
+                Button::new(&palette, "about-close", "fechar", Variante::Primary)
                     .on_click(move |_: &ClickEvent, window, cx| on_close(window, cx))
                     .render(),
             ),

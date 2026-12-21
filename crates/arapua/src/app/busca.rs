@@ -183,10 +183,20 @@ impl Root {
                 div()
                     .id("busca-fechar")
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // 24 px de alvo (WCAG 2.5.8).
+                    .size(px(theme::CONTROL_SM))
+                    .rounded(px(theme::RADIUS_SM))
                     .cursor_pointer()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .hover(|style| style.text_color(rgb(palette.text)))
+                    .hover(|style| {
+                        style
+                            .bg(rgb(palette.surface_hover))
+                            .text_color(rgb(palette.text))
+                    })
                     .child("esc")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fechar_busca(cx))),
             );

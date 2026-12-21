@@ -223,12 +223,12 @@ impl Root {
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.last_activity = Some(std::time::Instant::now());
         if self.overlay.is_some() {
-            self.overlay_key(&event.keystroke, cx);
+            self.overlay_key(&event.keystroke, window, cx);
             return;
         }
 
@@ -499,7 +499,12 @@ impl Root {
         }
     }
 
-    pub(super) fn overlay_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+    pub(super) fn overlay_key(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Confirmação rodando: não fecha com Esc, não redigita e não dispara de novo.
         if self.dialogo_em_andamento() {
             return;
@@ -555,6 +560,22 @@ impl Root {
             return;
         }
 
+        // Tab percorre os controles da tela de Configurações (tab stops do GPUI).
+        if matches!(self.overlay, Some(Overlay::Settings { .. }))
+            && keystroke.key == "tab"
+            && !keystroke.modifiers.control
+            && !keystroke.modifiers.alt
+        {
+            self.encerrar_edicoes_de_configuracoes(cx);
+            if keystroke.modifiers.shift {
+                window.focus_prev();
+            } else {
+                window.focus_next();
+            }
+            cx.notify();
+            return;
+        }
+
         if self.agenda_editando {
             match keystroke.key.as_str() {
                 "escape" => {
@@ -564,6 +585,7 @@ impl Root {
                 "enter" => {
                     self.agenda_editando = false;
                     self.criar_agendamento(cx);
+                    self.campo_confirmado_em = Some(Instant::now());
                 }
                 "left" | "right" | "home" | "end" | "backspace" => {
                     let caret = &mut self.caret;
@@ -597,6 +619,7 @@ impl Root {
                 "enter" => {
                     self.editing_font = false;
                     self.commit_font();
+                    self.campo_confirmado_em = Some(Instant::now());
                     cx.notify();
                 }
                 "left" | "right" | "home" | "end" | "backspace" => {
@@ -627,6 +650,7 @@ impl Root {
                     self.editing_manager = false;
                     if keystroke.key == "enter" {
                         self.commit_manager();
+                        self.campo_confirmado_em = Some(Instant::now());
                     }
                     cx.notify();
                 }
@@ -656,6 +680,7 @@ impl Root {
             if !*editing_path {
                 if keystroke.key == "escape" {
                     self.close_overlay(cx);
+                    window.focus(&self.focus);
                 }
                 return;
             }
@@ -667,7 +692,10 @@ impl Root {
                     }
                     cx.notify();
                 }
-                "enter" => self.commit_default_path(cx),
+                "enter" => {
+                    self.commit_default_path(cx);
+                    self.campo_confirmado_em = Some(Instant::now());
+                }
                 "left" | "right" | "home" | "end" | "backspace" => {
                     let caret = &mut self.caret;
                     match keystroke.key.as_str() {
@@ -695,91 +723,54 @@ impl Root {
             return;
         }
 
-        match keystroke.key.as_str() {
-            "escape" => match self.confirm_dialog() {
-                Some(Dialog::DescartarAlteracao { .. }) => {
-                    self.overlay = Some(Overlay::Revisao);
+        if self.confirm_dialog().is_some() {
+            match keystroke.key.as_str() {
+                "escape" => self.cancelar_confirmacao(cx),
+                "tab" | "left" | "right" | "up" | "down" => {
+                    self.confirm_focus_confirm = !self.confirm_focus_confirm;
                     cx.notify();
                 }
-                Some(Dialog::RestaurarCheckpoint { .. })
-                | Some(Dialog::DescartarCheckpoint { .. }) => {
-                    self.overlay = None;
-                    self.reabrir_checkpoints(cx);
-                }
-                _ => self.close_overlay(cx),
-            },
-            "enter" => match self.confirm_dialog() {
-                Some(Dialog::NewWorktree { .. }) => self.confirm_new_worktree(cx),
-                Some(Dialog::DeleteWorktree { id, .. }) => self.confirm_delete(id, cx),
-                Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
-                Some(Dialog::DescartarAlteracao { .. }) => self.confirmar_descarte_alteracao(cx),
-                Some(Dialog::RestaurarCheckpoint { .. }) => self.confirmar_restaurar_checkpoint(cx),
-                Some(Dialog::DescartarCheckpoint { .. }) => self.confirmar_descartar_checkpoint(cx),
-                Some(Dialog::AcaoExterna { .. }) => self.confirmar_acao_externa(cx),
-                None => {}
-            },
-            // Seta cima/baixo troca a base da worktree nova (o nome da branch vem do teclado).
-            "up" | "down" => {
-                let passo = if keystroke.key == "up" { -1 } else { 1 };
-                if let Some(Dialog::NewWorktree {
-                    bases, base, erro, ..
-                }) = self.confirm_dialog_mut()
-                    && !bases.is_empty()
-                {
-                    *base = (*base as i64 + passo).rem_euclid(bases.len() as i64) as usize;
-                    *erro = None;
-                    cx.notify();
-                }
-            }
-            "left" | "right" | "home" | "end" | "backspace" => {
-                let mut caret = self.caret;
-                if let Some(Dialog::NewWorktree {
-                    name,
-                    intocado,
-                    erro,
-                    ..
-                }) = self.confirm_dialog_mut()
-                {
-                    *erro = None;
-                    match keystroke.key.as_str() {
-                        "left" => texto::recuar(name, &mut caret),
-                        "right" => texto::avancar(name, &mut caret),
-                        "home" => caret = 0,
-                        "end" => caret = usize::MAX,
-                        _ => {
-                            texto::apagar(name, &mut caret);
-                            *intocado = false;
-                        }
+                "enter" | "space" if !keystroke.modifiers.modified() => {
+                    if self.confirm_focus_confirm {
+                        self.confirmar_confirmacao(cx);
+                    } else {
+                        self.cancelar_confirmacao(cx);
                     }
-                    cx.notify();
                 }
-                self.caret = caret;
+                _ => {}
             }
-            _ => {
-                let colado = Self::colagem(keystroke, cx).map(|texto| texto.replace(' ', "-"));
-                let entrada = colado.or_else(|| typed_char(keystroke));
-                let mut caret = self.caret;
-                if let Some(entrada) = entrada
-                    && let Some(Dialog::NewWorktree {
-                        name,
-                        intocado,
-                        erro,
-                        ..
-                    }) = self.confirm_dialog_mut()
-                {
-                    *erro = None;
-                    // A sugestão é um ponto de partida, não texto a emendar: a primeira tecla a
-                    // troca inteira (senão `refactor-x` vira `refactor-xquiet-otter`).
-                    if *intocado {
-                        *intocado = false;
-                        name.clear();
-                        caret = 0;
-                    }
-                    texto::inserir(name, &mut caret, &entrada);
-                    cx.notify();
-                }
-                self.caret = caret;
+            return;
+        }
+
+        // Menus, Sobre e cards ancorados: Esc fecha; o resto é clique/clique fora.
+        if keystroke.key == "escape" {
+            self.close_overlay(cx);
+        }
+    }
+
+    fn cancelar_confirmacao(&mut self, cx: &mut Context<Self>) {
+        match self.confirm_dialog() {
+            Some(Dialog::DescartarAlteracao { .. }) => {
+                self.overlay = Some(Overlay::Revisao);
+                cx.notify();
             }
+            Some(Dialog::RestaurarCheckpoint { .. }) | Some(Dialog::DescartarCheckpoint { .. }) => {
+                self.overlay = None;
+                self.reabrir_checkpoints(cx);
+            }
+            _ => self.close_overlay(cx),
+        }
+    }
+
+    fn confirmar_confirmacao(&mut self, cx: &mut Context<Self>) {
+        match self.confirm_dialog() {
+            Some(Dialog::DeleteWorktree { id, .. }) => self.confirm_delete(id, cx),
+            Some(Dialog::RemoveRepository { id, .. }) => self.confirm_remove_repository(id, cx),
+            Some(Dialog::DescartarAlteracao { .. }) => self.confirmar_descarte_alteracao(cx),
+            Some(Dialog::RestaurarCheckpoint { .. }) => self.confirmar_restaurar_checkpoint(cx),
+            Some(Dialog::DescartarCheckpoint { .. }) => self.confirmar_descartar_checkpoint(cx),
+            Some(Dialog::AcaoExterna { .. }) => self.confirmar_acao_externa(cx),
+            _ => {}
         }
     }
 

@@ -435,18 +435,31 @@ pub fn settings_screen(
         .flex_none()
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(icon_button_with_hint(
-            &palette,
-            "settings-back",
-            IconName::ChevronLeft,
-            "Voltar",
-            back,
-        ))
+        .child(
+            icon_button_with_hint(
+                &palette,
+                "settings-back",
+                IconName::ChevronLeft,
+                "Voltar",
+                back,
+            )
+            .tab_index(0)
+            .border_1()
+            .border_color(rgb(palette.background))
+            .focus(move |style| style.border_color(rgb(palette.accent))),
+        )
         .child(
             div()
                 .text_sm()
                 .text_color(rgb(palette.text))
                 .child("configurações"),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child("Tab navega · Enter ativa · Esc volta"),
         );
 
     div()
@@ -669,7 +682,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     div()
                         .text_xs()
                         .text_color(rgb(palette.text_muted))
-                        .child("clique no atalho para trocar; Backspace volta ao padrão"),
+                        .child("clique ou Enter troca; Backspace volta ao padrão"),
                 );
 
             for shortcut in Shortcut::ALL {
@@ -718,7 +731,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     shortcut.name(),
                     shortcut.label(),
                     control.into_any_element(),
-                    capturing.then_some("aperte a combinação: Esc cancela".into()),
+                    capturing.then_some("aperte a combinação (Ctrl+Alt): Esc cancela".into()),
                 ));
             }
 
@@ -1565,6 +1578,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 )
                 .size(TamanhoBotao::Md)
                 .leading(IconName::Worktree)
+                .focavel()
                 .on_click(abrir_projeto)
                 .render()
                 .w_full(),
@@ -1576,7 +1590,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .flex_col()
                     .items_start()
                     .gap_1()
-                    .h(px(150.0))
+                    .h(px(152.0))
                     .w_full()
                     .overflow_y_scroll()
                     .p(px(theme::SPACE_XS))
@@ -1646,6 +1660,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     VarianteBotao::Quiet,
                 )
                 .size(TamanhoBotao::Md)
+                .focavel()
                 .disabled(!props.agenda_worktree_habilitado)
                 .on_click(abrir_worktree)
                 .render()
@@ -1658,7 +1673,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .flex_col()
                     .items_start()
                     .gap_1()
-                    .h(px(150.0))
+                    .h(px(152.0))
                     .w_full()
                     .overflow_y_scroll()
                     .p(px(theme::SPACE_XS))
@@ -2056,7 +2071,7 @@ fn log_list(
                     .child(
                         div()
                             .flex_none()
-                            .w(px(38.0))
+                            .w(px(40.0))
                             .text_color(rgb(cor(*level)))
                             .child(level.label()),
                     )
@@ -2119,11 +2134,17 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
                 ))
                 .flex()
                 .items_center()
-                .h(px(30.0))
+                .h(px(theme::LIST_ROW_HEIGHT))
                 .px_2()
                 .rounded(px(theme::RADIUS_SM))
                 .text_sm()
                 .cursor_pointer()
+                .border_1()
+                .border_color(rgb(if selected {
+                    palette.surface_hover
+                } else {
+                    palette.background
+                }))
                 .bg(rgb(if selected {
                     palette.surface_hover
                 } else {
@@ -2135,6 +2156,8 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
                     palette.text_muted
                 }))
                 .hover(move |style| style.bg(rgb(palette.surface_hover)))
+                .tab_index(0)
+                .focus(move |style| style.border_color(rgb(palette.text)))
                 .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     on_action(SettingsAction::Section(item), window, cx)
                 })
@@ -2215,7 +2238,7 @@ fn row(
         .items_start()
         .gap_4()
         .py_2()
-        .min_h(px(34.0))
+        .min_h(px(36.0))
         .border_b_1()
         .border_color(rgb(palette.border))
         .child(
@@ -2247,7 +2270,7 @@ fn palette_preview(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .h(px(10.0))
+                .h(px(12.0))
                 .rounded(px(2.0))
                 .bg(rgb(*cor)),
         );
@@ -2281,6 +2304,8 @@ fn palette_preview(
         }))
         .cursor_pointer()
         .hover(move |style| style.border_color(rgb(palette.text_muted)))
+        .tab_index(0)
+        .focus(move |style| style.border_color(rgb(palette.text)))
         .on_click(on_click)
         .child(
             div()
@@ -2329,7 +2354,7 @@ fn agent_row(
             Some(icone) => icon(icone, 14.0, rgb(palette.text_muted)).into_any_element(),
             None => div()
                 .size(px(theme::AGENT_BADGE_SIZE))
-                .rounded(px(3.0))
+                .rounded(px(2.0))
                 .bg(rgb(palette.surface_hover))
                 .into_any_element(),
         })
@@ -2389,7 +2414,7 @@ fn choice(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let key: gpui::SharedString = key.into();
-    kit_segmented::opcao(
+    kit_segmented::opcao_focavel(
         palette,
         ElementId::Name(format!("choice-{key}").into()),
         label,
@@ -2445,7 +2470,8 @@ fn campo_de_texto<'a>(
     let campo = CampoDoKit::new(value, placeholder)
         .mono()
         .largura(360.0)
-        .fundo(palette.surface);
+        .fundo(palette.surface)
+        .focavel();
 
     if editing {
         campo.caret(caret, cursor)

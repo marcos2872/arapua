@@ -87,7 +87,6 @@ pub fn marca(
 
     // Anel discreto: o estado é a borda e o glifo, não um bloco colorido competindo com o texto.
     let chip = div()
-        .id(id)
         .flex()
         .items_center()
         .justify_center()
@@ -97,15 +96,26 @@ pub fn marca(
         .border_1()
         .border_color(cor)
         .text_size(px(theme::MICRO_TEXT))
-        .text_color(cor)
-        .tooltip(tooltip::hint(dica, *palette));
+        .text_color(cor);
 
-    match (IconName::do_agente(&agente.id), inicial) {
+    let chip = match (IconName::do_agente(&agente.id), inicial) {
         (Some(marca), _) => chip.child(icon(marca, 10.0, cor)),
         // `OSC 7501` não diz qual agente falou: o registro vira ponto de estado.
         (None, None) => chip,
         (None, Some(inicial)) => chip.child(inicial),
-    }
+    };
+
+    // Alvo de 24 px (WCAG 2.5.8); a chave visual continua com 14 px.
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(theme::CONTROL_SM))
+        .rounded_full()
+        .hover(|style| style.bg(rgb(palette.surface_hover)))
+        .tooltip(tooltip::hint(dica, *palette))
+        .child(chip)
 }
 
 #[cfg(test)]

@@ -17,10 +17,18 @@ pub fn chip(palette: &Palette, nome: IconName, texto: impl Into<SharedString>) -
         .flex()
         .items_center()
         .gap(px(theme::SPACE_XS))
+        .min_w(px(0.0))
         .text_sm()
         .text_color(rgb(palette.text_muted))
         .child(icon(nome, theme::ICON_SIZE_SM, rgb(palette.text_muted)))
-        .child(texto.into())
+        .child(
+            div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .truncate()
+                .whitespace_nowrap()
+                .child(texto.into()),
+        )
 }
 
 /// Selo do tipo do comando (`rodar`, `testes`…): texto pequeno na cor pedida.
@@ -40,6 +48,7 @@ pub fn selo(_palette: &Palette, texto: impl Into<SharedString>, cor: u32) -> imp
 pub fn separador(palette: &Palette) -> impl IntoElement {
     let palette = *palette;
     div()
+        .flex_none()
         .px(px(2.0))
         .text_sm()
         .text_color(rgb(palette.border))

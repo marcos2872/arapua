@@ -1,0 +1,60 @@
+{
+  "$description": "Exemplo de arquivo de tokens aceito por scripts/uiux (formato simples). Grupos DTCG ($value/$type) também são aceitos.",
+  "colors": {
+    "bg": "#101215",
+    "surface": "#171a1f",
+    "surface-hover": "#1f242b",
+    "border": "#6b7480",
+    "text": "#eef1f5",
+    "text-muted": "#a6afbc",
+    "accent": "#6aa7ff",
+    "on-accent": "#0b1220",
+    "danger": "#ff7a7a",
+    "warning": "#f2b84b",
+    "success": "#5fd68b",
+    "info": "#7ab8ff"
+  },
+  "spacing": {
+    "xs": 4,
+    "s": 8,
+    "m": 12,
+    "l": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radii": {
+    "small": 6,
+    "medium": 8,
+    "large": 12,
+    "pill": 999
+  },
+  "dimensions": {
+    "control-height": 32,
+    "control-small-height": 28,
+    "target-min": 24,
+    "row-height": 32,
+    "titlebar-height": 34
+  },
+  "typography": {
+    "body": { "family": "system-ui", "size": 13, "weight": 400, "lineHeight": 1.4 },
+    "caption": { "family": "system-ui", "size": 11, "weight": 400, "lineHeight": 1.35 },
+    "title": { "family": "system-ui", "size": 18, "weight": 600, "lineHeight": 1.3 },
+    "mono": { "family": "monospace", "size": 13, "weight": 400, "lineHeight": 1.45 }
+  },
+  "motion": {
+    "feedback-ms": 120,
+    "panel-ms": 200,
+    "overlay-ms": 220,
+    "ease-out": [0.16, 1, 0.3, 1]
+  },
+  "contrastPairs": [
+    { "fg": "text", "bg": "bg", "min": 4.5 },
+    { "fg": "text", "bg": "surface", "min": 4.5 },
+    { "fg": "text-muted", "bg": "bg", "min": 4.5 },
+    { "fg": "text-muted", "bg": "surface", "min": 4.5 },
+    { "fg": "on-accent", "bg": "accent", "min": 4.5 },
+    { "fg": "danger", "bg": "surface", "min": 4.5 },
+    { "fg": "border", "bg": "surface", "min": 3.0 }
+  ]
+}

@@ -27,6 +27,8 @@ pub struct Campo<'a> {
     pub largura: Option<f32>,
     /// Fundo da caixa (`None` = fundo da janela).
     pub fundo: Option<u32>,
+    /// Entra na ordem de Tab (Configurações).
+    pub focavel: bool,
 }
 
 impl<'a> Campo<'a> {
@@ -40,6 +42,7 @@ impl<'a> Campo<'a> {
             mono: false,
             largura: None,
             fundo: None,
+            focavel: false,
         }
     }
 
@@ -65,6 +68,12 @@ impl<'a> Campo<'a> {
     /// Fundo diferente do fundo da janela.
     pub fn fundo(mut self, fundo: u32) -> Self {
         self.fundo = Some(fundo);
+        self
+    }
+
+    /// Entra na ordem de Tab e ganha borda de foco.
+    pub fn focavel(mut self) -> Self {
+        self.focavel = true;
         self
     }
 }
@@ -102,6 +111,12 @@ pub fn field(
         }))
         .cursor_text()
         .on_click(on_click);
+
+    if campo.focavel {
+        caixa = caixa
+            .tab_index(0)
+            .focus(move |style| style.border_color(rgb(palette.accent)));
+    }
 
     if let Some(largura) = campo.largura {
         caixa = caixa.w(px(largura));

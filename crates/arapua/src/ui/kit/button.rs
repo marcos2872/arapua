@@ -116,6 +116,8 @@ pub struct Button {
     desabilitado: bool,
     carregando: bool,
     on_click: Option<Clique>,
+    focavel: bool,
+    focado: bool,
 }
 
 impl std::fmt::Debug for Button {
@@ -148,7 +150,21 @@ impl Button {
             desabilitado: false,
             carregando: false,
             on_click: None,
+            focavel: false,
+            focado: false,
         }
+    }
+
+    /// Entra na ordem de Tab (Configurações) e ganha borda de foco.
+    pub fn focavel(mut self) -> Self {
+        self.focavel = true;
+        self
+    }
+
+    /// Foco de teclado desenhado pelo dono (diálogo): borda mais forte e 2 px.
+    pub fn focado(mut self, focado: bool) -> Self {
+        self.focado = focado;
+        self
     }
 
     /// Ação do clique esquerdo.
@@ -244,6 +260,16 @@ impl Button {
         // O rótulo entra sempre: no `Square` ele é o próprio sinal (`−`, `+`, `×`).
         if !self.label.is_empty() {
             botao = botao.child(self.label.clone());
+        }
+
+        if self.focado && !self.desabilitado {
+            botao = botao.border_2().border_color(rgb(palette.text));
+        }
+
+        if self.focavel && !self.desabilitado && !self.carregando {
+            botao = botao
+                .tab_index(0)
+                .focus(move |style| style.border_color(rgb(palette.text)));
         }
 
         botao

@@ -64,9 +64,9 @@ pub fn sidebar(
                     "sidebar-add-repository",
                     crate::ui::icon::IconName::Plus,
                     if abrindo {
-                        "Abrindo seletor de pasta…"
+                        "abrir seletor de pasta…"
                     } else {
-                        "Adicionar repositório"
+                        "adicionar repositório"
                     },
                     abrindo,
                     on_add,
@@ -208,9 +208,9 @@ pub fn empty_state(
                 palette,
                 "sidebar-add-first-repository",
                 if abrindo {
-                    "Abrindo seletor de pasta…"
+                    "abrir seletor de pasta…"
                 } else {
-                    "Adicionar repositório"
+                    "adicionar repositório"
                 },
                 Variante::Primary,
             )

@@ -144,20 +144,36 @@ pub fn title_bar(
         );
 
     if let Some(context) = props.context {
-        let contexto = div().flex().flex_row().items_center().gap_1();
+        let contexto = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden();
+        // Chips longos encolhem com reticências em vez de empurrar o Run e os controles da janela.
         // Na worktree principal o nome do projeto já está à esquerda: repeti-lo só ocupa a
         // barra com a mesma palavra duas vezes.
         let contexto = if context.worktree == props.app_name {
             contexto
         } else {
             contexto
-                .child(chip(palette, IconName::Worktree, context.worktree))
+                .child(chip_limitado(chip(
+                    palette,
+                    IconName::Worktree,
+                    context.worktree,
+                )))
                 .child(separador(palette))
         };
-        bar = bar.child(contexto.child(chip(palette, IconName::Branch, context.branch)));
+        bar = bar.child(contexto.child(chip_limitado(chip(
+            palette,
+            IconName::Branch,
+            context.branch,
+        ))));
+    } else {
+        bar = bar.child(div().flex_1());
     }
-
-    bar = bar.child(div().flex_1());
 
     if let Some(github) = props.github {
         bar = bar.child(github_chip(palette, github, on_github_click));
@@ -192,6 +208,17 @@ pub fn title_bar(
         "Fechar janela",
         |_, window, _| window.remove_window(),
     ))
+}
+
+/// Chip do contexto com largura máxima e reticências (a barra não empurra os controles).
+fn chip_limitado(el: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .max_w(px(theme::TITLE_CHIP_MAX_WIDTH))
+        .overflow_hidden()
+        .child(el)
 }
 
 /// Chip clicável da conta do GitHub (abre a escolha da conta do projeto).

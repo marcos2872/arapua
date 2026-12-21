@@ -5,14 +5,14 @@ colors:
   hive-black: "#0E0E10"
   hive-surface: "#161618"
   hive-surface-hover: "#1F1F23"
-  hive-border: "#26262A"
+  hive-border: "#6A6A76"
   shell-text: "#E6E6E9"
   shell-muted: "#8A8A93"
   honey-amber: "#F2A33C"
   terminal-void: "#0A0A0C"
   terminal-ink: "#D8D8DC"
   terminal-selection: "#3A4A6B"
-  alarm-red: "#E5484D"
+  alarm-red: "#EC565B"
   caution-gold: "#E5A50A"
   signal-green: "#46A758"
   agent-blue: "#4C8DFF"
@@ -185,7 +185,7 @@ Janela de três colunas: sidebar fixa, detalhe elástico e inspetor opcional.
 - **Barra de título** 40 px; **strip de abas** 34 px; **barra de status** 24 px; **divisor de split** 4 px.
 - **Sidebar** 180–520 px, padrão 260, arrastável e persistida em `config.json`.
 - **Inspetor** 240–720 px, padrão 320; flutua sobre o workspace estreito (máx. 420) quando sobram menos de 360 px para o terminal.
-- **Paleta de comandos** 560 px de largura, no máximo 9 itens; **menu principal** 264 px; **cartão modal** 420 px; **lista de diálogo** rola além de 168 px; **coluna de navegação de Configurações** 200 px.
+- **Paleta de comandos** 560 px de largura, no máximo 9 itens; **menu principal** 264 px; **cartão modal** 420 px; **lista de bases do diálogo de worktree** rola além de 112 px; **coluna de navegação de Configurações** 200 px.
 - **Ritmo de espaço** 4 / 8 / 12 / 16 px (`XS`, `S`, `M`, `L`), sempre par; padding de terminal 8 px.
 - **Caixas de controle**: 24 px (pequeno), 28 px (padrão), 30 px (linha de lista), 28 px (botão quadrado de ícone); ícone 16 px, 13 px dentro de chip.
 - Layout é flexbox do GPUI (sem grid, sem CSS): colunas com `flex_1` + `min_w(0)` + `truncate` para texto longo, e `flex_none` no grupo de ações.
@@ -252,7 +252,7 @@ cabeçalho com título de 14 px e `×` ghost; rodapé com dica de 12 px à esque
 
 **Abas.** Altura cheia do strip de 34 px, padding horizontal 12, texto de 14. Selecionada: fundo
 `hive-surface`, texto principal e borda superior âmbar de 1 px; as demais: fundo da janela, texto
-apagado, borda `hive-border`. Fechar é um alvo de 16 px com raio 6.
+apagado, borda `hive-border`. Fechar é um alvo de 24 px (ícone de 10 px) com raio 6.
 
 **Barra de título.** 40 px, fundo de superfície, borda inferior de 1 px. À esquerda menu e nome;
 chips de worktree/branch e conta do GitHub no meio/direita; controles de janela de 28 px. Arrasta a

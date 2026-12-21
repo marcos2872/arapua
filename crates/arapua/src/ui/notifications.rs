@@ -53,8 +53,8 @@ pub fn ponto(
     };
     let texto = (nao_lidas > 1).then(|| SharedString::from(nao_lidas.to_string()));
 
-    let mut ponto = div()
-        .id(id.into())
+    // Alvo de 24 px (WCAG 2.5.8); o círculo colorido continua com 14 px por dentro.
+    let mut circulo = div()
         .flex()
         .items_center()
         .justify_center()
@@ -62,16 +62,24 @@ pub fn ponto(
         .rounded(px(theme::AGENT_BADGE_SIZE / 2.0))
         .bg(rgb(palette.warning))
         .text_size(px(theme::MICRO_TEXT))
-        .text_color(rgb(palette.background))
-        .cursor_pointer()
-        .tooltip(tooltip::hint(dica, *palette))
-        .on_click(on_click);
+        .text_color(rgb(palette.background));
 
     if let Some(texto) = texto {
-        ponto = ponto.child(texto);
+        circulo = circulo.child(texto);
     }
 
-    ponto
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(theme::CONTROL_SM))
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(palette.surface_hover)))
+        .tooltip(tooltip::hint(dica, *palette))
+        .on_click(on_click)
+        .child(circulo)
 }
 
 /// Cartão com as notificações de uma worktree. Deve ser o último filho de um pai `relative`.

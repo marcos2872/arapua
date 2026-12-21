@@ -1,0 +1,1169 @@
+#!/usr/bin/env python3
+"""uiux — heurísticas genéricas de UI/UX para apps desktop.
+
+Ferramenta auxiliar da skill desktop-ui-ux. Não depende de framework nem de
+dependências externas (Python 3 stdlib). Achados são heurísticos: confirme no
+código antes de tratar como defeito.
+
+Uso:
+  uiux inventory [caminhos...] [--config .uiux.json] [--json]
+  uiux scan [caminhos...] [--config .uiux.json] [--category color,px,duration,emoji,copy] [--json]
+  uiux contrast (--tokens tokens.json | --fg '#777' --bg '#fff') [--pairs pairs.json] [--json]
+  uiux tokens --file tokens.json [--config .uiux.json] [--json]
+  uiux init [--root .] [--force]
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+VERSION = "1.0.0"
+
+DEFAULT_EXTENSIONS = {
+    ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte", ".astro",
+    ".css", ".scss", ".less", ".html", ".htm", ".qml", ".ui", ".py", ".go",
+    ".swift", ".kt", ".kts", ".java", ".cs", ".cpp", ".cc", ".c", ".h",
+    ".dart", ".xaml", ".xml", ".toml", ".json", ".yaml", ".yml",
+}
+DEFAULT_IGNORE = [
+    ".git", "node_modules", "target", "dist", "build", "out", "coverage",
+    "vendor", "third_party", ".venv", "venv", "__pycache__", ".next", ".nuxt",
+    ".idea", ".vscode", "bin", "obj",
+]
+DEFAULT_IGNORE_FILES = [
+    "**/theme.*", "**/tokens.*", "**/colors.*", "**/*.test.*", "**/*_test.*",
+    "**/tests/**", "**/__tests__/**", "**/fixtures/**",
+]
+
+NAMED_COLORS = {
+    "black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000",
+    "blue": "#0000ff", "yellow": "#ffff00", "cyan": "#00ffff", "aqua": "#00ffff",
+    "magenta": "#ff00ff", "fuchsia": "#ff00ff", "gray": "#808080", "grey": "#808080",
+    "silver": "#c0c0c0", "maroon": "#800000", "olive": "#808000", "lime": "#00ff00",
+    "teal": "#008080", "navy": "#000080", "purple": "#800080", "orange": "#ffa500",
+    "pink": "#ffc0cb", "transparent": "#00000000",
+}
+
+HEX_RE = re.compile(r"(?<![\w&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
+FN_COLOR_RE = re.compile(r"\b(?:rgba?|hsla?)\s*\([^)]*\)", re.IGNORECASE)
+CSS_PX_RE = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?)px\b")
+FN_PX_RE = re.compile(
+    r"\b(?:px|Pixels|Px)\(\s*(-?\d+(?:\.\d+)?)\s*\)"
+)
+DUR_MS_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*ms\b", re.IGNORECASE)
+RUST_MILLIS_RE = re.compile(r"Duration::from_millis\(\s*(\d+)\s*\)")
+ANIM_HINT_RE = re.compile(
+    r"(transition|animation|animate|duration|easing|motion|spring|tween)", re.IGNORECASE
+)
+FONT_SIZE_RE = re.compile(
+    r"(?:font[_-]?size\s*[:=]\s*(?:px\(\s*)?|text-\[)(\d+(?:\.\d+)?)(?:\s*(?:px|\)|\]))?",
+    re.IGNORECASE,
+)
+FONT_FAMILY_CSS_RE = re.compile(r"font-family\s*:\s*([^;{}\n]+)", re.IGNORECASE)
+FONT_FAMILY_QUOTED_RE = re.compile(
+    r"""["']?font[_-]?family["']?\s*[:=(]\s*["']([^"']+)["']""", re.IGNORECASE
+)
+STRING_RE = re.compile(r'"([^"\\\n]*(?:\\.[^"\\\n]*)*)"|\'([^\'\\\n]*(?:\\.[^\'\\\n]*)*)\'')
+EMOJI_RE = re.compile(
+    "[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\uFE0F]"
+)
+GENERIC_FAMILIES = {
+    "inherit", "initial", "unset", "revert", "sans-serif", "serif", "monospace",
+    "system-ui", "ui-sans-serif", "ui-monospace", "ui-serif", "cursive", "fantasy",
+    "emoji", "math", "fangsong", "menu", "message-box", "small-caption", "caption",
+}
+GENERIC_ERROR_COPY = re.compile(
+    r"(?i)^\s*(error|erro|something went wrong|algo deu errado|an error occurred|"
+    r"ocorreu um erro|failed|falhou)\s*[.!]?\s*$"
+)
+TEXTISH_FG = re.compile(
+    r"(?i)(text|fg|foreground|label|content|muted|accent|danger|error|warning|success|info|on[-_])"
+)
+BACKGROUNDISH = re.compile(r"(?i)(bg|background|surface|base|canvas|panel|overlay)")
+
+
+# ---------------------------------------------------------------------------
+# Cores e contraste
+# ---------------------------------------------------------------------------
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, v))
+
+
+def parse_color(value) -> tuple[float, float, float, float] | None:
+    """Retorna (r, g, b, a) com r/g/b em 0..255 e a em 0..1, ou None."""
+    if not isinstance(value, str):
+        return None
+    s = value.strip().lower()
+    if not s:
+        return None
+    if s in NAMED_COLORS:
+        s = NAMED_COLORS[s]
+    if s.startswith("#"):
+        h = s[1:]
+        if len(h) in (3, 4):
+            h = "".join(c * 2 for c in h)
+        if len(h) == 6:
+            h += "ff"
+        if len(h) != 8:
+            return None
+        try:
+            r, g, b, a = (int(h[i:i + 2], 16) for i in (0, 2, 4, 6))
+            return (float(r), float(g), float(b), a / 255.0)
+        except ValueError:
+            return None
+    m = re.fullmatch(r"rgba?\(([^)]+)\)", s)
+    if m:
+        inner = m.group(1)
+        parts: list[str] = []
+        alpha = None
+        if "/" in inner:
+            left, right = inner.split("/", 1)
+            parts = left.replace(",", " ").split()
+            alpha = right.strip()
+        elif "," in inner:
+            parts = [p.strip() for p in inner.split(",")]
+            if len(parts) == 4:
+                alpha = parts.pop()
+        else:
+            parts = inner.split()
+            if len(parts) == 4:
+                alpha = parts.pop()
+        if len(parts) < 3:
+            return None
+        try:
+            rgb = []
+            for p in parts[:3]:
+                if p.endswith("%"):
+                    rgb.append(_clamp(float(p[:-1]) * 2.55, 0, 255))
+                else:
+                    rgb.append(_clamp(float(p), 0, 255))
+            a = 1.0
+            if alpha is not None:
+                alpha = alpha.strip()
+                if alpha.endswith("%"):
+                    a = _clamp(float(alpha[:-1]) / 100.0, 0, 1)
+                else:
+                    a = _clamp(float(alpha), 0, 1)
+            return (rgb[0], rgb[1], rgb[2], a)
+        except ValueError:
+            return None
+    m = re.fullmatch(r"hsla?\(([^)]+)\)", s)
+    if m:
+        inner = m.group(1)
+        alpha_s = None
+        if "/" in inner:
+            left, right = inner.split("/", 1)
+            parts = left.replace(",", " ").split()
+            alpha_s = right.strip()
+        else:
+            parts = [p.strip() for p in inner.split(",")]
+            if len(parts) == 4:
+                alpha_s = parts.pop()
+        if len(parts) < 3:
+            return None
+        try:
+            h = float(parts[0].rstrip("deg")) % 360.0
+            sat = _clamp(float(parts[1].rstrip("%")) / 100.0, 0, 1)
+            lig = _clamp(float(parts[2].rstrip("%")) / 100.0, 0, 1)
+            a = 1.0
+            if alpha_s is not None:
+                alpha_s = alpha_s.strip()
+                a = _clamp(float(alpha_s[:-1]) / 100.0 if alpha_s.endswith("%") else float(alpha_s), 0, 1)
+            c = (1 - abs(2 * lig - 1)) * sat
+            x = c * (1 - abs((h / 60.0) % 2 - 1))
+            m0 = lig - c / 2
+            if h < 60:
+                r1, g1, b1 = c, x, 0
+            elif h < 120:
+                r1, g1, b1 = x, c, 0
+            elif h < 180:
+                r1, g1, b1 = 0, c, x
+            elif h < 240:
+                r1, g1, b1 = 0, x, c
+            elif h < 300:
+                r1, g1, b1 = x, 0, c
+            else:
+                r1, g1, b1 = c, 0, x
+            return ((r1 + m0) * 255.0, (g1 + m0) * 255.0, (b1 + m0) * 255.0, a)
+        except ValueError:
+            return None
+    return None
+
+
+def parse_color_value(value):
+    """Aceita string, objeto DTCG ({$value}) ou {hex}/{components}."""
+    if isinstance(value, dict):
+        if "$value" in value:
+            return parse_color_value(value["$value"])
+        if "hex" in value:
+            return parse_color(value["hex"])
+        if "components" in value:
+            comps = value.get("components")
+            if isinstance(comps, list) and len(comps) >= 3:
+                try:
+                    vals = [float(x) for x in comps[:3]]
+                    if max(vals) > 1.0:
+                        vals = [v / 255.0 for v in vals]
+                    a = float(value.get("alpha", 1.0))
+                    return (vals[0] * 255.0, vals[1] * 255.0, vals[2] * 255.0, _clamp(a, 0, 1))
+                except (TypeError, ValueError):
+                    return None
+        return None
+    return parse_color(value)
+
+
+def _to_rgb(c: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    return c[0], c[1], c[2]
+
+
+def composite_over(fg: tuple[float, float, float, float], bg: tuple[float, float, float, float]):
+    """Compõe fg (com alpha) sobre bg opaco; se bg tiver alpha, compõe sobre preto."""
+    br, bg_, bb, ba = bg
+    if ba < 1.0:
+        br, bg_, bb = br * ba, bg_ * ba, bb * ba  # fallback: preto atrás
+    a = fg[3]
+    return (
+        fg[0] * a + br * (1 - a),
+        fg[1] * a + bg_ * (1 - a),
+        fg[2] * a + bb * (1 - a),
+    )
+
+
+def relative_luminance(rgb: tuple[float, float, float]) -> float:
+    def lin(c: float) -> float:
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(fg, bg) -> float:
+    f = parse_color_value(fg)
+    b = parse_color_value(bg)
+    if f is None or b is None:
+        raise ValueError("cor inválida")
+    l1 = relative_luminance(composite_over(f, b))
+    l2 = relative_luminance(_to_rgb(b) if b[3] >= 1.0 else (b[0] * b[3], b[1] * b[3], b[2] * b[3]))
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# ---------------------------------------------------------------------------
+# Configuração e arquivos
+# ---------------------------------------------------------------------------
+
+def default_config() -> dict:
+    return {
+        "root": ".",
+        "sourceDirs": ["."],
+        "extensions": sorted(DEFAULT_EXTENSIONS),
+        "tokens": None,
+        "ignore": list(DEFAULT_IGNORE),
+        "scan": {
+            "hardcodedColors": True,
+            "rawPx": "off-grid",
+            "grid": 4,
+            "durations": True,
+            "maxDurationMs": 400,
+            "emoji": True,
+            "copy": True,
+            "fontFamilies": True,
+            "maxFontFamilies": 2,
+            "minFontPx": 11,
+            "ignoreFiles": list(DEFAULT_IGNORE_FILES),
+        },
+        "contrastPairs": [],
+    }
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_config(explicit: str | None, root_arg: str | None = None) -> tuple[dict, Path]:
+    cfg_path = None
+    if explicit:
+        cfg_path = Path(explicit)
+        if not cfg_path.is_file():
+            raise SystemExit(f"uiux: config não encontrado: {explicit}")
+    else:
+        cand = Path(root_arg or ".") / ".uiux.json"
+        if cand.is_file():
+            cfg_path = cand
+    cfg = default_config()
+    base_dir = Path(root_arg or ".").resolve()
+    if cfg_path:
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise SystemExit(f"uiux: config inválido ({cfg_path}): {e}")
+        if not isinstance(data, dict):
+            raise SystemExit(f"uiux: config precisa ser um objeto JSON ({cfg_path})")
+        cfg = deep_merge(cfg, data)
+        base_dir = cfg_path.resolve().parent
+    root = Path(cfg.get("root") or ".")
+    if not root.is_absolute():
+        root = (base_dir / root).resolve()
+    return cfg, root
+
+
+def rel_posix(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def matches_pattern(rel: str, name: str, pattern: str) -> bool:
+    if not pattern:
+        return False
+    if pattern.startswith("**/"):
+        if fnmatch.fnmatch(rel, pattern[3:]) or fnmatch.fnmatch(rel, pattern):
+            return True
+    if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(name, pattern):
+        return True
+    if "/" not in pattern and pattern in rel.split("/"):
+        return True
+    return False
+
+
+def is_ignored(rel: str, name: str, cfg: dict) -> bool:
+    for pat in cfg.get("ignore") or []:
+        if "/" not in pat and not any(c in pat for c in "*?["):
+            if pat in rel.split("/"):
+                return True
+        elif matches_pattern(rel, name, pat):
+            return True
+    return False
+
+
+def is_ignored_file(rel: str, name: str, cfg: dict) -> bool:
+    for pat in (cfg.get("scan") or {}).get("ignoreFiles") or []:
+        if matches_pattern(rel, name, pat):
+            return True
+    return False
+
+
+def iter_source_files(args_paths, cfg: dict, root: Path):
+    paths = list(args_paths or [])
+    if not paths:
+        paths = [str(root / d) for d in (cfg.get("sourceDirs") or ["."])]
+    extensions = {str(e).lower() if str(e).startswith(".") else "." + str(e).lower()
+                  for e in (cfg.get("extensions") or DEFAULT_EXTENSIONS)}
+    seen: set[Path] = set()
+
+    def emit(p: Path):
+        try:
+            rp = p.resolve()
+            if rp in seen or not rp.is_file():
+                return
+            if rp.stat().st_size > 2_000_000:
+                return
+            seen.add(rp)
+            yield p
+        except OSError:
+            return
+
+    for raw in paths:
+        p = Path(raw)
+        if not p.is_absolute():
+            p = (Path.cwd() / p)
+        if p.is_file():
+            if p.suffix.lower() in extensions:
+                yield from emit(p)
+            continue
+        if not p.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(p):
+            d = Path(dirpath)
+            kept = []
+            for dn in sorted(dirnames):
+                rel_d = rel_posix(d / dn, root)
+                if dn.startswith(".") or is_ignored(rel_d, dn, cfg):
+                    continue
+                kept.append(dn)
+            dirnames[:] = kept
+            for fn in sorted(filenames):
+                fp = d / fn
+                if fp.suffix.lower() not in extensions:
+                    continue
+                rel = rel_posix(fp, root)
+                if is_ignored(rel, fn, cfg):
+                    continue
+                yield from emit(fp)
+
+
+# ---------------------------------------------------------------------------
+# Tokens
+# ---------------------------------------------------------------------------
+
+def extract_tokens(data: dict) -> dict:
+    """Extrai cores, espaçamento, dimensões e pares de um JSON simples/DTCG-like."""
+    colors: dict[str, str] = {}
+    color_aliases: dict[str, str] = {}
+    spacing: dict[str, object] = {}
+    dimensions: dict[str, object] = {}
+    pairs = data.get("contrastPairs") or data.get("contrast_pairs") or data.get("pairs") or []
+
+    def add_color(path: str, value) -> None:
+        if parse_color_value(value) is None:
+            return
+        name = ".".join(path)
+        colors[name] = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        short = re.sub(r"^(?:(?:color|colors|palette)\.)+", "", name, flags=re.IGNORECASE)
+        if short and short != name and short not in colors and short not in color_aliases:
+            color_aliases[short] = name
+        elif name not in color_aliases:
+            color_aliases.setdefault(name, name)
+
+    def walk(node, path: list[str]) -> None:
+        if isinstance(node, dict):
+            if "$value" in node and len(node) > 0 and (node.get("$type") in (None, "color") or "components" in node or "hex" in node or isinstance(node.get("$value"), str)):
+                val = node["$value"]
+                if parse_color_value(val) is not None and (node.get("$type") in (None, "color") or isinstance(val, str)):
+                    add_color(path, val)
+            group = path[-1].lower() if path else ""
+            for k, v in node.items():
+                if k.startswith("$") or k in ("contrastPairs", "contrast_pairs", "pairs"):
+                    continue
+                if isinstance(v, dict):
+                    walk(v, path + [k])
+                else:
+                    val = v
+                    if parse_color_value(val) is not None and (
+                        group in ("color", "colors", "palette") or len(path) == 1 and path[0].lower() in ("color", "colors", "palette")
+                    ):
+                        add_color(path + [k], val)
+                    elif parse_color_value(val) is not None and not isinstance(val, (int, float, bool)):
+                        # qualquer string que seja cor (arquivo simples de cores)
+                        if group and group not in ("typography", "motion", "font", "fonts"):
+                            add_color(path + [k], val)
+                    if group in ("spacing", "space", "sizes", "gaps") or (len(path) == 1 and path[0].lower() in ("spacing", "space")):
+                        if isinstance(val, (int, float)):
+                            spacing[".".join(path + [k])] = val
+                    if group in ("dimensions", "dimension", "sizes", "metrics") or (len(path) == 1 and path[0].lower() in ("dimensions", "sizes", "metrics")):
+                        if isinstance(val, (int, float)):
+                            dimensions[".".join(path + [k])] = val
+        elif isinstance(node, list):
+            return
+        else:
+            if parse_color_value(node) is not None:
+                group = path[-1].lower() if path else ""
+                if group in ("color", "colors", "palette"):
+                    add_color(path, node)
+
+    walk(data, [])
+    # nomes curtos primeiro: adiciona alias curto -> path se único
+    color_map: dict[str, str] = {}
+    short_owner: dict[str, str | None] = {}
+    for full in colors:
+        short = re.sub(r"^(?:(?:color|colors|palette)\.)+", "", full, flags=re.IGNORECASE)
+        if short not in short_owner:
+            short_owner[short] = full
+        elif short_owner[short] != full:
+            short_owner[short] = None
+    for short, full in short_owner.items():
+        if full:
+            color_map[short] = full
+    for full in colors:
+        color_map[full] = full
+    return {"colors": colors, "color_map": color_map, "spacing": spacing,
+            "dimensions": dimensions, "pairs": pairs}
+
+
+def resolve_color(ref, colors: dict, color_map: dict):
+    if isinstance(ref, str):
+        c = parse_color(ref)
+        if c is not None and (ref.startswith("#") or ref.strip().lower() in NAMED_COLORS or re.match(r"(?i)^(rgb|hsl)a?\(", ref.strip())):
+            return c, ref
+        key = ref
+        if key not in colors and key in color_map:
+            key = color_map[key]
+        if key not in colors:
+            norm = key.strip().lower().replace("_", "-")
+            candidates = [k for k in colors if k.strip().lower().replace("_", "-") == norm]
+            if not candidates:
+                candidates = [v for k, v in color_map.items() if k.strip().lower().replace("_", "-") == norm]
+            if candidates:
+                key = candidates[0]
+        if key in colors:
+            c = parse_color_value(colors[key])
+            if c is not None:
+                return c, key
+        c = parse_color(ref)
+        if c is not None:
+            return c, ref
+    elif isinstance(ref, (dict, list)):
+        c = parse_color_value(ref)
+        if c is not None:
+            return c, json.dumps(ref, ensure_ascii=False)
+    return None, None
+
+
+def normalize_pairs(raw) -> list[dict]:
+    pairs = []
+    if not raw:
+        return pairs
+    if isinstance(raw, dict):
+        raw = raw.get("pairs") or raw.get("contrastPairs") or raw.get("contrast_pairs") or []
+    if not isinstance(raw, list):
+        return pairs
+    for p in raw:
+        if isinstance(p, str) and ":" in p:
+            fg, bg = p.split(":", 1)
+            pairs.append({"fg": fg.strip(), "bg": bg.strip(), "min": 4.5})
+        elif isinstance(p, (list, tuple)) and len(p) >= 2:
+            pairs.append({"fg": p[0], "bg": p[1], "min": float(p[2]) if len(p) > 2 else 4.5})
+        elif isinstance(p, dict):
+            fg = p.get("fg", p.get("foreground"))
+            bg = p.get("bg", p.get("background"))
+            if fg is None or bg is None:
+                continue
+            item = {"fg": fg, "bg": bg, "min": float(p.get("min", 4.5))}
+            for k in ("usage", "label", "theme"):
+                if k in p:
+                    item[k] = p[k]
+            pairs.append(item)
+    return pairs
+
+
+def auto_pairs(colors: dict, color_map: dict) -> list[dict]:
+    short_names = {}
+    for short, full in color_map.items():
+        if "." in short:
+            continue
+        short_names.setdefault(short, full)
+    fgs = [n for n in short_names if TEXTISH_FG.search(n)]
+    bgs = [n for n in short_names if BACKGROUNDISH.search(n)]
+    pairs = []
+    seen = set()
+    for f in sorted(fgs):
+        if BACKGROUNDISH.search(f):
+            continue
+        for b in sorted(bgs):
+            if f.lower() == b.lower():
+                continue
+            key = (f, b)
+            if key in seen:
+                continue
+            seen.add(key)
+            pairs.append({"fg": f, "bg": b, "min": 4.5, "usage": "auto"})
+    return pairs
+
+
+def evaluate_pairs(pairs: list[dict], colors: dict, color_map: dict):
+    results = []
+    errors = []
+    for idx, p in enumerate(pairs):
+        fgc, fg_label = resolve_color(p.get("fg"), colors, color_map)
+        bgc, bg_label = resolve_color(p.get("bg"), colors, color_map)
+        label = p.get("label") or ""
+        if fgc is None:
+            errors.append(f"par #{idx + 1}: token/cor fg não encontrado: {p.get('fg')!r}")
+            continue
+        if bgc is None:
+            errors.append(f"par #{idx + 1}: token/cor bg não encontrado: {p.get('bg')!r}")
+            continue
+        l1 = relative_luminance(composite_over(fgc, bgc))
+        bg_rgb = _to_rgb(bgc) if bgc[3] >= 1.0 else (bgc[0] * bgc[3], bgc[1] * bgc[3], bgc[2] * bgc[3])
+        l2 = relative_luminance(bg_rgb)
+        hi, lo = max(l1, l2), min(l1, l2)
+        ratio = (hi + 0.05) / (lo + 0.05)
+        mn = float(p.get("min", 4.5))
+        results.append({
+            "fg": str(p.get("fg")), "bg": str(p.get("bg")),
+            "fg_resolved": fg_label, "bg_resolved": bg_label,
+            "fg_value": colors.get(fg_label, fg_label) if fg_label in colors else fg_label,
+            "bg_value": colors.get(bg_label, bg_label) if bg_label in colors else bg_label,
+            "ratio": round(ratio, 2), "min": mn, "pass": ratio + 1e-9 >= mn,
+            "usage": p.get("usage", ""), "label": label,
+            "alpha_fg": fgc[3] < 1.0, "alpha_bg": bgc[3] < 1.0,
+        })
+    return results, errors
+
+
+def load_tokens_file(path: str) -> tuple[dict, dict]:
+    p = Path(path)
+    if not p.is_file():
+        raise SystemExit(f"uiux: arquivo de tokens não encontrado: {path}")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise SystemExit(f"uiux: tokens inválidos ({path}): {e}")
+    if not isinstance(data, dict):
+        raise SystemExit(f"uiux: tokens precisam ser um objeto JSON ({path})")
+    return data, extract_tokens(data)
+
+
+# ---------------------------------------------------------------------------
+# Scan estático
+# ---------------------------------------------------------------------------
+
+def _strip_comment_only(line: str) -> bool:
+    s = line.strip()
+    return (not s or s.startswith("//") or s.startswith("/*") or s.startswith("*")
+            or s.startswith("#") or s.startswith("<!--"))
+
+
+def _snippet(line: str, col: int, width: int = 120) -> str:
+    start = max(0, col - 30)
+    return line[start:start + width].strip()
+
+
+def scan_source(files, cfg: dict, root: Path, categories: set[str]) -> tuple[list[dict], dict]:
+    scan_cfg = cfg.get("scan") or {}
+    grid = float(scan_cfg.get("grid", 4) or 4)
+    raw_px_mode = str(scan_cfg.get("rawPx", "off-grid")).lower()
+    max_dur = float(scan_cfg.get("maxDurationMs", 400) or 400)
+    min_font = float(scan_cfg.get("minFontPx", 11) or 11)
+    max_families = int(scan_cfg.get("maxFontFamilies", 2) or 2)
+
+    findings: list[dict] = []
+    families: dict[str, int] = {}
+    files_scanned = 0
+    ext_counts: dict[str, int] = {}
+
+    def add(rel: str, line_no: int, col: int, rule: str, message: str, value: str, line: str, severity: str = "warning"):
+        if is_ignored_file(rel, Path(rel).name, cfg):
+            return
+        findings.append({
+            "rule": rule, "severity": severity, "file": rel, "line": line_no,
+            "column": col, "value": value, "message": message,
+            "snippet": _snippet(line, max(col - 1, 0)),
+        })
+
+    for fp in files:
+        try:
+            text = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files_scanned += 1
+        ext_counts[fp.suffix.lower()] = ext_counts.get(fp.suffix.lower(), 0) + 1
+        rel = rel_posix(fp, root)
+        in_block_comment = False
+        for line_no, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if in_block_comment:
+                if "*/" in stripped:
+                    in_block_comment = False
+                    stripped_after = stripped.split("*/", 1)[1].strip()
+                    if not stripped_after:
+                        continue
+                    line_for_checks = stripped_after
+                else:
+                    continue
+            else:
+                if stripped.startswith("/*") and "*/" not in stripped:
+                    in_block_comment = True
+                    continue
+                line_for_checks = line
+            if _strip_comment_only(line_for_checks):
+                continue
+
+            if "color" in categories:
+                hexes = [(m.group(0), m.start() + 1) for m in HEX_RE.finditer(line_for_checks)]
+                if hexes:
+                    for val, col in hexes:
+                        add(rel, line_no, col, "color-hardcoded",
+                            "cor literal fora de tokens/tema (use token semântico ou configure exceção)",
+                            val, line_for_checks)
+                for m in FN_COLOR_RE.finditer(line_for_checks):
+                    add(rel, line_no, m.start() + 1, "color-hardcoded",
+                        "cor funcional literal fora de tokens/tema", m.group(0), line_for_checks)
+
+            if "px" in categories:
+                if raw_px_mode != "off":
+                    for m in CSS_PX_RE.finditer(line_for_checks):
+                        try:
+                            val = float(m.group(1))
+                        except ValueError:
+                            continue
+                        if raw_px_mode == "all":
+                            add(rel, line_no, m.start() + 1, "px-raw",
+                                "valor em px literal (verifique se deveria ser token/escala)", m.group(0), line_for_checks, "info")
+                        elif abs(val) not in (0.0, 1.0, 2.0) and abs(val % grid) > 1e-6:
+                            add(rel, line_no, m.start() + 1, "px-off-grid",
+                                f"px fora da grade de {grid:g} (verifique token/escala)", m.group(0), line_for_checks, "info")
+                    for m in FN_PX_RE.finditer(line_for_checks):
+                        try:
+                            val = float(m.group(1))
+                        except ValueError:
+                            continue
+                        if raw_px_mode == "all":
+                            add(rel, line_no, m.start() + 1, "px-raw",
+                                "valor em px literal (verifique se deveria ser token/escala)", m.group(0), line_for_checks, "info")
+                        elif abs(val) not in (0.0, 1.0, 2.0) and abs(val % grid) > 1e-6:
+                            add(rel, line_no, m.start() + 1, "px-off-grid",
+                                f"px fora da grade de {grid:g} (verifique token/escala)", m.group(0), line_for_checks, "info")
+                if min_font:
+                    for m in FONT_SIZE_RE.finditer(line_for_checks):
+                        try:
+                            val = float(m.group(1))
+                        except ValueError:
+                            continue
+                        if 0 < val < min_font:
+                            add(rel, line_no, m.start() + 1, "font-size-small",
+                                f"tamanho de fonte {val:g} abaixo do mínimo configurado ({min_font:g})",
+                                m.group(0), line_for_checks)
+
+            if "duration" in categories:
+                if ANIM_HINT_RE.search(line_for_checks):
+                    for m in DUR_MS_RE.finditer(line_for_checks):
+                        try:
+                            val = float(m.group(1))
+                        except ValueError:
+                            continue
+                        if val > max_dur:
+                            add(rel, line_no, m.start() + 1, "duration-long",
+                                f"duração {val:g} ms acima de {max_dur:g} ms (verifique intenção/reduced motion)",
+                                m.group(0), line_for_checks)
+                for m in RUST_MILLIS_RE.finditer(line_for_checks):
+                    if ANIM_HINT_RE.search(line_for_checks):
+                        val = float(m.group(1))
+                        if val > max_dur:
+                            add(rel, line_no, m.start() + 1, "duration-long",
+                                f"duração {val:g} ms acima de {max_dur:g} ms (verifique intenção/reduced motion)",
+                                m.group(0), line_for_checks)
+
+            if "emoji" in categories:
+                m = EMOJI_RE.search(line_for_checks)
+                if m:
+                    add(rel, line_no, m.start() + 1, "emoji-icon",
+                        "emoji/glifo especial em código; use ícone de biblioteca/asset com nome acessível",
+                        m.group(0), line_for_checks)
+
+            if "copy" in categories:
+                for m in STRING_RE.finditer(line_for_checks):
+                    lit = m.group(1) if m.group(1) is not None else m.group(2)
+                    if lit is None:
+                        continue
+                    lit = lit.strip()
+                    if not lit or len(lit) > 200:
+                        continue
+                    col = m.start() + 1
+                    if "..." in lit:
+                        add(rel, line_no, col, "copy-ellipsis",
+                            "use reticências … (U+2026) em vez de ...", lit, line_for_checks)
+                    if GENERIC_ERROR_COPY.match(lit):
+                        add(rel, line_no, col, "copy-generic",
+                            "mensagem genérica; prefira dizer o que falhou + como corrigir", lit, line_for_checks, "info")
+
+            # sempre coleta famílias para inventory/scan; aviso de excesso é global
+            names = []
+            for m in FONT_FAMILY_CSS_RE.finditer(line_for_checks):
+                first = m.group(1).split(",")[0]
+                first = re.sub(r"!important", "", first, flags=re.IGNORECASE).strip().strip("\"'")
+                names.append(first)
+            for m in FONT_FAMILY_QUOTED_RE.finditer(line_for_checks):
+                names.append(m.group(1).strip())
+            for nm in names:
+                key = nm.strip()
+                if not key or key.lower() in GENERIC_FAMILIES or key.startswith("var("):
+                    continue
+                families[key] = families.get(key, 0) + 1
+
+    stats = {
+        "files_scanned": files_scanned,
+        "extensions": dict(sorted(ext_counts.items())),
+        "font_families": dict(sorted(families.items(), key=lambda kv: (-kv[1], kv[0].lower()))),
+    }
+    if families and len(families) > max_families and "font" not in categories:
+        # essa checagem global acontece no inventory; aqui só se categoria font pedida? mantemos aviso no inventory
+        pass
+    return findings, stats
+
+
+# ---------------------------------------------------------------------------
+# Saídas e comandos
+# ---------------------------------------------------------------------------
+
+def print_table(rows: list[list[str]], headers: list[str]) -> None:
+    widths = [len(h) for h in headers]
+    for r in rows:
+        for i, c in enumerate(r):
+            widths[i] = max(widths[i], len(str(c)))
+    fmt = "  ".join("{:<%d}" % w for w in widths)
+    print(fmt.format(*headers))
+    print("  ".join("-" * w for w in widths))
+    for r in rows:
+        print(fmt.format(*(str(c) for c in r)))
+
+
+def cmd_scan(args) -> int:
+    cfg, root = load_config(args.config)
+    cats = set()
+    if args.category:
+        cats = {c.strip().lower() for c in args.category.split(",") if c.strip()}
+    else:
+        sc = cfg.get("scan") or {}
+        if sc.get("hardcodedColors", True):
+            cats.add("color")
+        if str(sc.get("rawPx", "off-grid")).lower() != "off" or sc.get("minFontPx"):
+            cats.add("px")
+        if sc.get("durations", True):
+            cats.add("duration")
+        if sc.get("emoji", True):
+            cats.add("emoji")
+        if sc.get("copy", True):
+            cats.add("copy")
+    valid = {"color", "px", "duration", "emoji", "copy"}
+    unknown = cats - valid
+    if unknown:
+        print(f"uiux: categoria desconhecida: {', '.join(sorted(unknown))} (válidas: {', '.join(sorted(valid))})", file=sys.stderr)
+        return 2
+    files = list(iter_source_files(args.paths, cfg, root))
+    findings, stats = scan_source(files, cfg, root, cats)
+    # aviso global de famílias de fonte
+    max_fam = int(((cfg.get("scan") or {}).get("maxFontFamilies", 2)) or 2)
+    fams = stats.get("font_families") or {}
+    if args.category is None and len(fams) > max_fam:
+        findings.append({
+            "rule": "font-family-many", "severity": "warning",
+            "file": "<config>", "line": 0, "column": 0,
+            "value": ", ".join(fams.keys()),
+            "message": f"{len(fams)} famílias de fonte detectadas (máx. configurado: {max_fam}); verifique se todas são intencionais",
+            "snippet": "",
+        })
+    by_rule: dict[str, int] = {}
+    for f in findings:
+        by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
+    payload = {
+        "tool": "uiux", "version": VERSION, "command": "scan",
+        "root": str(root), "files_scanned": stats["files_scanned"],
+        "categories": sorted(cats),
+        "summary": {"total": len(findings), "by_rule": dict(sorted(by_rule.items())),
+                    "font_families": fams},
+        "findings": findings,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"uiux scan — {stats['files_scanned']} arquivo(s) em {root}")
+        print(f"categorias: {', '.join(sorted(cats)) or '(nenhuma)'}")
+        if not findings:
+            print("Nenhum achado heurístico.")
+        else:
+            for f in findings:
+                loc = f"{f['file']}:{f['line']}:{f['column']}" if f["line"] else f["file"]
+                snip = f"  | {f['snippet']}" if f["snippet"] else ""
+                print(f"{loc} [{f['rule']}] {f['message']} — {f['value']}{snip}")
+            print(f"\ntotal: {len(findings)} — {', '.join(f'{k}={v}' for k, v in sorted(by_rule.items()))}")
+            print("Achados são heurísticos: confirme no código antes de tratar como defeito.")
+    return 2 if findings else 0
+
+
+def cmd_inventory(args) -> int:
+    cfg, root = load_config(args.config)
+    files = list(iter_source_files(args.paths, cfg, root))
+    cats = {"color", "px", "duration", "emoji", "copy"}
+    findings, stats = scan_source(files, cfg, root, cats)
+    colors: dict[str, int] = {}
+    px_values: dict[str, int] = {}
+    durations: dict[str, int] = {}
+    for f in findings:
+        if f["rule"] == "color-hardcoded":
+            v = str(f["value"]).strip().lower()
+            colors[v] = colors.get(v, 0) + 1
+        elif f["rule"] in ("px-off-grid", "px-raw"):
+            v = str(f["value"]).strip()
+            px_values[v] = px_values.get(v, 0) + 1
+        elif f["rule"] == "duration-long":
+            v = str(f["value"]).strip()
+            durations[v] = durations.get(v, 0) + 1
+    by_rule: dict[str, int] = {}
+    for f in findings:
+        by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
+    token_path = cfg.get("tokens")
+    tokens_exists = bool(token_path and (root / token_path).is_file())
+    docs = {name: (root / name).is_file() for name in ("PRODUCT.md", "DESIGN.md", "AGENTS.md")}
+    payload = {
+        "tool": "uiux", "version": VERSION, "command": "inventory",
+        "root": str(root),
+        "files_scanned": stats["files_scanned"],
+        "extensions": stats["extensions"],
+        "tokens_file": token_path if tokens_exists else None,
+        "tokens_declared": token_path,
+        "design_docs": docs,
+        "summary": {"total_findings": len(findings), "by_rule": dict(sorted(by_rule.items()))},
+        "hardcoded_colors": dict(sorted(colors.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "raw_px_values": dict(sorted(px_values.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "long_durations": dict(sorted(durations.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "font_families": stats["font_families"],
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"uiux inventory — {stats['files_scanned']} arquivo(s) em {root}")
+        print(f"docs: " + ", ".join(f"{k}={'sim' if v else 'não'}" for k, v in docs.items()))
+        if tokens_exists:
+            print(f"tokens: {token_path}")
+        elif token_path:
+            print(f"tokens declarado mas não encontrado: {token_path}")
+        else:
+            print("tokens: não declarado no .uiux.json")
+        print(f"achados heurísticos: {len(findings)}" + (f" ({', '.join(f'{k}={v}' for k, v in sorted(by_rule.items()))})" if by_rule else ""))
+        if colors:
+            print("\ncores literais mais usadas:")
+            for v, n in list(payload["hardcoded_colors"].items())[:15]:
+                print(f"  {v} ×{n}")
+        if px_values:
+            print("\npx literais fora da grade / crus (top):")
+            for v, n in list(payload["raw_px_values"].items())[:15]:
+                print(f"  {v} ×{n}")
+        if payload["font_families"]:
+            print("\nfamílias de fonte:")
+            for v, n in list(payload["font_families"].items())[:10]:
+                print(f"  {v} ×{n}")
+        if durations:
+            print("\ndurações > limite:")
+            for v, n in list(payload["long_durations"].items())[:10]:
+                print(f"  {v} ×{n}")
+    return 0
+
+
+def cmd_contrast(args) -> int:
+    cfg, root = load_config(args.config)
+    if args.fg or args.bg:
+        if not (args.fg and args.bg):
+            print("uiux contrast: informe --fg e --bg juntos", file=sys.stderr)
+            return 1
+        if parse_color(args.fg) is None or parse_color(args.bg) is None:
+            print("uiux contrast: cor inválida em --fg/--bg", file=sys.stderr)
+            return 1
+        ratio = contrast_ratio(args.fg, args.bg)
+        mn = float(args.min)
+        ok = ratio + 1e-9 >= mn
+        payload = {
+            "tool": "uiux", "version": VERSION, "command": "contrast",
+            "results": [{"fg": args.fg, "bg": args.bg, "ratio": round(ratio, 2),
+                         "min": mn, "pass": ok}],
+            "failures": 0 if ok else 1, "errors": [],
+        }
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(f"{args.fg} sobre {args.bg}: {ratio:.2f}:1 (mín. {mn:g}) — {'PASS' if ok else 'FAIL'}")
+        return 0 if ok else 1
+
+    tokens_path = args.tokens or cfg.get("tokens")
+    if not tokens_path:
+        print("uiux contrast: informe --tokens (ou configure \"tokens\" no .uiux.json) ou --fg/--bg", file=sys.stderr)
+        return 1
+    if not Path(tokens_path).is_absolute():
+        tokens_path = str((root / tokens_path))
+    data, tk = load_tokens_file(tokens_path)
+    pairs = []
+    pairs_source = "auto"
+    if args.pairs:
+        try:
+            pdata = json.loads(Path(args.pairs).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"uiux contrast: pairs inválido: {e}", file=sys.stderr)
+            return 1
+        pairs = normalize_pairs(pdata)
+        pairs_source = args.pairs
+    if not pairs:
+        pairs = normalize_pairs(tk.get("pairs"))
+        if pairs:
+            pairs_source = "tokens.contrastPairs"
+    if not pairs:
+        pairs = normalize_pairs(cfg.get("contrastPairs"))
+        if pairs:
+            pairs_source = "config.contrastPairs"
+    if not pairs:
+        pairs = auto_pairs(tk["colors"], tk["color_map"])
+        pairs_source = "auto"
+    results, errors = evaluate_pairs(pairs, tk["colors"], tk["color_map"])
+    failures = sum(1 for r in results if not r["pass"])
+    payload = {
+        "tool": "uiux", "version": VERSION, "command": "contrast",
+        "tokens": tokens_path, "pairs_source": pairs_source,
+        "auto": pairs_source == "auto",
+        "results": results, "failures": failures, "errors": errors,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"uiux contrast — {tokens_path} (pares: {pairs_source})")
+        if payload["auto"]:
+            print("(pares automáticos — configure contrastPairs para cobrir a intenção real)")
+        rows = []
+        for r in results:
+            rows.append([
+                r.get("label") or r["usage"] or "", r["fg"], r["bg"],
+                f"{r['ratio']:.2f}:1", f"{r['min']:g}", "PASS" if r["pass"] else "FAIL",
+            ])
+        if rows:
+            print_table(rows, ["par", "fg", "bg", "ratio", "min", "status"])
+        for e in errors:
+            print(f"ERRO: {e}", file=sys.stderr)
+        if failures:
+            print(f"\n{failures} falha(s) de contraste.")
+    return 1 if (failures or errors) else 0
+
+
+def cmd_tokens(args) -> int:
+    cfg, root = load_config(args.config)
+    path = args.file or cfg.get("tokens")
+    if not path:
+        print("uiux tokens: informe --file ou configure \"tokens\" no .uiux.json", file=sys.stderr)
+        return 1
+    if not Path(path).is_absolute():
+        path = str((root / path))
+    data, tk = load_tokens_file(path)
+    grid = float(((cfg.get("scan") or {}).get("grid", 4)) or 4)
+    warnings: list[str] = []
+    errors: list[str] = []
+    spacing_vals = []
+    for k, v in tk["spacing"].items():
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        spacing_vals.append((k, fv))
+        if abs(fv) not in (0.0, 1.0, 2.0) and abs(fv % grid) > 1e-6:
+            warnings.append(f"spacing {k}={fv:g} fora da grade {grid:g}")
+    for k, v in tk["dimensions"].items():
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        kl = k.lower()
+        if (re.search(r"(target|hit|click)", kl) or re.search(r"(min[-_]?(size|height|width)|control|button|row)", kl)) and fv < 24:
+            warnings.append(f"dimension {k}={fv:g} abaixo de 24 (alvo/controle) — verifique área de hit/espaçamento")
+    raw_pairs = normalize_pairs(tk.get("pairs")) or normalize_pairs(cfg.get("contrastPairs"))
+    results, perrors = [], []
+    if raw_pairs:
+        results, perrors = evaluate_pairs(raw_pairs, tk["colors"], tk["color_map"])
+        errors.extend(perrors)
+        failures = [r for r in results if not r["pass"]]
+        for r in failures:
+            errors.append(f"contraste {r['fg']} sobre {r['bg']}: {r['ratio']:.2f}:1 < {r['min']:g}")
+    else:
+        failures = []
+    payload = {
+        "tool": "uiux", "version": VERSION, "command": "tokens",
+        "file": path,
+        "colors": tk["colors"],
+        "spacing_count": len(spacing_vals),
+        "dimensions_count": len(tk["dimensions"]),
+        "contrast_results": results,
+        "warnings": warnings,
+        "errors": errors,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"uiux tokens — {path}")
+        print(f"cores: {len(tk['colors'])}; spacing: {len(spacing_vals)}; dimensions: {len(tk['dimensions'])}")
+        for c, v in list(tk["colors"].items())[:20]:
+            print(f"  {c}: {v}")
+        for w in warnings:
+            print(f"aviso: {w}")
+        for e in errors:
+            print(f"ERRO: {e}", file=sys.stderr)
+        if results:
+            print(f"contraste: {len(results) - len(failures)}/{len(results)} par(es) PASS")
+    return 1 if errors else 0
+
+
+def cmd_init(args) -> int:
+    root = Path(args.root or ".").resolve()
+    target = root / ".uiux.json"
+    if target.exists() and not args.force:
+        print(f"uiux init: {target} já existe (use --force para sobrescrever)", file=sys.stderr)
+        return 1
+    template = Path(__file__).resolve().parent.parent / "templates" / "uiux.config.json"
+    if template.is_file():
+        raw = template.read_text(encoding="utf-8")
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            data = default_config()
+    else:
+        data = default_config()
+    # tenta detectar tokens e pastas de código
+    candidates = ["design-tokens.json", "tokens.json", "design/tokens.json", "src/design/tokens.json",
+                  "theme/tokens.json", "tokens/tokens.json"]
+    data["tokens"] = None
+    for cand in candidates:
+        if (root / cand).is_file():
+            data["tokens"] = cand
+            break
+    src_dirs = [d for d in ("src", "app", "crates", "lib", "ui", "packages") if (root / d).is_dir()]
+    if src_dirs:
+        data["sourceDirs"] = src_dirs
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"uiux init: escrito {target}")
+    print("Edite \"tokens\" / \"contrastPairs\" / \"scan.ignoreFiles\" conforme o projeto.")
+    print(f"tokens detectado: {data.get('tokens') or '(nenhum — edite config)'}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="uiux",
+        description="Heurísticas genéricas de UI/UX para apps desktop (skill desktop-ui-ux).",
+    )
+    p.add_argument("--version", action="version", version=f"uiux {VERSION}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def add_common(sp):
+        sp.add_argument("--config", "-c", help="caminho do .uiux.json (padrão: ./.uiux.json)")
+        sp.add_argument("--json", action="store_true", help="saída JSON")
+
+    sp = sub.add_parser("inventory", help="inventário de cores, px, fontes, durações e docs")
+    add_common(sp)
+    sp.add_argument("paths", nargs="*", help="arquivos/pastas (padrão: sourceDirs da config)")
+    sp.set_defaults(func=cmd_inventory)
+
+    sp = sub.add_parser("scan", help="scan estático heurístico (tokens, px, motion, emoji, copy)")
+    add_common(sp)
+    sp.add_argument("paths", nargs="*", help="arquivos/pastas (padrão: sourceDirs da config)")
+    sp.add_argument("--category", help="lista separada por vírgula: color,px,duration,emoji,copy")
+    sp.set_defaults(func=cmd_scan)
+
+    sp = sub.add_parser("contrast", help="calcula contraste WCAG de tokens/pares ou --fg/--bg")
+    add_common(sp)
+    sp.add_argument("--tokens", help="arquivo de tokens JSON")
+    sp.add_argument("--pairs", help="JSON de pares [{fg,bg,min}]")
+    sp.add_argument("--fg", help="cor de frente (com --bg)")
+    sp.add_argument("--bg", help="cor de fundo (com --fg)")
+    sp.add_argument("--min", type=float, default=4.5, help="mínimo para --fg/--bg (padrão 4.5)")
+    sp.set_defaults(func=cmd_contrast)
+
+    sp = sub.add_parser("tokens", help="valida arquivo de tokens (formato, grade, alvos, contraste)")
+    add_common(sp)
+    sp.add_argument("--file", help="arquivo de tokens JSON")
+    sp.set_defaults(func=cmd_tokens)
+
+    sp = sub.add_parser("init", help="cria .uiux.json inicial detectando tokens/pastas")
+    sp.add_argument("--root", default=".", help="raiz do projeto (padrão: .)")
+    sp.add_argument("--force", action="store_true", help="sobrescreve .uiux.json existente")
+    sp.set_defaults(func=cmd_init)
+    return p
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

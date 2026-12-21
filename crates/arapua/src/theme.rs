@@ -45,7 +45,7 @@ impl Palette {
         background: 0x0E0E10,
         surface: 0x161618,
         surface_hover: 0x1F1F23,
-        border: 0x26262A,
+        border: 0x6A6A76,
         text: 0xE6E6E9,
         text_muted: 0x8A8A93,
         accent: 0xF2A33C,
@@ -53,7 +53,7 @@ impl Palette {
         terminal_bg: 0x0A0A0C,
         terminal_cursor: 0xF2A33C,
         selection_bg: 0x3A4A6B,
-        danger: 0xE5484D,
+        danger: 0xEC565B,
         warning: 0xE5A50A,
         success: 0x46A758,
         info: 0x4C8DFF,
@@ -64,7 +64,7 @@ impl Palette {
         background: 0xF4F4F7,
         surface: 0xFFFFFF,
         surface_hover: 0xEDEDF1,
-        border: 0xDADAE0,
+        border: 0x84848F,
         text: 0x1B1B20,
         text_muted: 0x6A6A75,
         // Escurecido o bastante para passar AA (4,5:1) como texto nos três fundos do tema.
@@ -75,7 +75,7 @@ impl Palette {
         selection_bg: 0xC9D6F2,
         danger: 0xC42A2F,
         warning: 0x8F6100,
-        success: 0x2E7D42,
+        success: 0x2C7841,
         info: 0x1E5FBF,
     };
 }
@@ -144,8 +144,8 @@ pub const SPACE_S: f32 = 8.0;
 pub const SPACE_M: f32 = 12.0;
 /// Largura da coluna de navegação da tela de Configurações.
 pub const SETTINGS_NAV_WIDTH: f32 = 200.0;
-/// Altura máxima da lista de escolha dentro de um diálogo (rola além disso).
-pub const DIALOG_LIST_HEIGHT: f32 = 168.0;
+/// Altura da lista de bases do diálogo de worktree nova (cabe na janela mínima de 400 px).
+pub const NEW_WORKTREE_LIST_HEIGHT: f32 = 112.0;
 /// Pilha de fontes do terminal: mono do sistema primeiro, depois fallback para símbolos e emoji.
 ///
 /// `JetBrainsMono Nerd Font` é a JetBrains Mono com os ícones de TUI colados dentro (instalada por
@@ -279,7 +279,10 @@ mod tests {
                     ("text", palette.text),
                     ("text_muted", palette.text_muted),
                     ("accent", palette.accent),
+                    ("danger", palette.danger),
                     ("warning", palette.warning),
+                    ("success", palette.success),
+                    ("info", palette.info),
                 ] {
                     let razao = contraste(cor, fundo);
                     assert!(
@@ -296,6 +299,15 @@ mod tests {
             // Cursor e grade do terminal.
             let razao = contraste(palette.terminal_fg, palette.terminal_bg);
             assert!(razao >= 4.5, "terminal: {razao:.2}:1");
+
+            // Borda de controle/divisor: fronteira não-textual, mínimo 3:1.
+            for fundo in [palette.background, palette.surface, palette.surface_hover] {
+                let razao = contraste(palette.border, fundo);
+                assert!(
+                    razao >= 3.0,
+                    "borda sobre {fundo:#08X} em {palette:?}: {razao:.2}:1"
+                );
+            }
         }
     }
 }

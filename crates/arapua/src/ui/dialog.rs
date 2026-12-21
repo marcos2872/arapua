@@ -31,6 +31,10 @@ pub struct DialogProps {
     pub confirm_loading: bool,
     /// Erro da última tentativa, mostrado antes dos botões.
     pub error: Option<SharedString>,
+    /// Foco de teclado: `Some(false)` = cancelar, `Some(true)` = confirmar; `None` = sem foco.
+    pub foco: Option<bool>,
+    /// Dica curta do rodapé (teclado).
+    pub dica: Option<SharedString>,
 }
 
 impl DialogProps {
@@ -44,6 +48,8 @@ impl DialogProps {
             body: None,
             confirm_loading: false,
             error: None,
+            foco: None,
+            dica: None,
         }
     }
 }
@@ -76,10 +82,11 @@ pub fn dialog(
             )
             .child(modal::rodape(
                 &palette,
-                None,
+                props.dica.as_deref().map(|v| &**v),
                 vec![
-                    Button::new(&palette, "dialog-cancel", "Cancelar", Variante::Secondary)
+                    Button::new(&palette, "dialog-cancel", "cancelar", Variante::Secondary)
                         .disabled(props.confirm_loading)
+                        .focado(props.foco == Some(false))
                         .on_click(on_cancel)
                         .render()
                         .into_any_element(),
@@ -90,6 +97,7 @@ pub fn dialog(
                         props.confirmacao,
                     )
                     .loading(props.confirm_loading)
+                    .focado(props.foco == Some(true))
                     .on_click(on_confirm)
                     .render()
                     .into_any_element(),
@@ -99,10 +107,10 @@ pub fn dialog(
 }
 
 /// Coluna rolável para agrupar linhas de escolha ([`opcao`]) no corpo do diálogo.
-pub fn lista(palette: &Palette, key: &'static str) -> Stateful<Div> {
+pub fn lista_com_altura(palette: &Palette, key: &'static str, altura: f32) -> Stateful<Div> {
     list::lista(
         ElementId::Name(format!("dialog-lista-{key}").into()),
-        Some(theme::DIALOG_LIST_HEIGHT),
+        Some(altura),
     )
     .border_1()
     .border_color(rgb(palette.border))
