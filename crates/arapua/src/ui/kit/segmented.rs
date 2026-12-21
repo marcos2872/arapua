@@ -23,16 +23,41 @@ pub fn opcao(
     selecionado: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    opcao_interna(palette, id, rotulo, selecionado, on_click, false)
+}
+
+/// Opção que entra na ordem de Tab (tela de Configurações).
+pub fn opcao_focavel(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    rotulo: impl Into<SharedString>,
+    selecionado: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    opcao_interna(palette, id, rotulo, selecionado, on_click, true)
+}
+
+fn opcao_interna(
+    palette: &Palette,
+    id: impl Into<ElementId>,
+    rotulo: impl Into<SharedString>,
+    selecionado: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    focavel: bool,
+) -> Stateful<Div> {
     let variante = if selecionado {
         Variante::Selected
     } else {
         Variante::Quiet
     };
 
-    Button::new(palette, id, rotulo, variante)
+    let mut botao = Button::new(palette, id, rotulo, variante)
         .size(Tamanho::Sm)
-        .on_click(on_click)
-        .render()
+        .on_click(on_click);
+    if focavel {
+        botao = botao.focavel();
+    }
+    botao.render()
 }
 
 /// Uma opção indisponível (sem clique, apagada).

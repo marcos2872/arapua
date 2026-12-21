@@ -164,7 +164,7 @@ com `text_muted` espalhados.
 | `CONTROL_HEIGHT` | **28** | 24 (script_dialog), 26 (choice/step), 30 (menu item), 28 |
 | `CONTROL_SM` | **24** | chip de filtro, botão `Sm` |
 | `LIST_ROW_HEIGHT` | **30** | 30 (menu), 24 (dialog opcao), livre |
-| `RADIUS_SM` | 6 (já) | — |
+| `RADIUS_SM` | **4** | 6 (identidade anterior) |
 | `SPACE_XS/S/M/L` | **4 / 8 / 12 / 16** | `px(2)`, `px(4)`, `px_1`, `px_2`, `SPACE_S`, `SPACE_M` |
 | `BORDER` | **1** | `border_1()` implícito |
 | `OVERLAY_SCRIM` | `rgba(0x0000_00B0)` | literal repetido em 4 arquivos |

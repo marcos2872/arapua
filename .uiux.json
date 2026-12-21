@@ -1,0 +1,18 @@
+{
+  "root": ".",
+  "sourceDirs": ["crates"],
+  "extensions": [".rs"],
+  "ignore": [".git", "target", "dist", "vendor", ".agents"],
+  "scan": {
+    "ignoreFiles": [
+      "**/theme.*",
+      "**/tokens.*",
+      "**/colors.*",
+      "**/*.test.*",
+      "**/*_test.*",
+      "**/tests/**",
+      "**/__tests__/**",
+      "**/fixtures/**"
+    ]
+  }
+}

@@ -131,7 +131,7 @@ pub fn palette(
                             .px(px(theme::SPACE_S))
                             .child(campo),
                     )
-                    .child(div().h(px(1.0)).bg(rgb(palette.border)))
+                    .child(div().h(px(1.0)).bg(rgb(palette.divider)))
                     // Sem rolagem: a lista é cortada em [`theme::PALETTE_MAX_ITENS`] pelo app. Um
                     // contêiner de rolagem dentro de um cartão de altura automática colapsa.
                     .child(
@@ -147,6 +147,7 @@ pub fn palette(
                             .flex()
                             .justify_end()
                             .pt(px(theme::SPACE_XS))
+                            .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                             .text_xs()
                             .text_color(rgb(palette.text_muted))
                             .child("↑↓ navega · ↵ executa · Esc fecha"),
@@ -166,7 +167,7 @@ fn linha_da_palette(
     let estado = if !linha.habilitada {
         EstadoDaLinha::Desabilitada
     } else if selecionada {
-        EstadoDaLinha::Focada
+        EstadoDaLinha::Selecionada
     } else {
         EstadoDaLinha::Normal
     };

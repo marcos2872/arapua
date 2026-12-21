@@ -46,10 +46,21 @@ impl DicasDoPainel {
 }
 
 impl Root {
-    pub(super) fn status_line(&self) -> SharedString {
-        if let Some(error) = &self.state.last_error {
-            return format!("erro: {error}").into();
+    /// Copia a mensagem de erro global para a área de transferência.
+    pub(super) fn copiar_erro(&mut self, cx: &mut Context<Self>) {
+        if let Some(erro) = &self.state.last_error {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(erro.clone()));
         }
+        cx.notify();
+    }
+
+    /// Dispensa a faixa de erro global.
+    pub(super) fn dispensar_erro(&mut self, cx: &mut Context<Self>) {
+        self.state.last_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn status_line(&self) -> SharedString {
         if let Some((mensagem, ate)) = &self.status_sucesso
             && Instant::now() < *ate
         {
@@ -496,11 +507,13 @@ impl Root {
                 let apagando = self.apagando_worktree(id);
                 let message =
                     format!("O diretório de {name} será removido do disco. Não dá para desfazer.");
-                let rotulo = if apagando { "Apagando…" } else { "Apagar" };
+                let rotulo = if apagando { "apagando…" } else { "apagar" };
                 let mut props = DialogProps::new("apagar worktree", &message, rotulo);
                 props.confirmacao = Variante::Danger;
                 props.confirm_loading = apagando;
                 props.error = erro.clone().map(SharedString::from);
+                props.foco = Some(self.confirm_focus_confirm);
+                props.dica = Some("Tab alterna · Esc cancela".into());
 
                 Some(
                     dialog(
@@ -526,85 +539,187 @@ impl Root {
             } => {
                 let repository = *repository;
                 let criando = self.criando_worktree(repository);
-                // O `▏` marca o cursor de verdade: desenhado no fim de tudo, o `←`/`→` mentiria.
-                // Enquanto cria, o cursor não pisca: o campo está bloqueado.
                 let message = if criando {
-                    format!("branch: {name}")
-                } else if *campo == CampoNovaWorktree::Nome {
-                    let (antes, depois) = texto::dividir(name, self.caret);
-                    format!("branch: {antes}▏{depois}")
+                    "criando a branch e a worktree…"
                 } else {
-                    format!("branch: {name}")
-                };
-                let prompt_linha = if criando {
-                    format!("prompt: {prompt}")
-                } else if *campo == CampoNovaWorktree::Prompt {
-                    let (antes, depois) = texto::dividir(prompt, self.caret);
-                    format!("prompt: {antes}▏{depois}")
-                } else if prompt.is_empty() {
-                    "prompt: (vazio · Tab para editar · abre o agente se preenchido)".to_owned()
-                } else {
-                    format!("prompt: {prompt}")
-                };
-                let agente_linha = match (campo, agentes.get(*agente)) {
-                    (CampoNovaWorktree::Agente, Some(nome)) => {
-                        format!("agente: ‹ {nome} › (↑↓ escolhe)")
-                    }
-                    (_, Some(nome)) => format!("agente: {nome} (Tab escolhe)"),
-                    _ => "agente: nenhum instalado no PATH".to_owned(),
+                    "a branch vira o diretório da worktree; o prompt é opcional"
                 };
                 let escolhida = bases.get(*base).map_or("HEAD", String::as_str);
+                let base_rotulo = format!("base · {escolhida}");
 
-                let rotulo = if criando { "Criando…" } else { "Criar" };
-                let mut props = DialogProps::new("nova worktree", &message, rotulo);
+                let mut campo_branch = crate::ui::kit::field::Campo::new(name, "nome da branch")
+                    .fundo(palette.background);
+                if *campo == CampoNovaWorktree::Nome && !criando {
+                    campo_branch = campo_branch.caret(self.caret, self.blink_on);
+                }
+                let campo_branch = crate::ui::kit::field::field(
+                    palette,
+                    "nova-worktree-branch",
+                    campo_branch,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.criando_worktree(repository) {
+                            return;
+                        }
+                        if let Some(Dialog::NewWorktree { campo, erro, .. }) =
+                            this.confirm_dialog_mut()
+                        {
+                            *campo = CampoNovaWorktree::Nome;
+                            *erro = None;
+                        }
+                        this.caret = usize::MAX;
+                        cx.notify();
+                    }),
+                );
+
+                let mut campo_prompt =
+                    crate::ui::kit::field::Campo::new(prompt, "prompt para o agente (opcional)")
+                        .fundo(palette.background);
+                if *campo == CampoNovaWorktree::Prompt && !criando {
+                    campo_prompt = campo_prompt.caret(self.caret, self.blink_on);
+                }
+                let campo_prompt = crate::ui::kit::field::field(
+                    palette,
+                    "nova-worktree-prompt",
+                    campo_prompt,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.criando_worktree(repository) {
+                            return;
+                        }
+                        if let Some(Dialog::NewWorktree { campo, erro, .. }) =
+                            this.confirm_dialog_mut()
+                        {
+                            *campo = CampoNovaWorktree::Prompt;
+                            *erro = None;
+                        }
+                        this.caret = usize::MAX;
+                        cx.notify();
+                    }),
+                );
+
+                let escolha_agente: AnyElement = if agentes.is_empty() {
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child("nenhum agente instalado no PATH")
+                        .into_any_element()
+                } else {
+                    let mut linha = div().flex().flex_row().flex_wrap().items_center().gap_1();
+                    for (indice, nome) in agentes.iter().enumerate() {
+                        linha = linha.child(crate::ui::kit::segmented::opcao(
+                            palette,
+                            gpui::ElementId::Name(format!("nova-worktree-agente-{indice}").into()),
+                            *nome,
+                            indice == *agente,
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if this.criando_worktree(repository) {
+                                    return;
+                                }
+                                if let Some(Dialog::NewWorktree {
+                                    agente,
+                                    campo,
+                                    erro,
+                                    ..
+                                }) = this.confirm_dialog_mut()
+                                {
+                                    *agente = indice;
+                                    *campo = CampoNovaWorktree::Agente;
+                                    *erro = None;
+                                }
+                                cx.notify();
+                            }),
+                        ));
+                    }
+                    linha.into_any_element()
+                };
+
+                let rotulo = if criando { "criando…" } else { "criar" };
+                let mut props = DialogProps::new("nova worktree", message, rotulo);
                 props.confirm_loading = criando;
                 props.error = erro.clone().map(SharedString::from);
+                props.dica = Some("Tab campo · ↵ cria · Esc fecha".into());
+                let rotulo_kit = crate::ui::kit::section::rotulo;
                 props.body = Some(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap(px(theme::SPACE_S))
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(prompt_linha),
+                                .flex()
+                                .flex_row()
+                                .items_start()
+                                .gap(px(theme::SPACE_S))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .child(rotulo_kit(palette, "branch"))
+                                        .child(campo_branch),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .child(rotulo_kit(palette, "prompt"))
+                                        .child(campo_prompt),
+                                ),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(agente_linha),
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(rotulo_kit(palette, "agente"))
+                                .child(escolha_agente),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(format!("base: {escolhida} (↑↓ escolhe)")),
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(base_rotulo.clone()),
+                                )
+                                .child(bases.iter().enumerate().fold(
+                                    lista_com_altura(
+                                        palette,
+                                        "nova-worktree",
+                                        theme::NEW_WORKTREE_LIST_HEIGHT,
+                                    ),
+                                    |coluna, (indice, nome)| {
+                                        coluna.child(opcao(
+                                            palette,
+                                            format!("nova-worktree-{indice}"),
+                                            nome.clone(),
+                                            indice == *base,
+                                            cx.listener(move |this, _, _, cx| {
+                                                if this.criando_worktree(repository) {
+                                                    return;
+                                                }
+                                                if let Some(Dialog::NewWorktree {
+                                                    base,
+                                                    erro,
+                                                    ..
+                                                }) = this.confirm_dialog_mut()
+                                                {
+                                                    *base = indice;
+                                                    *erro = None;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ))
+                                    },
+                                )),
                         )
-                        .child(bases.iter().enumerate().fold(
-                            lista(palette, "nova-worktree"),
-                            |coluna, (indice, nome)| {
-                                coluna.child(opcao(
-                                    palette,
-                                    format!("nova-worktree-{indice}"),
-                                    nome.clone(),
-                                    indice == *base,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if this.criando_worktree(repository) {
-                                            return;
-                                        }
-                                        if let Some(Dialog::NewWorktree { base, erro, .. }) =
-                                            this.confirm_dialog_mut()
-                                        {
-                                            *base = indice;
-                                            *erro = None;
-                                            cx.notify();
-                                        }
-                                    }),
-                                ))
-                            },
-                        ))
                         .into_any_element(),
                 );
 
@@ -626,8 +741,10 @@ impl Root {
                     format!("{name} sai da lista do arapua. A pasta no disco não muda.")
                 };
 
-                let mut props = DialogProps::new("remover repositório", &message, "Remover");
+                let mut props = DialogProps::new("remover repositório", &message, "remover");
                 props.confirmacao = Variante::Danger;
+                props.foco = Some(self.confirm_focus_confirm);
+                props.dica = Some("Tab alterna · Esc cancela".into());
 
                 Some(
                     dialog(
@@ -647,8 +764,10 @@ impl Root {
                 let message = format!(
                     "As alterações em {arquivo} serão descartadas e o arquivo volta ao HEAD. Não dá para desfazer."
                 );
-                let mut props = DialogProps::new("descartar alterações", &message, "Descartar");
+                let mut props = DialogProps::new("descartar alterações", &message, "descartar");
                 props.confirmacao = Variante::Danger;
+                props.foco = Some(self.confirm_focus_confirm);
+                props.dica = Some("Tab alterna · Esc cancela".into());
                 Some(
                     dialog(
                         palette,
@@ -672,8 +791,10 @@ impl Root {
                 let message = format!(
                     "O índice e a árvore de trabalho voltam ao checkpoint {checkpoint}; o HEAD continua na branch atual. O que foi alterado depois do checkpoint se perde."
                 );
-                let mut props = DialogProps::new("restaurar checkpoint", &message, "Restaurar");
+                let mut props = DialogProps::new("restaurar checkpoint", &message, "restaurar");
                 props.confirmacao = Variante::Danger;
+                props.foco = Some(self.confirm_focus_confirm);
+                props.dica = Some("Tab alterna · Esc cancela".into());
                 Some(
                     dialog(
                         palette,
@@ -691,8 +812,10 @@ impl Root {
                 let message = format!(
                     "A ref do checkpoint {checkpoint} será removida. O snapshot não poderá ser restaurado por aqui."
                 );
-                let mut props = DialogProps::new("descartar checkpoint", &message, "Descartar");
+                let mut props = DialogProps::new("descartar checkpoint", &message, "descartar");
                 props.confirmacao = Variante::Danger;
+                props.foco = Some(self.confirm_focus_confirm);
+                props.dica = Some("Tab alterna · Esc cancela".into());
                 Some(
                     dialog(
                         palette,
@@ -707,8 +830,10 @@ impl Root {
                 )
             }
             Dialog::AcaoExterna { resumo, .. } => {
-                let mut props = DialogProps::new("ação externa", resumo, "Executar");
+                let mut props = DialogProps::new("ação externa", resumo, "executar");
                 props.confirmacao = Variante::Danger;
+                props.foco = Some(self.confirm_focus_confirm);
+                props.dica = Some("Tab alterna · Esc cancela".into());
 
                 Some(
                     dialog(
@@ -913,7 +1038,7 @@ impl Root {
                 let chord = keystroke.unparse();
 
                 if !keymap::usable(&chord) {
-                    self.state.last_error = Some("o atalho precisa de Ctrl ou Alt".to_owned());
+                    self.state.last_error = Some("o atalho precisa de Ctrl e Alt".to_owned());
                     cx.notify();
                     return;
                 }
@@ -937,6 +1062,13 @@ impl Root {
         match action {
             MenuAction::About => self.open_about(cx),
             MenuAction::Settings => self.open_settings(cx),
+            MenuAction::Shortcuts => {
+                self.open_settings(cx);
+                if let Some(Overlay::Settings { section, .. }) = &mut self.overlay {
+                    *section = Section::Atalhos;
+                }
+                cx.notify();
+            }
             MenuAction::ToggleSidebar => {
                 self.sidebar_visible = !self.sidebar_visible;
                 self.close_overlay(cx);
@@ -1002,10 +1134,63 @@ impl Root {
         }
     }
 
+    /// Enter que confirmou um campo de Configurações: o keyup do GPUI ainda dispara um clique
+    /// sintético no campo focado; consumir o carimbo evita reabrir a edição.
+    fn consumir_enter_de_campo(&mut self) -> bool {
+        self.campo_confirmado_em
+            .take()
+            .is_some_and(|quando| quando.elapsed() < Duration::from_millis(250))
+    }
+
+    /// Fecha qualquer campo de Configurações em edição (Tab/foco em outro campo): grava o que
+    /// estava digitado antes de mudar o foco.
+    pub(super) fn encerrar_edicoes_de_configuracoes(&mut self, cx: &mut Context<Self>) {
+        if self.agenda_editando {
+            self.agenda_editando = false;
+        }
+        if self.editing_font {
+            self.editing_font = false;
+            self.commit_font();
+        }
+        if self.editing_manager {
+            self.editing_manager = false;
+            self.commit_manager();
+        }
+        if matches!(
+            self.overlay,
+            Some(Overlay::Settings {
+                editing_path: true,
+                ..
+            })
+        ) {
+            self.commit_default_path(cx);
+        }
+    }
+
     /// O que a tela de Configurações pediu.
-    pub(super) fn on_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
+    pub(super) fn on_settings_action(
+        &mut self,
+        action: SettingsAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Trocar de controle grava o campo que estava em edição; os próprios campos tratam o
+        // próprio foco abaixo (com o carimbo do Enter e o cursor).
+        let foco_em_campo = matches!(
+            action,
+            SettingsAction::FocusPath
+                | SettingsAction::FocusFont
+                | SettingsAction::FocusManager
+                | SettingsAction::FocusAgenda
+        );
+        if !foco_em_campo && !matches!(action, SettingsAction::Back) {
+            self.encerrar_edicoes_de_configuracoes(cx);
+        }
         match action {
-            SettingsAction::Back => self.close_overlay(cx),
+            SettingsAction::Back => {
+                self.close_overlay(cx);
+                window.focus(&self.focus);
+            }
             SettingsAction::AlternarChave(chave) => {
                 match chave {
                     crate::ui::settings::ChaveDeAgente::Presenca => {
@@ -1082,7 +1267,10 @@ impl Root {
                 self.save_settings();
                 cx.notify();
             }
-            SettingsAction::GerenciarScriptsGlobais => self.abrir_gerenciador_global(cx),
+            SettingsAction::GerenciarScriptsGlobais => {
+                self.abrir_gerenciador_global(cx);
+                window.focus(&self.focus);
+            }
             SettingsAction::EditarScriptGlobal(id) => {
                 let itens = self.scripts_do_escopo(EscopoDoModal::Global);
                 let form = itens
@@ -1103,6 +1291,7 @@ impl Root {
                         form,
                         true,
                     ));
+                    window.focus(&self.focus);
                 }
                 cx.notify();
             }
@@ -1127,12 +1316,6 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::Section(section) => {
-                // Trocar de seção também grava o que estava sendo digitado.
-                if self.editing_manager {
-                    self.editing_manager = false;
-                    self.commit_manager();
-                }
-                self.agenda_editando = false;
                 self.agenda_select_aberto = agenda::SeletorAgenda::Fechado;
                 self.overlay = Some(Overlay::Settings {
                     section,
@@ -1171,6 +1354,10 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::FocusManager => {
+                if self.editing_manager || self.consumir_enter_de_campo() {
+                    return;
+                }
+                self.encerrar_edicoes_de_configuracoes(cx);
                 self.editing_manager = true;
                 cx.notify();
             }
@@ -1182,12 +1369,27 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::FocusPath => {
+                if matches!(
+                    self.overlay,
+                    Some(Overlay::Settings {
+                        editing_path: true,
+                        ..
+                    })
+                ) || self.consumir_enter_de_campo()
+                {
+                    return;
+                }
+                self.encerrar_edicoes_de_configuracoes(cx);
                 if let Some(Overlay::Settings { editing_path, .. }) = &mut self.overlay {
                     *editing_path = true;
                 }
                 cx.notify();
             }
             SettingsAction::FocusFont => {
+                if self.editing_font || self.consumir_enter_de_campo() {
+                    return;
+                }
+                self.encerrar_edicoes_de_configuracoes(cx);
                 self.font_draft = self.settings.terminal_font.clone().unwrap_or_default();
                 self.editing_font = true;
                 self.caret = usize::MAX;
@@ -1284,6 +1486,10 @@ impl Root {
                 cx.notify();
             }
             SettingsAction::FocusAgenda => {
+                if self.agenda_editando || self.consumir_enter_de_campo() {
+                    return;
+                }
+                self.encerrar_edicoes_de_configuracoes(cx);
                 self.agenda_editando = true;
                 self.caret = usize::MAX;
                 cx.notify();
@@ -1415,8 +1621,8 @@ impl Root {
                     |caminho| caminho.display().to_string(),
                 ),
             },
-            move |action, _, cx| {
-                weak.update(cx, |root, cx| root.on_settings_action(action, cx))
+            move |action, window, cx| {
+                weak.update(cx, |root, cx| root.on_settings_action(action, window, cx))
                     .ok();
             },
         )
@@ -1451,8 +1657,9 @@ impl Root {
         cx.notify();
     }
 
-    /// Abre uma confirmação no lugar do overlay atual.
+    /// Abre uma confirmação no lugar do overlay atual (foco inicial em Cancelar).
     pub(super) fn confirm(&mut self, dialog: Dialog) {
+        self.confirm_focus_confirm = false;
         self.overlay = Some(Overlay::Confirm(dialog));
     }
 
@@ -1597,21 +1804,16 @@ impl Root {
             } else {
                 self.sidebar_element(cx)
             };
-            row = row.child(sidebar).child(
-                div()
-                    .flex_none()
-                    .w(px(theme::DIVIDER))
-                    .h_full()
-                    .bg(rgb(palette.border))
-                    .cursor_col_resize()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.sidebar_drag = Some(event.position.x);
-                            cx.notify();
-                        }),
-                    ),
-            );
+            row = row.child(sidebar).child(divisor(
+                &palette,
+                "divisor-sidebar",
+                "divisor-sidebar",
+                true,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.sidebar_drag = Some(event.position.x);
+                    cx.notify();
+                }),
+            ));
         }
 
         let workspace: AnyElement = if let Some(view) = self.workspace_view.clone() {
@@ -1670,21 +1872,16 @@ impl Root {
                     );
             } else {
                 row = row
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(theme::DIVIDER))
-                            .h_full()
-                            .bg(rgb(palette.border))
-                            .cursor_col_resize()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                                    this.inspector_drag = Some(event.position.x);
-                                    cx.notify();
-                                }),
-                            ),
-                    )
+                    .child(divisor(
+                        &palette,
+                        "divisor-inspector",
+                        "divisor-inspector",
+                        true,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.inspector_drag = Some(event.position.x);
+                            cx.notify();
+                        }),
+                    ))
                     .child(inspetor);
             }
         }
@@ -1858,46 +2055,40 @@ impl Root {
             let mut header_actions: Vec<AnyElement> = Vec::new();
 
             header_actions.push(
-                div()
-                    .invisible()
-                    .group_hover("section-header", |style| style.visible())
-                    .child(icon_button_with_hint(
-                        &palette,
-                        gpui::ElementId::NamedInteger(
-                            SharedString::new_static("section-menu"),
-                            repo_id.get(),
-                        ),
-                        IconName::Ellipsis,
-                        "Opções do repositório",
-                        cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.open_repo_menu(repo_id, window, cx);
-                        }),
-                    ))
-                    .into_any_element(),
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("section-menu"),
+                        repo_id.get(),
+                    ),
+                    IconName::Ellipsis,
+                    "Opções do repositório",
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_repo_menu(repo_id, window, cx);
+                    }),
+                )
+                .into_any_element(),
             );
 
             if repository.kind == RepoKind::Git {
                 let preparando = self.preparando_worktree(repo_id);
                 header_actions.push(
-                    div()
-                        .invisible()
-                        .group_hover("section-header", |style| style.visible())
-                        .child(icon_button_with_hint_loading(
-                            &palette,
-                            gpui::ElementId::NamedInteger(
-                                SharedString::new_static("section-new-worktree"),
-                                repo_id.get(),
-                            ),
-                            IconName::Plus,
-                            if preparando {
-                                "Carregando branches…"
-                            } else {
-                                "Nova worktree"
-                            },
-                            preparando,
-                            cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
-                        ))
-                        .into_any_element(),
+                    icon_button_with_hint_loading(
+                        &palette,
+                        gpui::ElementId::NamedInteger(
+                            SharedString::new_static("section-new-worktree"),
+                            repo_id.get(),
+                        ),
+                        IconName::Plus,
+                        if preparando {
+                            "Carregando branches…"
+                        } else {
+                            "Nova worktree"
+                        },
+                        preparando,
+                        cx.listener(move |this, _, _, cx| this.create_worktree(repo_id, cx)),
+                    )
+                    .into_any_element(),
                 );
             }
 
@@ -2037,16 +2228,10 @@ impl Root {
             );
         }
 
-        // As ações da linha (fixar, arquivar, copiar, apagar) vivem no card do `⋯`, que só
-        // aparece com o mouse na linha ou nela selecionada (`02` §2.3).
-        let mut menu = div()
-            .invisible()
-            .group_hover("worktree-row", |style| style.visible());
-        if selected {
-            menu = menu.visible();
-        }
+        // As ações da linha (fixar, arquivar, copiar, apagar) ficam visíveis no `⋯`
+        // (`02` §2.3) e também na palette.
         actions.push(
-            menu.child(icon_button_with_hint(
+            icon_button_with_hint(
                 palette,
                 gpui::ElementId::NamedInteger(SharedString::new_static("worktree-menu"), id.get()),
                 IconName::Ellipsis,
@@ -2054,7 +2239,7 @@ impl Root {
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.open_linha_menu(id, window, cx);
                 }),
-            ))
+            )
             .into_any_element(),
         );
 
@@ -2296,19 +2481,19 @@ impl Root {
                 };
                 let axis = split.axis;
 
-                // Divisor: arrastar move a razão, e o cursor mostra a direção.
-                let mut divider = div().flex_none().bg(rgb(palette.border)).on_mouse_down(
-                    gpui::MouseButton::Left,
+                // Divisor: arrastar move a razão; a linha é fina e o hover mostra a alça.
+                let segundo_pane = split.second.panes().first().map_or(0, |pane| pane.id.get());
+                let chave = format!("divisor-split-{}-{segundo_pane}", first_pane.get());
+                let alca = divisor(
+                    &palette,
+                    gpui::ElementId::Name(chave.clone().into()),
+                    chave,
+                    split.axis == Axis::Horizontal,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                         this.dragging = Some((first_pane, axis, event.position));
                         cx.notify();
                     }),
                 );
-
-                divider = match split.axis {
-                    Axis::Horizontal => divider.w(px(theme::DIVIDER)).h_full().cursor_col_resize(),
-                    Axis::Vertical => divider.h(px(theme::DIVIDER)).w_full().cursor_row_resize(),
-                };
 
                 container
                     .child(
@@ -2319,7 +2504,7 @@ impl Root {
                             .min_h(px(0.0))
                             .child(first),
                     )
-                    .child(divider)
+                    .child(alca)
                     .child(
                         div()
                             .flex()
@@ -2347,7 +2532,13 @@ impl Root {
         let mut tabs = Vec::new();
         for item in &pane.tabs {
             let id: TabId = item.id;
-            let selecionada = pane.selected == Some(id);
+            let estado_aba = if pane.selected == Some(id) && focused {
+                EstadoDaAba::SelecionadaComFoco
+            } else if pane.selected == Some(id) {
+                EstadoDaAba::Selecionada
+            } else {
+                EstadoDaAba::Normal
+            };
 
             // Marca do agente da aba (o mesmo glifo da sidebar, `02` §3.2).
             let badge =
@@ -2395,7 +2586,7 @@ impl Root {
                 id.get(),
                 titulo,
                 dicas.fechar_aba.clone(),
-                selecionada,
+                estado_aba,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.dispatch(Event::SelectTab(id), cx);
                 }),
@@ -2405,49 +2596,53 @@ impl Root {
             ));
         }
 
-        let actions = vec![
-            icon_button_with_hint(
-                &palette,
-                gpui::ElementId::NamedInteger(
-                    SharedString::new_static("pane-new-tab"),
-                    pane_id.get(),
+        let actions = if focused {
+            vec![
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("pane-new-tab"),
+                        pane_id.get(),
+                    ),
+                    IconName::Plus,
+                    dicas.nova_aba.clone(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Event::NewTab(pane_id), cx);
+                    }),
                 ),
-                IconName::Plus,
-                dicas.nova_aba.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::NewTab(pane_id), cx);
-                }),
-            ),
-            icon_button_with_hint(
-                &palette,
-                gpui::ElementId::NamedInteger(
-                    SharedString::new_static("pane-split-right"),
-                    pane_id.get(),
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("pane-split-right"),
+                        pane_id.get(),
+                    ),
+                    IconName::SplitRight,
+                    dicas.dividir_direita.clone(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
+                    }),
                 ),
-                IconName::SplitRight,
-                dicas.dividir_direita.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::SplitPane(pane_id, Axis::Horizontal), cx);
-                }),
-            ),
-            icon_button_with_hint(
-                &palette,
-                gpui::ElementId::NamedInteger(
-                    SharedString::new_static("pane-split-down"),
-                    pane_id.get(),
+                icon_button_with_hint(
+                    &palette,
+                    gpui::ElementId::NamedInteger(
+                        SharedString::new_static("pane-split-down"),
+                        pane_id.get(),
+                    ),
+                    IconName::SplitDown,
+                    dicas.dividir_abaixo.clone(),
+                    cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);
+                    }),
                 ),
-                IconName::SplitDown,
-                dicas.dividir_abaixo.clone(),
-                cx.listener(move |this, _, _, cx| {
-                    this.dispatch(Event::SplitPane(pane_id, Axis::Vertical), cx);
-                }),
-            ),
-        ];
+            ]
+        } else {
+            Vec::new()
+        };
 
         let border = if focused {
             rgb(palette.accent)
         } else {
-            rgb(palette.border)
+            rgb(palette.background)
         };
 
         let mut quadro = div()

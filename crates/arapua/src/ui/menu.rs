@@ -31,6 +31,8 @@ pub enum MenuAction {
     About,
     /// Abre a tela de Configurações.
     Settings,
+    /// Abre Configurações na seção de atalhos.
+    Shortcuts,
     /// Mostra ou esconde a sidebar.
     ToggleSidebar,
     /// Abre a command palette.
@@ -113,7 +115,7 @@ pub fn menu(
         &palette,
         "about",
         IconName::Info,
-        "Sobre",
+        "sobre",
         None,
         None,
         true,
@@ -127,7 +129,7 @@ pub fn menu(
         &palette,
         "settings",
         IconName::Cog,
-        "Configurações",
+        "configurações",
         // O atalho vem do mapa: pode ter sido trocado em Configurações.
         Some(keymap::label(shortcuts, Shortcut::OpenSettings).into()),
         None,
@@ -135,6 +137,20 @@ pub fn menu(
         {
             let on_action = on_action.clone();
             move |_: &ClickEvent, window, cx| on_action(MenuAction::Settings, window, cx)
+        },
+    );
+
+    let item_shortcuts = item(
+        &palette,
+        "shortcuts",
+        IconName::Info,
+        "atalhos",
+        None,
+        None,
+        true,
+        {
+            let on_action = on_action.clone();
+            move |_: &ClickEvent, window, cx| on_action(MenuAction::Shortcuts, window, cx)
         },
     );
 
@@ -202,6 +218,7 @@ pub fn menu(
     let itens: Vec<AnyElement> = vec![
         item_about.into_any_element(),
         item_settings.into_any_element(),
+        item_shortcuts.into_any_element(),
         divider(&palette).into_any_element(),
         item_palette.into_any_element(),
         item_agentes.into_any_element(),

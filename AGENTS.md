@@ -61,6 +61,7 @@ ARAPUA_UI_DEMO_OVERLAY=menu|about|settings|terminal|dev|shortcuts|linha|repo|car
 ARAPUA_UI_DEMO_AGENTES=1 make dev         # três agentes de mentira + não lidas (badge, ponto, popover)
 ARAPUA_UI_DEMO_SCRIPTS=1 make dev         # cria .arapua/scripts.json de exemplo no repo aberto
 ARAPUA_UI_DEMO_SCRIPT_ABERTA=1 make dev   # roda o script `run` sem teclado (aba + ARAPUA_SCRIPT_*)
+ARAPUA_REDUCE_MOTION=1 make dev             # spinner parado (respeita reduzir movimento)
 ```
 
 Pré-requisitos de sistema, pacotes do Fedora e problemas conhecidos (incluindo o patch do

@@ -127,7 +127,7 @@ impl Linha {
 pub fn cor_do_texto(palette: &Palette, estado: EstadoDaLinha) -> u32 {
     match estado {
         EstadoDaLinha::Desabilitada => palette.text_muted,
-        EstadoDaLinha::Selecionada => palette.background,
+        EstadoDaLinha::Selecionada => palette.accent,
         EstadoDaLinha::Perigo => palette.danger,
         EstadoDaLinha::Normal | EstadoDaLinha::Focada => palette.text,
     }
@@ -136,7 +136,7 @@ pub fn cor_do_texto(palette: &Palette, estado: EstadoDaLinha) -> u32 {
 /// Cor do texto secundário (subtítulo, atalho).
 pub fn cor_secundaria(palette: &Palette, estado: EstadoDaLinha) -> u32 {
     match estado {
-        EstadoDaLinha::Selecionada => palette.background,
+        EstadoDaLinha::Selecionada => palette.accent,
         _ => palette.text_muted,
     }
 }
@@ -144,7 +144,7 @@ pub fn cor_secundaria(palette: &Palette, estado: EstadoDaLinha) -> u32 {
 /// Fundo fixo do estado (`None` = transparente, só o hover pinta).
 pub fn fundo_do_estado(palette: &Palette, estado: EstadoDaLinha) -> Option<u32> {
     match estado {
-        EstadoDaLinha::Selecionada => Some(palette.accent),
+        EstadoDaLinha::Selecionada => Some(palette.accent_soft),
         EstadoDaLinha::Focada => Some(palette.surface_hover),
         EstadoDaLinha::Normal | EstadoDaLinha::Desabilitada | EstadoDaLinha::Perigo => None,
     }
@@ -195,12 +195,15 @@ pub fn row(
         elemento = elemento
             .cursor_pointer()
             .hover(move |style| match linha.estado {
-                EstadoDaLinha::Selecionada => style.opacity(0.9),
+                EstadoDaLinha::Selecionada => style.opacity(0.92),
                 _ => style
                     .bg(rgb(palette.surface_hover))
                     .text_color(rgb(palette.text)),
             })
             .on_click(on_click);
+        if linha.estado == EstadoDaLinha::Selecionada {
+            elemento = elemento.border_l_2().border_color(rgb(palette.accent));
+        }
     } else {
         elemento = elemento.cursor_default();
     }
@@ -253,6 +256,7 @@ pub fn row(
         elemento = elemento.child(
             div()
                 .flex_none()
+                .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                 .text_xs()
                 .text_color(rgb(cor_secundaria))
                 .child(atalho.clone()),
@@ -288,7 +292,7 @@ pub fn divisor(palette: &Palette) -> Div {
     div()
         .my(px(theme::SPACE_XS))
         .h(px(1.0))
-        .bg(rgb(palette.border))
+        .bg(rgb(palette.divider))
 }
 
 #[cfg(test)]
@@ -309,8 +313,12 @@ mod tests {
             palette.danger
         );
         assert_eq!(
+            cor_do_texto(&palette, EstadoDaLinha::Selecionada),
+            palette.accent
+        );
+        assert_eq!(
             fundo_do_estado(&palette, EstadoDaLinha::Selecionada),
-            Some(palette.accent)
+            Some(palette.accent_soft)
         );
         assert_eq!(fundo_do_estado(&palette, EstadoDaLinha::Normal), None);
     }

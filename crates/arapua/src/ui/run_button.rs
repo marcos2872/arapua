@@ -4,6 +4,8 @@
 //! adicionar). Sem nenhum script configurado, o mesmo botão vira "criar comando" e vai direto ao
 //! modal — não faz sentido mostrar uma lista vazia.
 
+use std::rc::Rc;
+
 use gpui::{
     App, ClickEvent, InteractiveElement, MouseButton, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window, div, px, rgb,
@@ -11,7 +13,10 @@ use gpui::{
 
 use crate::{
     theme::{self, Palette},
-    ui::icon::{IconName, icon},
+    ui::{
+        icon::{IconName, icon},
+        tooltip,
+    },
 };
 
 /// O que o botão mostra.
@@ -30,7 +35,8 @@ pub enum RunButtonState {
     Criar,
 }
 
-/// Pill de rodar comando: esquerdo roda o primário, direito abre a lista.
+/// Pill de rodar comando: o corpo roda o primário, a seta à direita (e o botão direito) abrem a
+/// lista de comandos.
 ///
 /// `na_barra` é verdadeiro na barra de título: lá o mousedown precisa parar antes de chegar no
 /// arrasto da janela.
@@ -39,58 +45,79 @@ pub fn run_button(
     state: RunButtonState,
     na_barra: bool,
     on_run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_menu: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    on_menu: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
     let palette = *palette;
-    let (rotulo, atalho, rodando) = match &state {
+    let tem_menu = matches!(state, RunButtonState::Rodar { .. });
+    let (rotulo, atalho, rodando, dica) = match &state {
         RunButtonState::Rodar {
             rotulo,
             atalho,
             rodando,
-        } => (rotulo.clone(), atalho.clone(), *rodando),
-        RunButtonState::Criar => ("criar comando".to_owned(), None, false),
+        } => (
+            rotulo.clone(),
+            atalho.clone(),
+            *rodando,
+            format!("rodar {rotulo}"),
+        ),
+        RunButtonState::Criar => (
+            "criar comando".to_owned(),
+            None,
+            false,
+            "criar comando".to_owned(),
+        ),
     };
+    let on_menu = Rc::new(on_menu);
 
     let mut botao = div()
         .id("run-button")
         .flex()
         .items_center()
-        .gap(px(6.0))
         .h(px(theme::CONTROL_SIZE - 2.0))
-        .px(px(10.0))
-        .rounded(px(999.0))
+        .rounded(px(theme::RADIUS_SM))
         .border_1()
         .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_hover))
-        .cursor_pointer()
-        .hover(move |style| {
-            style
-                .bg(rgb(palette.surface))
-                .border_color(rgb(palette.text_muted))
-        })
-        .on_click(on_run)
-        // Um handler por botão: o GPUI guarda um por `MouseButton`, então parar a propagação e
-        // abrir a lista têm de ser a mesma closure (registrar dois `on_mouse_down(Right)` trocava
-        // o primeiro pelo segundo e o menu nunca abria).
-        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        .bg(rgb(palette.surface))
+        .overflow_hidden();
+
+    if tem_menu {
+        let abrir = on_menu.clone();
+        botao = botao.on_mouse_down(MouseButton::Right, move |_, window, cx| {
             cx.stop_propagation();
-            on_menu(event, window, cx);
+            abrir(window, cx);
         });
+    }
+
+    let mut primario = div()
+        .id("run-button-primary")
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_XS))
+        .h_full()
+        .pl(px(theme::SPACE_S))
+        .pr(px(if tem_menu {
+            theme::SPACE_XS
+        } else {
+            theme::SPACE_S
+        }))
+        .cursor_pointer()
+        .hover(move |style| style.bg(rgb(palette.surface_hover)))
+        .tooltip(tooltip::hint(dica, palette))
+        .on_click(on_run);
 
     // O clique esquerdo não pode virar arrasto da janela.
     if na_barra {
-        botao = botao.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        primario = primario.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     }
 
-    botao = botao.child(match state {
+    primario = primario.child(match &state {
         RunButtonState::Criar => icon(IconName::Plus, theme::ICON_SIZE_SM, rgb(palette.accent)),
-        _ => icon(IconName::Play, theme::ICON_SIZE_SM, rgb(palette.success)),
+        _ => icon(IconName::Play, theme::ICON_SIZE_SM, rgb(palette.text_muted)),
     });
-
-    botao = botao.child(div().text_xs().text_color(rgb(palette.text)).child(rotulo));
+    primario = primario.child(div().text_xs().text_color(rgb(palette.text)).child(rotulo));
 
     if let Some(atalho) = atalho {
-        botao = botao.child(
+        primario = primario.child(
             div()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
@@ -99,12 +126,41 @@ pub fn run_button(
     }
 
     if rodando {
-        botao = botao.child(
+        primario = primario.child(
             div()
                 .size(px(theme::DOT_SIZE))
                 .rounded_full()
                 .bg(rgb(palette.success)),
         );
+    }
+
+    botao = botao.child(primario);
+
+    if tem_menu {
+        let abrir = on_menu;
+        let mut seta = div()
+            .id("run-button-menu")
+            .flex()
+            .items_center()
+            .justify_center()
+            .h_full()
+            // Alvo de 24 px (WCAG 2.5.8) para abrir a lista.
+            .w(px(theme::CONTROL_SM))
+            .border_l_1()
+            .border_color(rgb(palette.border))
+            .cursor_pointer()
+            .hover(move |style| style.bg(rgb(palette.surface_hover)))
+            .tooltip(tooltip::hint("comandos do repositório", palette))
+            .on_click(move |_: &ClickEvent, window, cx| abrir(window, cx))
+            .child(icon(
+                IconName::ChevronDown,
+                theme::ICON_SIZE_SM,
+                rgb(palette.text_muted),
+            ));
+        if na_barra {
+            seta = seta.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        }
+        botao = botao.child(seta);
     }
 
     botao

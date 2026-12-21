@@ -93,7 +93,7 @@ impl Render for Root {
                     },
                     {
                         let weak = cx.weak_entity();
-                        move |_, _, cx| {
+                        move |_window, cx| {
                             weak.update(cx, |root, cx| root.abrir_menu_de_scripts(cx))
                                 .ok();
                         }
@@ -168,6 +168,14 @@ impl Render for Root {
                 _ => self.content(cx).into_any_element(),
             })
             .children(self.busca_bar_element(&palette, cx))
+            .children(self.state.last_error.clone().map(|erro| {
+                error_banner(
+                    &palette,
+                    erro,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.copiar_erro(cx)),
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.dispensar_erro(cx)),
+                )
+            }))
             .children((!self.focus_mode).then(|| {
                 status_bar(
                     &palette,

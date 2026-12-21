@@ -1,0 +1,44 @@
+{
+  "root": ".",
+  "sourceDirs": ["."],
+  "extensions": [
+    ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte", ".astro",
+    ".css", ".scss", ".less", ".html", ".qml", ".ui", ".py", ".go", ".swift",
+    ".kt", ".kts", ".java", ".cs", ".cpp", ".cc", ".c", ".h", ".dart", ".xaml"
+  ],
+  "tokens": "design-tokens.json",
+  "ignore": [
+    ".git", "node_modules", "target", "dist", "build", "out", "coverage",
+    "vendor", "third_party", ".venv", "__pycache__", ".next", ".nuxt"
+  ],
+  "scan": {
+    "hardcodedColors": true,
+    "rawPx": "off-grid",
+    "grid": 4,
+    "durations": true,
+    "maxDurationMs": 400,
+    "emoji": true,
+    "copy": true,
+    "fontFamilies": true,
+    "maxFontFamilies": 2,
+    "minFontPx": 11,
+    "ignoreFiles": [
+      "**/theme.*",
+      "**/tokens.*",
+      "**/colors.*",
+      "**/*.test.*",
+      "**/*_test.*",
+      "**/tests/**",
+      "**/__tests__/**",
+      "**/fixtures/**"
+    ]
+  },
+  "contrastPairs": [
+    { "fg": "text", "bg": "bg", "min": 4.5, "usage": "text" },
+    { "fg": "text", "bg": "surface", "min": 4.5, "usage": "text" },
+    { "fg": "text-muted", "bg": "bg", "min": 4.5, "usage": "text" },
+    { "fg": "text-muted", "bg": "surface", "min": 4.5, "usage": "text" },
+    { "fg": "accent", "bg": "bg", "min": 3.0, "usage": "focus/icon" },
+    { "fg": "border", "bg": "surface", "min": 3.0, "usage": "control boundary" }
+  ]
+}

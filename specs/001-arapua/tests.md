@@ -181,7 +181,7 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Chord trocado aponta para o atalho novo, não para o antigo | `keymap::tests::chord_trocado_deixa_de_resolver_no_antigo` |
 | Ciclo de worktrees resolve `Ctrl+Alt+↓` como próxima e `Ctrl+Alt+↑` como anterior, com setas no rótulo | `keymap::tests::ciclo_de_worktrees_tem_chord_proprio` |
 | Ciclo de worktrees dá a volta e escolhe a primeira sem seleção | `app::tests::ciclo_de_worktrees_da_volta_e_escolhe_a_primeira_sem_selecao` |
-| Chord sem Ctrl/Alt é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
+| Chord sem Ctrl **e** Alt juntos é recusado; conflito aponta o dono; reset volta ao padrão | `keymap::tests::chord_sem_ctrl_ou_alt_e_recusado`, `keymap::tests::owner_aponta_quem_usa_o_chord`, `keymap::tests::reset_volta_ao_padrao` |
 | Atalho trocado sobrevive ao arquivo; atalho ilegível ou repetido fica no padrão | `settings::tests::atalho_trocado_sobrevive_ao_arquivo`, `settings::tests::atalho_que_nao_se_le_fica_no_padrao`, `settings::tests::atalho_repetido_no_arquivo_mantem_o_primeiro`, `settings::tests::configuracao_sem_atalhos_usa_os_padroes` |
 | Área do painel vira células com a métrica da fonte | `app::tests::grid_size_converte_pixels_em_celulas`, `app::tests::grid_size_acompanha_a_metrica_medida` |
 | Shift devolve o mouse para a seleção local | `app::tests::shift_devolve_o_mouse_para_a_selecao_local` |

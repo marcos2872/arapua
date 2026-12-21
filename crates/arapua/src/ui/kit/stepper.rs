@@ -36,6 +36,7 @@ pub fn stepper(
                 Variante::Quiet,
             )
             .size(Tamanho::Square)
+            .focavel()
             .disabled(no_minimo)
             .on_click(on_menos)
             .render(),
@@ -55,6 +56,7 @@ pub fn stepper(
                 Variante::Quiet,
             )
             .size(Tamanho::Square)
+            .focavel()
             .disabled(no_maximo)
             .on_click(on_mais)
             .render(),

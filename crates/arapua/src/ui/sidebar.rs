@@ -29,8 +29,6 @@ pub fn estilo(palette: &Palette, width: f32) -> StyleRefinement {
         .px_2()
         .py_2()
         .bg(rgb(palette.surface))
-        .border_r_1()
-        .border_color(rgb(palette.border))
 }
 
 /// Sidebar com o cabeçalho (título + ação de adicionar) e o conteúdo.
@@ -54,6 +52,8 @@ pub fn sidebar(
             .pb_2()
             .child(
                 div()
+                    .px_1()
+                    .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
                     .child("worktrees"),
@@ -64,9 +64,9 @@ pub fn sidebar(
                     "sidebar-add-repository",
                     crate::ui::icon::IconName::Plus,
                     if abrindo {
-                        "Abrindo seletor de pasta…"
+                        "abrir seletor de pasta…"
                     } else {
-                        "Adicionar repositório"
+                        "adicionar repositório"
                     },
                     abrindo,
                     on_add,
@@ -116,10 +116,13 @@ pub fn section_header(
         .flex_row()
         .items_center()
         .gap_1()
-        .px_1()
+        .mx(px(theme::SPACE_XS))
+        .px(px(theme::SPACE_XS))
         .pt_3()
         .pb_1()
+        .rounded(px(theme::RADIUS_SM))
         .cursor_pointer()
+        .hover(|style| style.bg(rgb(palette.surface_hover)))
         .on_click(on_click)
         .child(icon(
             if collapsed {
@@ -154,6 +157,7 @@ pub fn section_header(
                 .child(
                     div()
                         .flex_none()
+                        .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                         .text_xs()
                         .text_color(rgb(palette.text_muted))
                         .child(count.to_string()),
@@ -208,9 +212,9 @@ pub fn empty_state(
                 palette,
                 "sidebar-add-first-repository",
                 if abrindo {
-                    "Abrindo seletor de pasta…"
+                    "abrir seletor de pasta…"
                 } else {
-                    "Adicionar repositório"
+                    "adicionar repositório"
                 },
                 Variante::Primary,
             )
@@ -233,7 +237,7 @@ pub fn rows_group(
         .ml_1()
         .pl_2()
         .border_l_1()
-        .border_color(rgb(palette.border))
+        .border_color(rgb(palette.divider))
         .children(rows)
 }
 
@@ -252,7 +256,7 @@ pub fn row(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let background = if selected {
-        rgb(palette.surface_hover)
+        rgb(palette.accent_soft)
     } else {
         rgb(palette.surface)
     };
@@ -274,7 +278,13 @@ pub fn row(
         }))
         .bg(background)
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(palette.surface_hover)))
+        .hover(move |style| {
+            if selected {
+                style.bg(rgb(palette.accent_soft))
+            } else {
+                style.bg(rgb(palette.surface_hover))
+            }
+        })
         .on_click(on_click)
         .child(
             div()

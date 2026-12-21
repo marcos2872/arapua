@@ -393,7 +393,7 @@ impl Shortcuts {
     }
 
     /// Troca o chord. Recusa chord inválido — `KeyBinding::new` entra em pânico com string
-    /// malformada — e chord sem Ctrl/Alt, que roubaria a digitação do terminal.
+    /// malformada — e chord sem Ctrl e Alt juntos, que roubaria a digitação do terminal.
     pub fn set(&mut self, shortcut: Shortcut, chord: &str) -> bool {
         if !usable(chord) {
             return false;
@@ -463,10 +463,11 @@ pub fn resolve(keystroke: &Keystroke, shortcuts: &Shortcuts) -> Option<Shortcut>
         .find(|shortcut| same(shortcuts.chord(*shortcut), keystroke))
 }
 
-/// Chord que pode virar atalho: parseia e tem Ctrl ou Alt (tecla solta é digitação).
+/// Chord que pode virar atalho: parseia e tem Ctrl **e** Alt (tecla solta ou Alt+letra roubaria
+/// o terminal/readline).
 #[must_use]
 pub fn usable(chord: &str) -> bool {
-    parse(chord).is_some_and(|keystroke| keystroke.modifiers.control || keystroke.modifiers.alt)
+    parse(chord).is_some_and(|keystroke| keystroke.modifiers.control && keystroke.modifiers.alt)
 }
 
 /// Chord em `Keystroke`.
@@ -579,6 +580,8 @@ mod tests {
 
         assert!(!shortcuts.set(Shortcut::NewTab, "t"));
         assert!(!shortcuts.set(Shortcut::NewTab, "shift-t"));
+        assert!(!shortcuts.set(Shortcut::NewTab, "alt-b"));
+        assert!(!shortcuts.set(Shortcut::NewTab, "ctrl-b"));
         assert!(!shortcuts.set(Shortcut::NewTab, "nada-a-ver"));
         assert_eq!(shortcuts.chord(Shortcut::NewTab), "ctrl-alt-t");
     }

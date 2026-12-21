@@ -140,7 +140,7 @@ fn lista(
                 .justify_between()
                 .gap(px(theme::SPACE_S))
                 .border_b_1()
-                .border_color(rgb(palette.border))
+                .border_color(rgb(palette.divider))
                 .child(linha.flex_1().min_w(px(0.0)))
                 .child(
                     div()

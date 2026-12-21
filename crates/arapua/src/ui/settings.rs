@@ -434,19 +434,33 @@ pub fn settings_screen(
         .px_3()
         .flex_none()
         .border_b_1()
-        .border_color(rgb(palette.border))
-        .child(icon_button_with_hint(
-            &palette,
-            "settings-back",
-            IconName::ChevronLeft,
-            "Voltar",
-            back,
-        ))
+        .border_color(rgb(palette.divider))
+        .child(
+            icon_button_with_hint(
+                &palette,
+                "settings-back",
+                IconName::ChevronLeft,
+                "voltar",
+                back,
+            )
+            .tab_index(0)
+            .border_1()
+            .border_color(rgb(palette.background))
+            .focus(move |style| style.border_color(rgb(palette.accent))),
+        )
         .child(
             div()
                 .text_sm()
                 .text_color(rgb(palette.text))
                 .child("configurações"),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child("Tab navega · Enter ativa · Esc volta"),
         );
 
     div()
@@ -462,23 +476,14 @@ pub fn settings_screen(
                 .flex_row()
                 .flex_1()
                 .min_h(px(0.0))
-                .child(content(&palette, &props, &on_action))
-                .child(nav(&palette, props.section, &on_action)),
+                .child(nav(&palette, props.section, &on_action))
+                .child(content(&palette, &props, &on_action)),
         )
 }
 
-/// Coluna da esquerda: a seção aberta.
+/// Coluna da direita: a seção aberta, com largura de leitura controlada.
 fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> AnyElement {
-    let mut column = div()
-        .id(ElementId::Name("settings-content".into()))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(0.0))
-        .p_6()
-        .gap_6();
+    let mut column = div().flex().flex_col().w_full().gap(px(theme::SPACE_L));
 
     match props.section {
         Section::Geral => {
@@ -669,7 +674,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     div()
                         .text_xs()
                         .text_color(rgb(palette.text_muted))
-                        .child("clique no atalho para trocar; Backspace volta ao padrão"),
+                        .child("clique ou Enter troca; Backspace volta ao padrão"),
                 );
 
             for shortcut in Shortcut::ALL {
@@ -718,7 +723,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     shortcut.name(),
                     shortcut.label(),
                     control.into_any_element(),
-                    capturing.then_some("aperte a combinação: Esc cancela".into()),
+                    capturing.then_some("aperte a combinação (Ctrl+Alt): Esc cancela".into()),
                 ));
             }
 
@@ -1118,7 +1123,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                         .gap_4()
                         .py_2()
                         .border_b_1()
-                        .border_color(rgb(palette.border))
+                        .border_color(rgb(palette.divider))
                         .child(
                             div()
                                 .flex()
@@ -1496,7 +1501,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .gap_2()
                     .pb_2()
                     .border_b_1()
-                    .border_color(rgb(palette.border))
+                    .border_color(rgb(palette.divider))
                     .child(
                         div()
                             .flex()
@@ -1565,6 +1570,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 )
                 .size(TamanhoBotao::Md)
                 .leading(IconName::Worktree)
+                .focavel()
                 .on_click(abrir_projeto)
                 .render()
                 .w_full(),
@@ -1576,7 +1582,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .flex_col()
                     .items_start()
                     .gap_1()
-                    .h(px(150.0))
+                    .h(px(152.0))
                     .w_full()
                     .overflow_y_scroll()
                     .p(px(theme::SPACE_XS))
@@ -1646,6 +1652,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     VarianteBotao::Quiet,
                 )
                 .size(TamanhoBotao::Md)
+                .focavel()
                 .disabled(!props.agenda_worktree_habilitado)
                 .on_click(abrir_worktree)
                 .render()
@@ -1658,7 +1665,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     .flex_col()
                     .items_start()
                     .gap_1()
-                    .h(px(150.0))
+                    .h(px(152.0))
                     .w_full()
                     .overflow_y_scroll()
                     .p(px(theme::SPACE_XS))
@@ -1751,7 +1758,7 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                         .gap_3()
                         .py_2()
                         .border_b_1()
-                        .border_color(rgb(palette.border))
+                        .border_color(rgb(palette.divider))
                         .child(
                             div()
                                 .flex()
@@ -1984,10 +1991,10 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 div()
                     .flex()
                     .flex_1()
-                    .min_h(px(120.0))
+                    .min_h(px(theme::LOG_MIN_HEIGHT))
                     .rounded(px(theme::RADIUS_SM))
                     .border_1()
-                    .border_color(rgb(palette.border))
+                    .border_color(rgb(palette.divider))
                     .bg(rgb(palette.surface))
                     .overflow_hidden()
                     .child(log_list(palette, props.logs, props.log_scroll)),
@@ -1995,7 +2002,17 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
         }
     }
 
-    column.into_any_element()
+    div()
+        .id(ElementId::Name("settings-content".into()))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(0.0))
+        .p_6()
+        .child(column.into_any_element())
+        .into_any_element()
 }
 
 /// Altura de uma linha do registro.
@@ -2056,7 +2073,7 @@ fn log_list(
                     .child(
                         div()
                             .flex_none()
-                            .w(px(38.0))
+                            .w(px(40.0))
                             .text_color(rgb(cor(*level)))
                             .child(level.label()),
                     )
@@ -2077,7 +2094,7 @@ fn log_list(
     .into_any_element()
 }
 
-/// Coluna da direita: escolha da seção.
+/// Coluna da esquerda: escolha da seção.
 fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElement {
     let mut column = div()
         .flex()
@@ -2086,22 +2103,34 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
         .w(px(theme::SETTINGS_NAV_WIDTH))
         .p_2()
         .gap_1()
-        .border_l_1()
-        .border_color(rgb(palette.border));
+        .bg(rgb(palette.surface))
+        .border_r_1()
+        .border_color(rgb(palette.divider));
 
     let mut grupo_anterior = None;
     for item in Section::ALL {
         let grupo = grupo_da_secao(item);
         if grupo_anterior != Some(grupo) {
+            if grupo_anterior.is_some() {
+                column = column.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .h(px(1.0))
+                        .my(px(theme::SPACE_S))
+                        .bg(rgb(palette.divider)),
+                );
+            }
             column = column.child(
                 div()
                     .mt(px(if grupo_anterior.is_some() {
-                        theme::SPACE_M
+                        0.0
                     } else {
                         theme::SPACE_XS
                     }))
                     .px_2()
                     .py_1()
+                    .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
                     .child(grupo),
@@ -2119,22 +2148,38 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
                 ))
                 .flex()
                 .items_center()
-                .h(px(30.0))
+                .h(px(theme::LIST_ROW_HEIGHT))
                 .px_2()
                 .rounded(px(theme::RADIUS_SM))
                 .text_sm()
                 .cursor_pointer()
-                .bg(rgb(if selected {
-                    palette.surface_hover
+                .border_1()
+                .border_color(rgb(if selected {
+                    palette.accent
                 } else {
-                    palette.background
+                    palette.surface
+                }))
+                .bg(rgb(if selected {
+                    palette.accent_soft
+                } else {
+                    palette.surface
                 }))
                 .text_color(rgb(if selected {
                     palette.accent
                 } else {
                     palette.text_muted
                 }))
-                .hover(move |style| style.bg(rgb(palette.surface_hover)))
+                .hover(move |style| {
+                    if selected {
+                        style.bg(rgb(palette.accent_soft))
+                    } else {
+                        style
+                            .bg(rgb(palette.surface_hover))
+                            .text_color(rgb(palette.text))
+                    }
+                })
+                .tab_index(0)
+                .focus(move |style| style.border_color(rgb(palette.text)))
                 .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     on_action(SettingsAction::Section(item), window, cx)
                 })
@@ -2169,13 +2214,11 @@ fn section_title(palette: &Palette, section: Section) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(section.label()),
-        )
-        .child(div().h(px(1.0)).bg(rgb(palette.border)))
+        .child(crate::ui::kit::section::titulo_marcado(
+            palette,
+            section.label(),
+        ))
+        .child(div().h(px(1.0)).bg(rgb(palette.divider)))
 }
 
 /// Uma linha: rótulo à esquerda, controle à direita e dica embaixo.
@@ -2211,22 +2254,29 @@ fn row(
         .id(ElementId::Name(format!("settings-row-{key}").into()))
         .flex_none()
         .flex()
-        .flex_row()
-        .items_start()
-        .gap_4()
+        .w_full()
         .py_2()
-        .min_h(px(34.0))
+        .min_h(px(36.0))
         .border_b_1()
-        .border_color(rgb(palette.border))
+        .border_color(rgb(palette.divider))
         .child(
             div()
-                .flex_none()
-                .w(px(theme::LABEL_WIDTH))
-                .text_sm()
-                .text_color(rgb(palette.text))
-                .child(label),
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap_4()
+                .w_full()
+                .max_w(px(theme::SETTINGS_CONTENT_MAX_WIDTH))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(theme::LABEL_WIDTH))
+                        .text_sm()
+                        .text_color(rgb(palette.text))
+                        .child(label),
+                )
+                .child(value),
         )
-        .child(value)
 }
 
 /// Cartão de uma paleta: nome, as 16 cores e um trecho de diff sintético.
@@ -2247,7 +2297,7 @@ fn palette_preview(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .h(px(10.0))
+                .h(px(12.0))
                 .rounded(px(2.0))
                 .bg(rgb(*cor)),
         );
@@ -2281,6 +2331,8 @@ fn palette_preview(
         }))
         .cursor_pointer()
         .hover(move |style| style.border_color(rgb(palette.text_muted)))
+        .tab_index(0)
+        .focus(move |style| style.border_color(rgb(palette.text)))
         .on_click(on_click)
         .child(
             div()
@@ -2329,7 +2381,7 @@ fn agent_row(
             Some(icone) => icon(icone, 14.0, rgb(palette.text_muted)).into_any_element(),
             None => div()
                 .size(px(theme::AGENT_BADGE_SIZE))
-                .rounded(px(3.0))
+                .rounded(px(2.0))
                 .bg(rgb(palette.surface_hover))
                 .into_any_element(),
         })
@@ -2344,7 +2396,7 @@ fn agent_row(
         .gap_4()
         .py_2()
         .border_b_1()
-        .border_color(rgb(palette.border))
+        .border_color(rgb(palette.divider))
         // Agente ausente fica apagado, mas continua legível (é informação, não erro).
         .opacity(if presente { 1.0 } else { 0.7 })
         .child(
@@ -2389,7 +2441,7 @@ fn choice(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let key: gpui::SharedString = key.into();
-    kit_segmented::opcao(
+    kit_segmented::opcao_focavel(
         palette,
         ElementId::Name(format!("choice-{key}").into()),
         label,
@@ -2445,7 +2497,8 @@ fn campo_de_texto<'a>(
     let campo = CampoDoKit::new(value, placeholder)
         .mono()
         .largura(360.0)
-        .fundo(palette.surface);
+        .fundo(palette.surface)
+        .focavel();
 
     if editing {
         campo.caret(caret, cursor)

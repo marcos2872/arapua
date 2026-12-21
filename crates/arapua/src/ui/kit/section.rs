@@ -13,6 +13,24 @@ pub fn titulo(palette: &Palette, texto: impl Into<SharedString>) -> impl IntoEle
         .child(texto.into())
 }
 
+/// Título com o trilho âmbar à esquerda: assinatura da identidade em overlays e seções.
+pub fn titulo_marcado(palette: &Palette, texto: impl Into<SharedString>) -> gpui::Div {
+    let palette = *palette;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_S))
+        .child(
+            div()
+                .flex_none()
+                .w(px(2.0))
+                .h(px(theme::SPACE_M))
+                .rounded(px(theme::RADIUS_SM / 2.0))
+                .bg(rgb(palette.accent)),
+        )
+        .child(titulo(&palette, texto))
+}
+
 /// Rótulo acima de um controle (cinza, bem pequeno).
 pub fn rotulo(palette: &Palette, texto: impl Into<SharedString>) -> impl IntoElement {
     let palette = *palette;
@@ -33,5 +51,5 @@ pub fn separador(palette: &Palette) -> impl IntoElement {
     div()
         .my(px(theme::SPACE_XS))
         .h(px(1.0))
-        .bg(rgb(palette.border))
+        .bg(rgb(palette.divider))
 }

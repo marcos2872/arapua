@@ -13,7 +13,7 @@ use crate::{
     theme::{self, Palette},
     ui::{
         icon::{IconName, icon},
-        kit::chip::{chip, separador},
+        kit::chip::{chip_tecnico, separador},
         kit::icon_button::icon_button_with_hint,
         kit::spinner::spinner,
         tooltip,
@@ -120,7 +120,7 @@ pub fn title_bar(
         .flex_none()
         .bg(rgb(palette.surface))
         .border_b_1()
-        .border_color(rgb(palette.border))
+        .border_color(rgb(palette.divider))
         // Arrastar a janela pela barra; os botões consomem o mousedown antes.
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             if event.click_count == 2 {
@@ -133,7 +133,7 @@ pub fn title_bar(
             palette,
             "title-bar-menu",
             IconName::Menu,
-            "Menu principal",
+            "menu principal",
             on_menu_click,
         ))
         .child(
@@ -144,20 +144,36 @@ pub fn title_bar(
         );
 
     if let Some(context) = props.context {
-        let contexto = div().flex().flex_row().items_center().gap_1();
+        let contexto = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden();
+        // Chips longos encolhem com reticências em vez de empurrar o Run e os controles da janela.
         // Na worktree principal o nome do projeto já está à esquerda: repeti-lo só ocupa a
         // barra com a mesma palavra duas vezes.
         let contexto = if context.worktree == props.app_name {
             contexto
         } else {
             contexto
-                .child(chip(palette, IconName::Worktree, context.worktree))
+                .child(chip_limitado(chip_tecnico(
+                    palette,
+                    IconName::Worktree,
+                    context.worktree,
+                )))
                 .child(separador(palette))
         };
-        bar = bar.child(contexto.child(chip(palette, IconName::Branch, context.branch)));
+        bar = bar.child(contexto.child(chip_limitado(chip_tecnico(
+            palette,
+            IconName::Branch,
+            context.branch,
+        ))));
+    } else {
+        bar = bar.child(div().flex_1());
     }
-
-    bar = bar.child(div().flex_1());
 
     if let Some(github) = props.github {
         bar = bar.child(github_chip(palette, github, on_github_click));
@@ -171,7 +187,7 @@ pub fn title_bar(
         palette,
         "title-bar-minimize",
         IconName::Minimize,
-        "Minimizar janela",
+        "minimizar janela",
         |_, window, _| window.minimize_window(),
     ))
     .child(icon_button_with_hint(
@@ -179,9 +195,9 @@ pub fn title_bar(
         "title-bar-maximize",
         maximize_icon,
         if props.maximized {
-            "Restaurar janela"
+            "restaurar janela"
         } else {
-            "Maximizar janela"
+            "maximizar janela"
         },
         |_, window, _| window.zoom_window(),
     ))
@@ -189,9 +205,20 @@ pub fn title_bar(
         palette,
         "title-bar-close",
         IconName::Close,
-        "Fechar janela",
+        "fechar janela",
         |_, window, _| window.remove_window(),
     ))
+}
+
+/// Chip do contexto com largura máxima e reticências (a barra não empurra os controles).
+fn chip_limitado(el: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .max_w(px(theme::TITLE_CHIP_MAX_WIDTH))
+        .overflow_hidden()
+        .child(el)
 }
 
 /// Chip clicável da conta do GitHub (abre a escolha da conta do projeto).
@@ -236,7 +263,8 @@ fn github_chip(
         .gap(px(theme::SPACE_XS))
         .px(px(theme::SPACE_XS))
         .rounded(px(theme::RADIUS_SM))
-        .text_sm()
+        .font(gpui::font(theme::TERMINAL_FONT_FAMILY))
+        .text_xs()
         .text_color(rgb(cor))
         .max_w(px(theme::TITLE_CHIP_MAX_WIDTH))
         .cursor_pointer()

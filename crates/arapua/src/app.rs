@@ -72,7 +72,8 @@ use crate::{
         about::{AboutProps, about},
         agent_badge,
         broadcast::{Etapa as EtapaBroadcast, Resultado as ResultadoBroadcast},
-        dialog::{DialogProps, dialog, lista, opcao},
+        dialog::{DialogProps, dialog, lista_com_altura, opcao},
+        divider::divisor,
         icon::IconName,
         inspector::{GitResumo, InspectorAction, NotificacaoLinha, Painel, inspector},
         kit::{
@@ -93,8 +94,8 @@ use crate::{
         },
         settings::{AgentRow, Section, SettingsAction, SettingsProps, settings_screen},
         sidebar,
-        status_bar::status_bar,
-        tab::tab,
+        status_bar::{error_banner, status_bar},
+        tab::{EstadoDaAba, tab},
         tab_strip::tab_strip,
         terminal_images::TerminalImages,
         terminal_view::{CellMetrics, cell_metrics, terminal_view},
@@ -167,6 +168,11 @@ pub struct Root {
     focus: FocusHandle,
     /// Camada modal aberta (confirmação, menu, sobre ou configurações).
     overlay: Option<Overlay>,
+    /// Foco no botão destrutivo do diálogo (`false` = cancelar, o padrão seguro).
+    confirm_focus_confirm: bool,
+    /// Instante do Enter que fechou um campo de Configurações: o keyup do GPUI dispara um
+    /// clique sintético no campo focado, que este carimbo consome.
+    campo_confirmado_em: Option<Instant>,
     /// Busca no terminal focado (`Ctrl+Alt+S`), quando aberta.
     busca: Option<busca::BuscaTerminal>,
     /// Estado da revisão aberta (`Overlay::Revisao`).
@@ -516,6 +522,18 @@ enum Acao {
     NovoWorktree,
     /// Abre a confirmação de apagar a worktree.
     ApagarWorktree(WorktreeId),
+    /// Fixa ou solta a worktree no topo.
+    FixarWorktree(WorktreeId),
+    /// Arquiva ou desarquiva a worktree.
+    ArquivarWorktree(WorktreeId, bool),
+    /// Copia o caminho da worktree.
+    CopiarCaminhoWorktree(WorktreeId),
+    /// Abre a confirmação de tirar o repositório do app.
+    RemoverRepositorio(RepoId),
+    /// Abre o modal de adicionar comando do repositório.
+    AdicionarScript,
+    /// Abre o gerenciador de scripts do repositório.
+    GerenciarScripts,
     /// Abre a worktree no gerenciador de arquivos configurado.
     AbrirNoGerenciador,
     /// Abre a fila de atenção.
@@ -1070,6 +1088,8 @@ impl Root {
             context: demo_context(),
             focus: cx.focus_handle(),
             overlay: None,
+            confirm_focus_confirm: false,
+            campo_confirmado_em: None,
             busca: None,
             revisao: None,
             revisao_lista_rx: None,

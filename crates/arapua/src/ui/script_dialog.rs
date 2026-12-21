@@ -14,15 +14,12 @@ use core_state::script::TipoScript;
 
 use crate::{
     theme::{self, Palette},
-    ui::{
-        icon::{IconName, icon},
-        kit::{
-            button::{Button, Tamanho, Variante},
-            chip::filtro,
-            field::{Campo as CampoDoKit, field},
-            modal::{self, Ancoragem},
-            section,
-        },
+    ui::kit::{
+        button::{Button, Tamanho, Variante},
+        chip::filtro,
+        field::{Campo as CampoDoKit, field},
+        modal::{self, Ancoragem},
+        section,
     },
 };
 
@@ -130,18 +127,7 @@ pub fn formulario(palette: &Palette, props: ScriptDialogProps<'_>, on_action: Ac
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_M))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_S))
-                .child(icon(
-                    IconName::Play,
-                    theme::ICON_SIZE_SM,
-                    rgb(palette.success),
-                ))
-                .child(section::titulo(&palette, "comando")),
-        )
+        .child(section::titulo_marcado(&palette, "comando"))
         .child(campo_de_texto(
             &palette,
             "script-nome",
