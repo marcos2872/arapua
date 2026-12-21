@@ -7,16 +7,17 @@ impl Root {
     ///
     /// Os dois precisam ter o mesmo tamanho: TUIs (pi, lazydocker, btop) desenham com
     /// posicionamento absoluto e qualquer divergência quebra as molduras.
-    pub(super) fn apply_pending_sizes(&mut self) {
+    pub(super) fn apply_pending_sizes(&mut self) -> bool {
         let inicio = std::time::Instant::now();
-        self.redimensionar_paineis();
+        let abriu = self.redimensionar_paineis();
         self.t_resize = inicio.elapsed().as_secs_f32() * 1000.0;
+        abriu
     }
 
     /// Corpo do `apply_pending_sizes`, separado para medir o custo inteiro.
-    pub(super) fn redimensionar_paineis(&mut self) {
+    pub(super) fn redimensionar_paineis(&mut self) -> bool {
         if self.pane_bounds.borrow().is_empty() {
-            return;
+            return false;
         }
 
         let cell = self.cell;
@@ -52,7 +53,7 @@ impl Root {
             .drag_moved_at
             .is_some_and(|quando| agora.duration_since(quando) < RESIZE_SETTLE);
         if movendo {
-            return;
+            return false;
         }
 
         // Janela (ou tecla de redimensionar) ainda em movimento: espera parar.
@@ -60,7 +61,26 @@ impl Root {
             .sizes_changed_at
             .is_some_and(|quando| agora.duration_since(quando) < RESIZE_SETTLE)
         {
-            return;
+            return false;
+        }
+
+        // Aba visível sem terminal sobe só agora, com o tamanho medido e assentado: nascer antes
+        // da primeira medição usava 80×24 e fazia o `zmx` refluir a sessão a cada abertura.
+        let selecionadas: Vec<TabId> = self
+            .state
+            .layout
+            .panes()
+            .into_iter()
+            .filter_map(|pane| pane.selected)
+            .collect();
+        let mut mudou = false;
+        for tab in selecionadas {
+            if !self.terminals.contains_key(&tab.get())
+                && !self.terminais_falhos.contains(&tab.get())
+            {
+                let _ = self.terminal_for(tab);
+                mudou = true;
+            }
         }
 
         for pane in self.state.layout.panes() {
@@ -85,6 +105,8 @@ impl Root {
                 }
             }
         }
+
+        mudou
     }
 
     /// Modificadores do GPUI nos do ghostty (para reportar ao app).
@@ -245,6 +267,13 @@ impl Root {
                 this.state.layout.pane(pane_id).and_then(|p| p.selected),
             ) && let Some(terminal) = this.terminal_for(tab)
             {
+                // Ctrl+clique num hyperlink OSC 8 abre no navegador/gerenciador do sistema.
+                if event.modifiers.control
+                    && let Some(uri) = terminal.hyperlink_at(linha, coluna)
+                {
+                    super::busca::abrir_uri(&uri);
+                    return;
+                }
                 terminal.selecionar_de(linha, coluna);
                 cx.notify();
             }
@@ -276,8 +305,13 @@ impl Root {
             }
         });
 
+        let fonte_terminal = self.settings.terminal_font_family().to_owned();
         let (content, mouse_do_app) = match pane.selected {
-            Some(tab) => {
+            Some(tab) if self.terminais_falhos.contains(&tab.get()) => (
+                pane_message(&palette, "não foi possível abrir o terminal").into_any_element(),
+                false,
+            ),
+            Some(tab) if self.terminals.contains_key(&tab.get()) => {
                 let cell = self.cell;
                 let font_size = self.font_size;
                 let focused = self.state.focused == Some(pane.id);
@@ -298,6 +332,7 @@ impl Root {
                             images,
                             desenhos,
                             tab_id,
+                            &fonte_terminal,
                         )
                         .into_any_element(),
                         terminal.mouse_tracking(),
@@ -309,6 +344,18 @@ impl Root {
                     ),
                 }
             }
+            // Ainda sem terminal: o primeiro quadro só mede o painel. A PTY sobe depois que o
+            // tamanho assenta (`redimensionar_paineis`), sem o fallback 80×24 no `zmx`.
+            Some(_) => (
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .bg(rgb(palette.terminal_bg))
+                    .into_any_element(),
+                false,
+            ),
             None => (
                 pane_message(&palette, "painel vazio").into_any_element(),
                 false,

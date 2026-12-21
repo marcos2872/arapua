@@ -37,11 +37,41 @@ pub fn tab(
         rgb(palette.text_muted)
     };
 
+    let close = div()
+        .id(ElementId::NamedInteger(
+            SharedString::new_static("tab-close"),
+            key,
+        ))
+        .flex()
+        .items_center()
+        .justify_center()
+        // Alvo de 24 px (WCAG 2.5.8) com o ícone de 10 px desenhado dentro.
+        .size(px(24.0))
+        .rounded(px(theme::RADIUS_SM))
+        .text_color(rgb(palette.text_muted))
+        .hover(|style| {
+            style
+                .bg(rgb(palette.surface_hover))
+                .text_color(rgb(palette.text))
+        })
+        .cursor_pointer()
+        .child(icon(IconName::Close, 10.0, rgb(palette.text_muted)))
+        .tooltip(tooltip::hint(close_hint, *palette))
+        .on_click(on_close);
+    let close = if selected {
+        close
+    } else {
+        close
+            .invisible()
+            .group_hover("tab", |style| style.visible())
+    };
+
     div()
         .id(ElementId::NamedInteger(
             SharedString::new_static("tab"),
             key,
         ))
+        .group("tab")
         .flex()
         .flex_row()
         .items_center()
@@ -61,27 +91,5 @@ pub fn tab(
         .hover(|style| style.bg(rgb(palette.surface_hover)))
         .on_click(on_select)
         .child(title)
-        .child(
-            div()
-                .id(ElementId::NamedInteger(
-                    SharedString::new_static("tab-close"),
-                    key,
-                ))
-                .flex()
-                .items_center()
-                .justify_center()
-                // Alvo de 24 px (WCAG 2.5.8) com o ícone de 10 px desenhado dentro.
-                .size(px(24.0))
-                .rounded(px(theme::RADIUS_SM))
-                .text_color(rgb(palette.text_muted))
-                .hover(|style| {
-                    style
-                        .bg(rgb(palette.surface_hover))
-                        .text_color(rgb(palette.text))
-                })
-                .cursor_pointer()
-                .child(icon(IconName::Close, 10.0, rgb(palette.text_muted)))
-                .tooltip(tooltip::hint(close_hint, *palette))
-                .on_click(on_close),
-        )
+        .child(close)
 }

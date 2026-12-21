@@ -28,20 +28,31 @@ use crate::ui::terminal_images::TerminalImages;
 ///
 /// A fonte é a mesma a vida toda: montar o `Font` (com o vetor de fallbacks) a cada quadro custava
 /// alocação e o hash da família em cada `resolve_font` do `shape_line`.
-pub fn fonte_terminal() -> gpui::Font {
+pub fn fonte_terminal(familia: &str) -> gpui::Font {
     thread_local! {
-        static FONTE: gpui::Font = montar_fonte();
+        static FONTE: RefCell<Option<(String, gpui::Font)>> = const { RefCell::new(None) };
     }
 
-    FONTE.with(Clone::clone)
+    FONTE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((guardada, fonte)) = cache.as_ref()
+            && guardada == familia
+        {
+            return fonte.clone();
+        }
+        let fonte = montar_fonte(familia);
+        *cache = Some((familia.to_owned(), fonte.clone()));
+        fonte
+    })
 }
 
-fn montar_fonte() -> gpui::Font {
+fn montar_fonte(familia: &str) -> gpui::Font {
     gpui::Font {
-        family: theme::TERMINAL_FONT_FAMILY.into(),
+        family: familia.to_owned().into(),
         fallbacks: Some(gpui::FontFallbacks::from_fonts(
             theme::TERMINAL_FONT_FALLBACKS
                 .iter()
+                .filter(|fonte| **fonte != familia)
                 .map(|fonte| (*fonte).to_owned())
                 .collect(),
         )),
@@ -70,10 +81,10 @@ impl CellMetrics {
 }
 
 /// Mede a célula na fonte do terminal. Sem isso a PTY e o desenho discordam das colunas.
-pub fn cell_metrics(window: &mut Window, font_size: f32) -> CellMetrics {
+pub fn cell_metrics(window: &mut Window, font_size: f32, familia: &str) -> CellMetrics {
     let fallback = CellMetrics::estimate(font_size);
     let text_system = window.text_system();
-    let font_id = text_system.resolve_font(&fonte_terminal());
+    let font_id = text_system.resolve_font(&fonte_terminal(familia));
 
     let width = text_system
         .advance(font_id, px(font_size), 'm')
@@ -127,7 +138,9 @@ pub fn terminal_view(
     images: Rc<RefCell<TerminalImages>>,
     desenhos: Rc<RefCell<CacheDeLinhas>>,
     tab: u64,
+    font_family: &str,
 ) -> impl IntoElement {
+    let font_family = font_family.to_owned();
     let palette = *palette;
 
     // A área do canvas é o painel inteiro: é dela que sai o número de colunas da PTY. O desenho
@@ -147,8 +160,18 @@ pub fn terminal_view(
                 move |bounds, window, _| {
                     let inicio = std::time::Instant::now();
                     let pintado = prepaint(
-                        &palette, bounds, &grid, font_size, cell, focused, blink_on, &images,
-                        &desenhos, tab, window,
+                        &palette,
+                        bounds,
+                        &grid,
+                        font_size,
+                        cell,
+                        focused,
+                        blink_on,
+                        &images,
+                        &desenhos,
+                        tab,
+                        &font_family,
+                        window,
                     );
                     medida::somar(&medida::PREPAINT_NS, inicio);
                     pintado
@@ -272,10 +295,22 @@ struct EstadoDoQuadro {
     font_size: u32,
     cell_width: u32,
     cell_height: u32,
+    fonte: u64,
     fundo: u32,
     frente: u32,
     cursor: u32,
     selecao: u32,
+}
+
+/// Assinatura da família de fonte (FNV-1a): trocar a fonte com a mesma métrica também invalida
+/// as linhas já moldadas.
+fn assinatura_da_fonte(familia: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in familia.bytes() {
+        h ^= u64::from(byte);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// O que o desenho precisa saber do quadro, além da grade.
@@ -284,6 +319,7 @@ struct Quadro<'a> {
     font_size: f32,
     cell: CellMetrics,
     font: gpui::Font,
+    fonte: u64,
     cursor: Option<Cursor>,
     selecao: Option<(u16, u16, u16, u16)>,
     blink_on: bool,
@@ -297,6 +333,7 @@ impl Quadro<'_> {
             font_size: self.font_size.to_bits(),
             cell_width: self.cell.width.to_bits(),
             cell_height: self.cell.height.to_bits(),
+            fonte: self.fonte,
             fundo: self.palette.terminal_bg,
             frente: self.palette.terminal_fg,
             cursor: self.palette.terminal_cursor,
@@ -630,6 +667,7 @@ fn prepaint(
     images: &Rc<RefCell<TerminalImages>>,
     desenhos: &Rc<RefCell<CacheDeLinhas>>,
     tab: u64,
+    font_family: &str,
     window: &mut Window,
 ) -> TerminalPaint {
     let cell_width = px(cell.width);
@@ -660,7 +698,8 @@ fn prepaint(
         palette,
         font_size,
         cell,
-        font: fonte_terminal(),
+        font: fonte_terminal(font_family),
+        fonte: assinatura_da_fonte(font_family),
         cursor: grid
             .cursor
             .filter(|cursor| focused && !(cursor.blinking && !blink_on)),
@@ -672,6 +711,29 @@ fn prepaint(
     desenhos
         .borrow_mut()
         .pintar(tab, bounds, grid, &quadro, &mut paint, window);
+
+    // Destaques da busca ativa: por cima do texto, com o match atual contornado.
+    for hit in &grid.search {
+        let ret: Ret = (
+            f32::from(cell_width) * f32::from(hit.start),
+            f32::from(cell_height) * f32::from(hit.row),
+            f32::from(cell_width) * f32::from(hit.end.saturating_sub(hit.start).saturating_add(1)),
+            f32::from(cell_height),
+        );
+        let area = Bounds::new(
+            point(bounds.origin.x + px(ret.0), bounds.origin.y + px(ret.1)),
+            size(px(ret.2), px(ret.3)),
+        );
+        let cor = hsla(palette.accent);
+        if hit.current {
+            paint.overlays.push(fill(area, cor.opacity(0.30)));
+            paint
+                .overlays
+                .push(outline(area, cor, gpui::BorderStyle::Solid));
+        } else {
+            paint.overlays.push(fill(area, cor.opacity(0.16)));
+        }
+    }
 
     paint
 }
@@ -828,6 +890,10 @@ fn cell_style(
         color = background.unwrap_or(bg);
     }
 
+    if cell.link.is_some() {
+        color = palette.info;
+    }
+
     if under_cursor && bloco {
         // O bloco inverte a célula; barra/sublinhado/contorno vão em `overlays`.
         color = palette.terminal_bg;
@@ -836,12 +902,18 @@ fn cell_style(
         background = Some(palette.selection_bg);
     }
 
+    let underline = if cell.link.is_some() && cell.attrs.underline == terminal::Underline::None {
+        terminal::Underline::Single
+    } else {
+        cell.attrs.underline
+    };
+
     CellStyle {
         run: RunStyle {
             color: hsla(color),
             bold: cell.attrs.bold,
             italic: cell.attrs.italic,
-            underline: cell.attrs.underline,
+            underline,
             strikethrough: cell.attrs.strikethrough,
         },
         background: background.map(hsla),
@@ -971,6 +1043,7 @@ mod tests {
                 blink: true,
                 ..terminal::Attributes::default()
             },
+            link: None,
         };
 
         let acesso = cell_style(&palette, &celula, false, false, false, true);
@@ -989,6 +1062,7 @@ mod tests {
             fg: None,
             bg: None,
             attrs: terminal::Attributes::default(),
+            link: None,
         }
     }
 
@@ -1021,5 +1095,17 @@ mod tests {
         let cell = CellMetrics::estimate(10.0);
         assert_eq!(cell.width, 6.0);
         assert!((cell.height - 10.0 * theme::TERMINAL_LINE_RATIO).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn assinatura_da_fonte_difere_por_familia() {
+        assert_ne!(
+            assinatura_da_fonte("JetBrainsMono Nerd Font"),
+            assinatura_da_fonte("Fira Code")
+        );
+        assert_eq!(
+            assinatura_da_fonte("JetBrainsMono Nerd Font"),
+            assinatura_da_fonte("JetBrainsMono Nerd Font")
+        );
     }
 }

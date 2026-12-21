@@ -40,8 +40,10 @@ Não há helper externo (`wt`): o app chama `git worktree add` direto e calcula 
 - **diálogo**: nome digitado e base escolhida numa lista das branches locais e remotas (a padrão
   no topo; `↑`/`↓` ou clique para trocar).
 
-**Não existem**: cópia de arquivos ignorados/não rastreados, `arapuaignore`, override de diretório
-base, upstream/fetch, progresso por estágios e pré-voo de branch.
+**Não existem**: override de diretório base, upstream/fetch, progresso por estágios e pré-voo de
+branch. A cópia de arquivos locais ignorados do checkout principal (padrões padrão + linhas de
+`.arapua/arapuaignore`) existe e é controlada por `copyLocalFilesEnabled` (`03` §2.1); arquivos
+não rastreados não ignorados nunca são copiados.
 
 ## 2. Sessões persistentes (`zmx`)
 
@@ -360,15 +362,17 @@ Resposta na mesma conexão: JSON com `ok` e/ou payload. O app pode **adiar** o A
 operação estar observavelmente concluída (ex.: aba criada), com **watchdog** de timeout
 (padrão 180 s, sobrescrito por `timeout` no deeplink) para nunca vazar o fd.
 
-Recursos de *query* (`control::Consulta`) — **só três**:
+Recursos de *query* (`control::Consulta`) — **cinco**:
 
 | Recurso | Params | Devolve |
 |---|---|---|
+| `repos` | — | repositórios/pastas abertos (id, nome, tipo, quantidade de worktrees) |
 | `worktrees` | — | repositórios e worktrees abertos (caminho, branch, principal) |
 | `tabs` | `worktree` (caminho, opcional) | ids de aba + foco |
 | `panes` | `worktree` (caminho, opcional) | ids de painel + foco |
+| `agenda` | — | fila de agendamentos pendente (id, nome, worktree, ação, quando) |
 
-`repos`, `scripts`, `worktreeStatus` e `worktreeAppearance` não existem.
+`scripts`, `worktreeStatus` e `worktreeAppearance` não existem.
 
 Duas convenções do fio: ids em colunas de texto vão **percent-encoded** (mesmo conjunto
 dos env vars, `urlPathAllowed` sem `/`), e os nomes das chaves vivem duplicados nos dois
@@ -389,8 +393,12 @@ clone deve manter essa tabela como contrato versionado.
 | Canal | Existe? |
 |---|---|
 | In-app (inspetor + popover da linha + badge na aba) | sim (`core-state::notificacoes`) |
-| Notificação do sistema | **não** |
-| Som | **não** |
+| Notificação do sistema | sim por D-Bus direto (`org.freedesktop.Notifications`, `systemNotificationsEnabled`, padrão ligado) |
+| Som | opcional (`notificationSoundEnabled`, padrão desligado; `canberra-gtk-play`/`paplay`) |
+
+- "Não perturbe" (`doNotDisturb`) silencia notificação de desktop e som; o silenciamento da
+  superfície/aba também vale para eles (notificação silenciada nem entra na fila).
+- O som e a notificação saem em thread própria com espera do processo (`status`), sem zumbis.
 
 - Quatro fontes: `BEL`, `OSC 9`, notify rico do `OSC 3008` e presença aguardando/erro.
 - Deduplicação: o `OSC 9` fica num carrinho de 0,5 s (`Event::LiberarPendentes { agora }`); um
@@ -426,13 +434,21 @@ Ao reimplementar, estes são os contratos que agentes e usuários vão depender:
 2. `arapua://` deeplinks — rotas e query params.
 3. Variáveis de ambiente nas sessões e scripts.
 4. Formato dos arquivos de config (`config.json`, `routes.json`, `state.json`,
-   `agents.json`, `github.json`, `palette.json`) e do `scripts.json` por repositório.
+   `agents.json`, `github.json`, `palette.json`, `agenda.json`, `conversas.json`) e do
+   `scripts.json` por repositório e `.arapua/arapuaignore`.
 5. Hooks/OSC de presença (para quem escrever integração de agente), incluindo a forma
    como o hook escreve no tty do agente.
 7. Os recursos de *query* do socket (§ 7.2) — é o contrato que o próprio CLI usa; um
    agente pode falar o mesmo protocolo.
 8. O contrato do daemon de sessão (§ 2.3): socket por sessão, framing de IPC e entrega de
    `Output` a mais de um cliente (o que permite a leitura passiva).
+9. Subcomandos do CLI além da base (`repo list|add|remove`, `worktree list|new|select|archive|
+   unarchive|pin|unpin|delete`, `broadcast -i`, `agenda list|add|cancel`, `settings [seção]`,
+   `arapua agents skill|mcp list|install|remove`) e as rotas equivalentes em `arapua://`
+   (`repo/<id>/add|remove`, `worktree/<id>/new`, `worktree/<id>/agenda`, `agenda/cancel/<id>`,
+   `settings[/seção]`).
+10. Servidor MCP local por stdio (`arapua mcp`, JSON-RPC 2.0) com as ferramentas `arapua_*`
+    que só mapeiam para os subcomandos do CLI (sem shell/argv arbitrário).
 
 > O que **não** é contrato público: o esquema do `state.json` (`schemaVersion` existe, mas nenhum
 > consumidor externo deve lê-lo) e o conteúdo exato dos arquivos de hook (apenas a semântica e o

@@ -87,13 +87,18 @@ fi
 # pipe (o agente escreve e fecha): com stdin de terminal — invocação manual do hook — ele ficaria
 # esperando, e a espera era o que segurava o `session_start` por um segundo.
 retomada=""
-if [ "$agente" = claude ] && [ "$evento" = SessionStart ] && [ ! -t 0 ]; then
+retomada_comando=""
+case "$agente" in
+    claude) retomada_comando="claude --resume" ;;
+    codex) retomada_comando="codex resume" ;;
+esac
+if [ -n "$retomada_comando" ] && [ "$evento" = SessionStart ] && [ ! -t 0 ]; then
     json=$(cat 2>/dev/null)
     id=$(printf '%s' "$json" \
         | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
         | head -n 1)
     if [ -n "$id" ] && command -v base64 >/dev/null 2>&1; then
-        retomada=";retomar=$(printf 'claude --resume %s' "$id" | base64 | tr -d '\n')"
+        retomada=";retomar=$(printf '%s %s' "$retomada_comando" "$id" | base64 | tr -d '\n')"
     fi
     rastro "retomada=${retomada:+sim}"
 fi
@@ -909,8 +914,131 @@ fn salvar_registro(registro: &persistence::Agentes) -> Result<(), String> {
         .map_err(|erro| format!("agents.json não pôde ser gravado: {erro}"))
 }
 
+/// Situação das extensões conhecidas (skill/MCP) de um agente, lida do disco.
+pub fn extras_situacao(nome: &str) -> Option<persistence::extras::Situacao> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let config = config_root(&home);
+    persistence::extras::situacao(&home, &config, nome)
+}
+
+/// Aplica (ou simula) skill/MCP conhecidos no agente.
+pub fn aplicar_extra(
+    nome: &str,
+    operacao: persistence::extras::Operacao,
+    dry_run: bool,
+) -> Result<Vec<String>, String> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Err("sem HOME não dá para achar a configuração dos agentes".to_owned());
+    };
+    let config = config_root(&home);
+    let binario = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("arapua"));
+    persistence::extras::aplicar(&home, &config, nome, &binario, operacao, dry_run)
+}
+
+/// `arapua agents skill|mcp list|install|remove [agente] [--dry-run]`.
+fn cli_extras(args: &[String]) -> i32 {
+    let tipo = args.first().map(String::as_str).unwrap_or("");
+    let subcomando = args.get(1).map(String::as_str).unwrap_or("list");
+    let dry_run = args.iter().any(|arg| arg == "--dry-run");
+    let filtro = args.iter().skip(2).find(|arg| !arg.starts_with('-'));
+
+    let agentes: Vec<&'static str> = match filtro.map(String::as_str) {
+        None | Some("todos") => AGENTES.to_vec(),
+        Some(nome) => match AGENTES.iter().copied().find(|agente| *agente == nome) {
+            Some(agente) => vec![agente],
+            None => {
+                eprintln!(
+                    "arapua: agente desconhecido: {nome} (use um de {})",
+                    AGENTES.join(", ")
+                );
+                return 2;
+            }
+        },
+    };
+
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        eprintln!("arapua: sem HOME não dá para achar a configuração dos agentes");
+        return 1;
+    };
+    let config = config_root(&home);
+    let alvos = persistence::extras::alvos(&home, &config);
+    let binario = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("arapua"));
+
+    match subcomando {
+        "list" => {
+            for agente in agentes {
+                let Some(alvo) = alvos.iter().find(|alvo| alvo.agente == agente) else {
+                    continue;
+                };
+                let Some(situacao) = persistence::extras::situacao(&home, &config, agente) else {
+                    continue;
+                };
+                if tipo == "skill" {
+                    println!(
+                        "{agente}\t{}\t{}",
+                        if situacao.skill {
+                            "instalada"
+                        } else {
+                            "ausente"
+                        },
+                        alvo.skill.display()
+                    );
+                } else {
+                    println!(
+                        "{agente}\t{}\t{}",
+                        if situacao.mcp { "instalado" } else { "ausente" },
+                        alvo.mcp.display()
+                    );
+                }
+            }
+            0
+        }
+        "install" | "remove" => {
+            let instalar = subcomando == "install";
+            let operacao = match (tipo, instalar) {
+                ("skill", true) => persistence::extras::Operacao::InstalarSkill,
+                ("skill", false) => persistence::extras::Operacao::RemoverSkill,
+                ("mcp", true) => persistence::extras::Operacao::InstalarMcp,
+                _ => persistence::extras::Operacao::RemoverMcp,
+            };
+            let mut codigo = 0;
+            for agente in agentes {
+                match persistence::extras::aplicar(
+                    &home, &config, agente, &binario, operacao, dry_run,
+                ) {
+                    Ok(linhas) => {
+                        for linha in linhas {
+                            println!("{agente}\t{linha}");
+                        }
+                    }
+                    Err(erro) => {
+                        eprintln!("arapua: {agente}: {erro}");
+                        codigo = 1;
+                    }
+                }
+            }
+            codigo
+        }
+        "help" | "--help" | "-h" => {
+            println!(
+                "uso: arapua agents {{skill|mcp}} [list|install|remove] [{}|todos] [--dry-run]",
+                AGENTES.join("|")
+            );
+            0
+        }
+        outro => {
+            eprintln!("arapua: subcomando de extras desconhecido: {outro}");
+            2
+        }
+    }
+}
+
 /// `arapua agents list|install|remove [agente|todos]`.
 pub fn cli(args: &[String]) -> i32 {
+    if matches!(args.first().map(String::as_str), Some("skill" | "mcp")) {
+        return cli_extras(args);
+    }
+
     let subcomando = args.first().map(String::as_str).unwrap_or("list");
 
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {

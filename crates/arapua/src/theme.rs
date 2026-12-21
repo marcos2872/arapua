@@ -115,6 +115,24 @@ pub const WORKSPACE_MIN_WIDTH: f32 = 360.0;
 
 /// Largura do cartão da command palette.
 pub const PALETTE_WIDTH: f32 = 560.0;
+/// Largura do overlay de atenção.
+pub const ATTENTION_WIDTH: f32 = 460.0;
+/// Altura da lista de atenção.
+pub const ATTENTION_LIST_HEIGHT: f32 = 280.0;
+/// Largura do overlay de revisão.
+pub const REVIEW_WIDTH: f32 = 760.0;
+/// Largura da coluna de arquivos da revisão.
+pub const REVIEW_LIST_WIDTH: f32 = 240.0;
+/// Altura do diff na revisão.
+pub const REVIEW_DIFF_HEIGHT: f32 = 360.0;
+/// Largura do overlay de broadcast.
+pub const BROADCAST_WIDTH: f32 = 480.0;
+
+/// Largura da barra flutuante de busca do terminal.
+pub const SEARCH_BAR_WIDTH: f32 = 320.0;
+
+/// Altura fixa da grade de temas do terminal nas Configurações (rola dentro).
+pub const SETTINGS_THEME_GRID_HEIGHT: f32 = 320.0;
 
 /// Quantos itens a palette mostra por vez (o bastante para filtrar; sem rolagem).
 pub const PALETTE_MAX_ITENS: usize = 9;

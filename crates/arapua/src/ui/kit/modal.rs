@@ -135,14 +135,20 @@ pub fn rodape(palette: &Palette, dica: Option<&str>, acoes: Vec<AnyElement>) -> 
         .flex()
         .justify_between()
         .items_center()
+        .gap(px(theme::SPACE_S))
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .whitespace_nowrap()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
                 .child(dica.unwrap_or_default().to_owned()),
         )
         .child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_S))

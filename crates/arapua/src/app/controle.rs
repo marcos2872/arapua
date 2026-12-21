@@ -3,9 +3,9 @@
 //! `specs/001-arapua/fase-5-plano.md` §4.3: a tradução `control::Acao` → `core_state::Event`
 //! mora aqui e em nenhum outro lugar. `crates/control` não conhece o domínio nem o GPUI.
 
-use super::{Dialog, Overlay, Root};
+use super::{Dialog, Overlay, Root, agenda, classify};
 use crate::ui::settings::Section;
-use core_state::{Axis, Direction, Event, Layout, PaneId, TabId, WorktreeId};
+use core_state::{Axis, Direction, Event, Layout, PaneId, RepoKind, TabId, WorktreeId};
 use gpui::Context;
 use std::{
     path::{Path, PathBuf},
@@ -181,6 +181,10 @@ impl Root {
                 );
                 None
             }
+            control::Acao::Difundir { texto, todos } => {
+                self.executar_broadcast_externo(&texto, todos, cx)?;
+                None
+            }
             control::Acao::EnviarTexto { aba, texto } => {
                 let aba = self.aba_existente(aba)?;
                 self.selecionar_dona(aba, cx);
@@ -267,6 +271,87 @@ impl Root {
             }
             control::Acao::AbrirConfiguracoes { secao } => {
                 self.abrir_configuracoes(secao.as_deref(), cx);
+                None
+            }
+            control::Acao::AbrirRepositorio { caminho } => {
+                if !caminho.is_dir() {
+                    return Err(format!("pasta não existe: {}", caminho.display()));
+                }
+                let kind = classify(&caminho);
+                self.dispatch(
+                    Event::OpenRepository {
+                        path: caminho,
+                        kind,
+                    },
+                    cx,
+                );
+                None
+            }
+            control::Acao::RemoverRepositorio { caminho } => {
+                let Some(repo) = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| repo.path == caminho)
+                    .map(|repo| repo.id)
+                else {
+                    return Err(format!("repositório desconhecido: {}", caminho.display()));
+                };
+                self.dispatch(Event::RemoveRepository(repo), cx);
+                None
+            }
+            control::Acao::Agendar {
+                worktree,
+                nome,
+                script,
+                prompt,
+                atraso_segundos,
+                apos_falha,
+            } => {
+                return self.agendar_externo(
+                    agenda::NovoAgendamento {
+                        worktree,
+                        nome,
+                        script,
+                        prompt,
+                        atraso_segundos,
+                        apos_falha,
+                    },
+                    cx,
+                );
+            }
+            control::Acao::CancelarAgendamento { id } => {
+                return self.cancelar_agendamento_externo(&id, cx);
+            }
+            control::Acao::CriarWorktree {
+                repositorio,
+                branch,
+                base,
+                prompt,
+            } => {
+                let repo = self
+                    .state
+                    .repositories
+                    .iter()
+                    .find(|repo| {
+                        repo.path == repositorio
+                            || repo.worktrees.iter().any(|wt| wt.path == repositorio)
+                    })
+                    .map(|repo| repo.id)
+                    .ok_or_else(|| {
+                        format!("repositório desconhecido: {}", repositorio.display())
+                    })?;
+                let branch = branch.trim().to_owned();
+                if branch.is_empty() {
+                    return Err("a branch precisa de um nome".to_owned());
+                }
+                let base = base.unwrap_or_else(|| "HEAD".to_owned());
+                let tarefa = prompt
+                    .map(|prompt| prompt.trim().to_owned())
+                    .filter(|prompt| !prompt.is_empty())
+                    .map(|prompt| (self.preset_de_agente_escolhido(), prompt))
+                    .and_then(|(agente, prompt)| agente.map(|agente| (agente, prompt)));
+                self.create_worktree_named(repo, branch, base, tarefa, cx);
                 None
             }
             control::Acao::PresencaDeAgente {
@@ -364,6 +449,21 @@ impl Root {
 
     fn consultar(&self, consulta: &control::Consulta) -> control::Resposta {
         match consulta {
+            control::Consulta::Repos => control::Resposta::Repos(
+                self.state
+                    .repositories
+                    .iter()
+                    .map(|repo| control::RepoInfo {
+                        id: control::deeplink::codificar_id(&repo.path),
+                        name: repo.name.clone(),
+                        kind: match repo.kind {
+                            RepoKind::Git => "git".to_owned(),
+                            RepoKind::Folder => "folder".to_owned(),
+                        },
+                        worktrees: repo.worktrees.len(),
+                    })
+                    .collect(),
+            ),
             control::Consulta::Worktrees => control::Resposta::Worktrees(
                 self.state
                     .repositories
@@ -434,6 +534,7 @@ impl Root {
                         .collect(),
                 )
             }
+            control::Consulta::Agenda => control::Resposta::Agenda(self.agenda_para_consulta()),
         }
     }
 
@@ -578,7 +679,7 @@ impl Root {
         cx.notify();
     }
 
-    fn ativar_janela(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ativar_janela(&mut self, cx: &mut Context<Self>) {
         let Some(janela) = self.window else {
             return;
         };
@@ -593,12 +694,7 @@ impl Root {
     fn abrir_configuracoes(&mut self, secao: Option<&str>, cx: &mut Context<Self>) {
         self.open_settings(cx);
 
-        let secao = match secao {
-            Some("shortcuts" | "atalhos") => Section::Atalhos,
-            Some("terminal") => Section::Terminal,
-            Some("developer" | "dev" | "codingAgents") => Section::Dev,
-            _ => Section::Geral,
-        };
+        let secao = secao.and_then(Section::do_nome).unwrap_or(Section::Geral);
 
         if let Some(Overlay::Settings { section, .. }) = &mut self.overlay {
             *section = secao;
@@ -670,6 +766,64 @@ fn texto_resumido(texto: &str) -> String {
 /// Descreve para o usuário o que um pedido externo vai fazer na PTY.
 fn resumo_da_acao(acao: &control::Acao) -> String {
     match acao {
+        control::Acao::Difundir { texto, todos } => format!(
+            "Um pedido externo quer digitar `{}` e pressionar Enter em todos os agentes vivos {}.",
+            texto_resumido(texto),
+            if *todos {
+                "da janela"
+            } else {
+                "da worktree ativa"
+            }
+        ),
+        control::Acao::Agendar {
+            worktree,
+            script,
+            prompt,
+            apos_falha,
+            atraso_segundos,
+            ..
+        } => {
+            let acao = script
+                .as_deref()
+                .map(|id| format!("rodar o script `{id}`"))
+                .or_else(|| {
+                    prompt
+                        .as_deref()
+                        .map(|texto| format!("enviar o prompt `{}`", texto_resumido(texto)))
+                })
+                .unwrap_or_else(|| "rodar uma ação".to_owned());
+            let quando = if *apos_falha {
+                "quando um script do projeto falhar".to_owned()
+            } else {
+                format!("daqui a {} s", atraso_segundos.unwrap_or_default())
+            };
+            format!(
+                "Um pedido externo quer {acao} na worktree {} ({quando}).",
+                worktree.display()
+            )
+        }
+        control::Acao::CancelarAgendamento { id } => {
+            format!("Um pedido externo quer cancelar o agendamento `{id}`.")
+        }
+        control::Acao::CriarWorktree {
+            repositorio,
+            branch,
+            prompt,
+            ..
+        } => {
+            let prompt = prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|texto| !texto.is_empty())
+                .map_or_else(String::new, |texto| {
+                    format!(" e digitar `{}` no agente", texto_resumido(texto))
+                });
+            format!(
+                "Um pedido externo quer criar a branch `{}` em {}{prompt}.",
+                texto_resumido(branch),
+                repositorio.display()
+            )
+        }
         control::Acao::EnviarTexto { texto, .. } => format!(
             "Um pedido externo quer digitar `{}` e pressionar Enter na aba focada.",
             texto_resumido(texto)

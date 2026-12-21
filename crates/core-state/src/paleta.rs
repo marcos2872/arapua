@@ -18,6 +18,10 @@ pub enum Categoria {
     Configuracao,
     /// Notificações.
     Notificacao,
+    /// Abrir um agente (presets detectados).
+    Agente,
+    /// Retomar uma conversa de agente indexada.
+    Conversa,
 }
 
 impl Categoria {
@@ -31,6 +35,8 @@ impl Categoria {
             Self::Script => "script",
             Self::Configuracao => "configuração",
             Self::Notificacao => "notificação",
+            Self::Agente => "agente",
+            Self::Conversa => "conversa",
         }
     }
 }

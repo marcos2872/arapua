@@ -15,6 +15,7 @@ mod assets;
 mod github;
 mod keymap;
 mod log;
+mod mcp;
 mod settings;
 mod theme;
 mod ui;
@@ -25,6 +26,11 @@ fn main() {
     // Instalador dos agentes: mexe em arquivo de terceiro, não fala com o socket nem abre janela.
     if args.first().map(String::as_str) == Some("agents") {
         std::process::exit(agente::cli(&args[1..]));
+    }
+
+    // Servidor MCP local por stdio: fino, fala pelo CLI/socket existente.
+    if args.first().map(String::as_str) == Some("mcp") {
+        std::process::exit(mcp::servir());
     }
 
     // Um binário só: subcomando ou URL é o CLI (não toca no GPUI); sem argumento, a janela.

@@ -332,7 +332,10 @@ inspetor de git; rodar um script e conferir `ARAPUA_WORKTREE_PATH`.
   não existem**; o destino é sempre o padrão.
 - **FR-017**: A criação DEVE usar `~/.arapua/repos/<repo>/<branch>`, com barras no nome da branch
   criando subpastas. **Não há precedência configurável de diretório base nem override por repo.**
-- **FR-018**: **Não existe** cópia de arquivos ignorados/não rastreados nem `arapuaignore`.
+- **FR-018**: A criação DEVE copiar do checkout principal apenas arquivos locais **ignorados pelo
+git** que casam com os padrões (`.env`, `.env.*`, `.envrc`, configs locais e linhas extras de
+`.arapua/arapuaignore`); arquivos não rastreados não ignorados nunca são copiados e o arquivo já
+existente no destino não é sobrescrito (`copyLocalFilesEnabled`, padrão ligado).
 - **FR-019**: O ciclo de vida cobre pin/unpin, arquivar/desarquivar (com data), deletar (com
   confirmação), reabrir a sessão e a conta do GitHub do projeto. **Não existem**: script bloqueante
   no arquivar/deletar, auto-delete por dias, ação em PR merged, renomear branch, título/cor por
@@ -412,10 +415,11 @@ reescrever as referências espalhadas pelo `specs/` (FR-038 e FR-039 não existe
 ### Persistência, ajustes e plataforma
 
 - **FR-044**: A configuração DEVE viver em `$XDG_CONFIG_HOME/arapua/` (`config.json`,
-  `routes.json`, `agents.json`, `github.json`, `palette.json`, `scripts.json`) e os scripts do
-  repositório em `<repo>/.arapua/scripts.json`; o estado de UI e os layouts ficam num único
-  `$XDG_STATE_HOME/arapua/state.json`. `repos.json`, `arapua.json` (config por repositório) e
-  `arapuaignore` **não existem** — a cópia de arquivos na criação de worktree também não.
+  `routes.json`, `agents.json`, `github.json`, `palette.json`, `agenda.json`, `conversas.json`,
+  `scripts.json`) e os scripts do repositório em `<repo>/.arapua/scripts.json` (e
+  `.arapua/arapuaignore` para os padrões locais); o estado de UI e os layouts ficam num único
+  `$XDG_STATE_HOME/arapua/state.json`. `repos.json` e `arapua.json` (config por repositório)
+  **não existem**.
 - **FR-045**: A decodificação DEVE ser tolerante campo a campo (campo inválido derruba o campo, não
   o arquivo) e artefatos irrecuperáveis DEVEM ser preservados ao lado (`*.corrupt`), nunca apagados.
 - **FR-046**: Todo I/O externo que pode travar DEVE ter timeout (`zmx` 5 s; `git` nos comandos

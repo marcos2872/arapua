@@ -406,3 +406,21 @@ funcional com acesso ao dispositivo (`/dev/dri`).
 estar instalada e só o `.so` de link faltar — o `cargo build` das outras crates passa e só o
 binário `arapua` quebra. Instale pelo helper acima; o `make deps` confere `xkbcommon-x11` no
 `pkg-config` desde 2026-12-07 e pega isso antes do build.
+
+## 6. Empacotamento Linux
+
+Os alvos de pacote reaproveitam `target/release/arapua`, o ícone de `branding/` e geram o
+`.desktop` com `Exec=arapua %u` (inclusive `x-scheme-handler/arapua`):
+
+```sh
+make package-deb       # dist/arapua_<versão>_<arch>.deb  (precisa de dpkg-deb)
+make package-rpm       # dist/arapua-<versão>-1.<arch>.rpm (precisa de rpmbuild)
+make package-appimage  # dist/arapua-<versão>-<arch>.AppImage (precisa de appimagetool)
+make package-flatpak   # dist/arapua-<versão>.flatpak (flatpak-builder + Sdk 24.08 + rust-stable)
+make packages          # todos os anteriores
+```
+
+A receita AUR está em `packaging/aur/PKGBUILD`; troque `sha256sums` pelo hash do tarball antes de
+enviar. O Flatpak exige o runtime `org.freedesktop.Sdk` 24.08 com a extensão `rust-stable`, e o
+manifest está em `packaging/flatpak/org.arapua.Arapua.yml`. O `zmx` continua sendo dependência de
+runtime opcional para sessões persistentes (instale pelo `make zmx` ou pelo pacote da distro).

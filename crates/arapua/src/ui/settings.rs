@@ -2,6 +2,7 @@
 //!
 //! Só desenha: o estado mora no `Settings` do `Root` e cada interação volta como [`SettingsAction`].
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -14,13 +15,14 @@ use crate::{
     log::{Entry, Filter, Level},
     settings::RETENCAO_OPCOES,
     settings::{
-        APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_MIN, TerminalTheme,
-        ThemePref,
+        AGENDA_ATRASOS, APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, FONT_SIZE_MAX, FONT_SIZE_MIN,
+        TerminalTheme, ThemePref, rotulo_atraso,
     },
     theme::{self, Palette},
     ui::{
         icon::{IconName, icon},
         kit::{
+            button::{Button as KitButton, Tamanho as TamanhoBotao, Variante as VarianteBotao},
             field::{Campo as CampoDoKit, field as kit_field},
             icon_button::icon_button_with_hint,
             segmented as kit_segmented, stepper as kit_stepper,
@@ -47,19 +49,22 @@ pub enum Section {
     Agentes,
     /// Scripts do repositório e globais.
     Scripts,
+    /// Agendamentos simples (horário ou após falha de script).
+    Agenda,
     /// Ferramentas de desenvolvimento: medição de quadro e registro de eventos.
     Dev,
 }
 
 impl Section {
     /// Todas as seções, na ordem da navegação.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Geral,
         Self::Atalhos,
         Self::Terminal,
         Self::Notificacoes,
         Self::Agentes,
         Self::Scripts,
+        Self::Agenda,
         Self::Dev,
     ];
 
@@ -73,7 +78,21 @@ impl Section {
             Self::Notificacoes => "notificações",
             Self::Agentes => "agentes",
             Self::Scripts => "scripts",
+            Self::Agenda => "agenda",
             Self::Dev => "dev",
+        }
+    }
+
+    /// Seção pelo nome do CLI/deeplink (rótulo ou alias histórico).
+    #[must_use]
+    pub fn do_nome(nome: &str) -> Option<Self> {
+        match nome.trim() {
+            "shortcuts" => Some(Self::Atalhos),
+            "developer" | "codingAgents" => Some(Self::Dev),
+            "notificacoes" => Some(Self::Notificacoes),
+            outro => Self::ALL
+                .into_iter()
+                .find(|section| section.label() == outro),
         }
     }
 }
@@ -97,6 +116,10 @@ pub enum SettingsAction {
     FocusPath,
     /// Começa a editar o comando do gerenciador de arquivos.
     FocusManager,
+    /// Começa a editar a família de fonte do terminal.
+    FocusFont,
+    /// Volta a fonte do terminal ao padrão do tema.
+    FontPadrao,
     /// Volta o gerenciador ao padrão do sistema (`xdg-open`).
     ManagerPadrao,
     /// Liga/desliga o fps na barra de status.
@@ -121,6 +144,18 @@ pub enum SettingsAction {
     AlternarChave(ChaveDeAgente),
     /// Troca o teto de retenção de notificações por worktree.
     Retencao(usize),
+    /// Liga/desliga a cópia de arquivos locais ignorados na worktree nova.
+    CopiarArquivosLocais(bool),
+    /// Agente padrão para abrir (`""` = automático).
+    AgentePadrao(String),
+    /// Arquiva worktrees sem atividade há N dias (`0` = desligado).
+    AutoArquivoDias(u32),
+    /// Arquiva worktree cuja branch já foi integrada.
+    AutoArquivoIntegrada(bool),
+    /// Pede confirmação para apagar arquivadas sem atividade há N dias.
+    AutoPruneDias(u32),
+    /// Liga/desliga o tray StatusNotifierItem.
+    Tray(bool),
     /// Cria o `scripts.json` de exemplo.
     CriarScriptsExemplo,
     /// Abre o gerenciador dos scripts globais.
@@ -129,6 +164,38 @@ pub enum SettingsAction {
     EditarScriptGlobal(String),
     /// Remove um script global.
     RemoverScriptGlobal(String),
+    /// Liga/desliga o chip de uso de tokens na barra de status.
+    MostrarUsoTokens(bool),
+    /// Instala a skill conhecida no agente.
+    InstalarSkill(&'static str),
+    /// Remove a skill conhecida do agente.
+    RemoverSkill(&'static str),
+    /// Instala o servidor MCP local no agente.
+    InstalarMcp(&'static str),
+    /// Remove o servidor MCP local do agente.
+    RemoverMcp(&'static str),
+    /// Escolhe se o agendamento roda script ou envia prompt.
+    AgendaTipoPrompt(bool),
+    /// Escolhe se o agendamento é por horário ou após falha de script.
+    AgendaGatilhoFalha(bool),
+    /// Atraso inicial do agendamento por horário, em segundos.
+    AgendaAtraso(u64),
+    /// Entra no campo do alvo/prompt do agendamento.
+    FocusAgenda,
+    /// Enfileira o agendamento descrito no formulário.
+    Agendar,
+    /// Cancela um agendamento da fila.
+    CancelarAgendamento(String),
+    /// Executa um agendamento da fila agora.
+    ExecutarAgendamento(String),
+    /// Abre/fecha o select de projeto da agenda.
+    AgendaAbrirSeletorProjeto,
+    /// Abre/fecha o select de worktree da agenda.
+    AgendaAbrirSeletorWorktree,
+    /// Escolhe um projeto no primeiro select da agenda.
+    AgendaSelecionarProjeto(PathBuf),
+    /// Escolhe a worktree/branch no segundo select da agenda.
+    AgendaAlvo(PathBuf),
 }
 
 /// Chaves booleanas de notificação/agente editáveis na tela.
@@ -144,6 +211,12 @@ pub enum ChaveDeAgente {
     Rico,
     /// Reabre o agente da aba com o comando que ele reportou.
     Retomada,
+    /// Notificação de desktop (freedesktop).
+    Sistema,
+    /// Som junto da notificação.
+    Som,
+    /// Silencia notificações e som.
+    NaoPerturbe,
 }
 
 /// Uma linha da seção `scripts`, com o texto já resolvido.
@@ -176,6 +249,55 @@ pub struct AgentRow {
     pub instalado: bool,
     /// O agente existe nesta máquina (`PATH` ou pasta de config).
     pub presente: bool,
+    /// A skill `arapua` está instalada.
+    pub skill_instalada: bool,
+    /// O servidor MCP `arapua` está instalado.
+    pub mcp_instalado: bool,
+}
+
+/// Projeto na primeira etapa do seletor da agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgendaProjetoRow {
+    /// Raiz do repositório/projeto.
+    pub caminho: PathBuf,
+    /// Nome exibido.
+    pub nome: String,
+    /// Quantidade de worktrees (inclui a principal).
+    pub worktrees: usize,
+    /// É o projeto da worktree escolhida atualmente.
+    pub selecionado: bool,
+}
+
+/// Opção do seletor de projeto/worktree da agenda.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgendaAlvoRow {
+    /// Caminho da worktree (alvo da ação).
+    pub caminho: PathBuf,
+    /// Nome do projeto/repositório.
+    pub projeto: String,
+    /// Nome da worktree.
+    pub worktree: String,
+    /// Branch em checkout, quando existe.
+    pub branch: Option<String>,
+    /// É a worktree principal (branch padrão).
+    pub principal: bool,
+    /// Worktree arquivada.
+    pub arquivada: bool,
+    /// É a escolhida no formulário.
+    pub selecionado: bool,
+}
+
+/// Linha da fila de agendamentos, já formatada pelo app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgendamentoRow {
+    /// Id do agendamento.
+    pub id: String,
+    /// Título curto.
+    pub titulo: String,
+    /// Ação e worktree.
+    pub detalhe: String,
+    /// Quando dispara.
+    pub quando: String,
 }
 
 /// Estado da tela, pronto para desenhar.
@@ -199,6 +321,10 @@ pub struct SettingsProps<'a> {
     pub file_manager: &'a str,
     /// O campo do gerenciador está em edição.
     pub editing_manager: bool,
+    /// Família de fonte do terminal digitada.
+    pub font_family: &'a str,
+    /// O campo da fonte está em edição.
+    pub editing_font: bool,
     /// Fase da pisca do cursor (o do terminal).
     pub cursor: bool,
     /// Posição do cursor no campo em edição (byte).
@@ -217,6 +343,46 @@ pub struct SettingsProps<'a> {
     pub capturing: Option<Shortcut>,
     /// Agentes e o estado de cada integração.
     pub agentes: &'a [AgentRow],
+    /// Presets de agente detectados no PATH/home.
+    pub presets_agente: &'a [&'static str],
+    /// Agente padrão configurado (`None` = automático).
+    pub default_agent: Option<&'a str>,
+    /// Dias para auto-arquivar (`0` = desligado).
+    pub auto_archive_days: u32,
+    /// Auto-arquivar branch integrada.
+    pub auto_archive_merged: bool,
+    /// Dias para pedir confirmação de apagar arquivadas (`0` = desligado).
+    pub auto_prune_days: u32,
+    /// Tray ligado.
+    pub tray_enabled: bool,
+    /// Chip de uso de tokens/contexto na barra de status.
+    pub show_token_usage: bool,
+    /// Projetos disponíveis na primeira etapa do seletor da agenda.
+    pub agenda_projetos: &'a [AgendaProjetoRow],
+    /// Worktrees do projeto aberto na segunda etapa do seletor.
+    pub agenda_alvos: &'a [AgendaAlvoRow],
+    /// Rótulo do primeiro select (projeto).
+    pub agenda_projeto_rotulo: String,
+    /// Rótulo do segundo select (worktree/branch).
+    pub agenda_worktree_rotulo: String,
+    /// O segundo select aceita escolha (projeto tem mais de uma worktree).
+    pub agenda_worktree_habilitado: bool,
+    /// Lista de projetos aberta no primeiro select.
+    pub agenda_projeto_aberto: bool,
+    /// Lista de worktrees aberta no segundo select.
+    pub agenda_worktree_aberto: bool,
+    /// Fila de agendamentos pendente.
+    pub agendamentos: &'a [AgendamentoRow],
+    /// O agendamento escolhido é prompt (senão script).
+    pub agenda_tipo_prompt: bool,
+    /// O agendamento dispara após falha de script (senão por horário).
+    pub agenda_gatilho_falha: bool,
+    /// Atraso escolhido para o agendamento por horário.
+    pub agenda_atraso: u64,
+    /// Campo do alvo/prompt do agendamento.
+    pub agenda_draft: &'a str,
+    /// Campo do agendamento em edição.
+    pub agenda_editando: bool,
     /// Marca/ponto de agente (`03` §5.3).
     pub agent_presence_badges: bool,
     /// Coleta notificação in-app (`03` §6.2).
@@ -229,6 +395,14 @@ pub struct SettingsProps<'a> {
     pub resume_sessions: bool,
     /// Teto de notificações por worktree (`0` = ilimitado).
     pub notification_retention: usize,
+    /// Notificação de desktop ligada.
+    pub system_notifications: bool,
+    /// Som junto da notificação.
+    pub notification_sound: bool,
+    /// Não perturbe.
+    pub do_not_disturb: bool,
+    /// Copia arquivos locais ignorados para worktree nova.
+    pub copy_local_files: bool,
     /// Scripts efetivos da worktree ativa.
     pub scripts: &'a [ScriptRow],
     /// Caminho do `scripts.json` global.
@@ -345,6 +519,119 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 Some("escuro, claro ou seguindo o sistema".into()),
             ));
 
+            let mut locais = segmented("copiar-locais");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                locais = locais.child(choice(
+                    palette,
+                    format!("copiar-locais-{texto}"),
+                    texto,
+                    props.copy_local_files == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::CopiarArquivosLocais(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "copiar-locais",
+                "copiar arquivos locais",
+                locais.into_any_element(),
+                Some("leva .env, .envrc e configs ignoradas para a worktree nova".into()),
+            ));
+
+            let mut auto_arquivo = segmented("auto-arquivo-dias");
+            for dias in crate::settings::AUTO_ARQUIVO_OPCOES {
+                let on_action = on_action.clone();
+                auto_arquivo = auto_arquivo.child(choice(
+                    palette,
+                    format!("auto-arquivo-{dias}"),
+                    if dias == 0 {
+                        "desligado".to_owned()
+                    } else {
+                        format!("{dias} dias")
+                    },
+                    props.auto_archive_days == dias,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AutoArquivoDias(dias), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "auto-arquivo-dias",
+                "arquivar worktrees inativas",
+                auto_arquivo.into_any_element(),
+                Some("arquiva após N dias sem commit; o layout e as abas são preservados".into()),
+            ));
+
+            let mut auto_integrada = segmented("auto-arquivo-integrada");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                auto_integrada = auto_integrada.child(choice(
+                    palette,
+                    format!("auto-integrada-{texto}"),
+                    texto,
+                    props.auto_archive_merged == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AutoArquivoIntegrada(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "auto-arquivo-integrada",
+                "arquivar branch integrada",
+                auto_integrada.into_any_element(),
+                Some("arquiva quando a branch já é ancestral da branch padrão".into()),
+            ));
+
+            let mut auto_prune = segmented("auto-prune-dias");
+            for dias in crate::settings::AUTO_PRUNE_OPCOES {
+                let on_action = on_action.clone();
+                auto_prune = auto_prune.child(choice(
+                    palette,
+                    format!("auto-prune-{dias}"),
+                    if dias == 0 {
+                        "desligado".to_owned()
+                    } else {
+                        format!("{dias} dias")
+                    },
+                    props.auto_prune_days == dias,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AutoPruneDias(dias), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "auto-prune-dias",
+                "sugerir apagar arquivadas",
+                auto_prune.into_any_element(),
+                Some("pede confirmação para apagar worktrees arquivadas sem atividade; nunca apaga sozinho".into()),
+            ));
+
+            let mut tray = segmented("tray");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                tray = tray.child(choice(
+                    palette,
+                    format!("tray-{texto}"),
+                    texto,
+                    props.tray_enabled == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::Tray(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "tray",
+                "ícone na bandeja",
+                tray.into_any_element(),
+                Some("StatusNotifierItem opcional; some sem erro quando não há bandeja".into()),
+            ));
+
             let minus = {
                 let on_action = on_action.clone();
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -457,11 +744,17 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     "tema-terminal",
                     "tema do terminal",
                     {
-                        let mut lista = div().flex().flex_col().gap_1();
+                        let mut grade = div()
+                            .id(ElementId::Name("settings-temas-grade".into()))
+                            .flex_none()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_2()
+                            .w_full();
                         for tema in TerminalTheme::ALL {
                             let selected = props.terminal_theme == tema;
                             let on_action = on_action.clone();
-                            lista = lista.child(palette_preview(
+                            grade = grade.child(palette_preview(
                                 palette,
                                 tema,
                                 selected,
@@ -470,7 +763,15 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                                 },
                             ));
                         }
-                        lista.into_any_element()
+                        div()
+                            .id(ElementId::Name("settings-temas-lista".into()))
+                            .flex()
+                            .flex_col()
+                            .h(px(theme::SETTINGS_THEME_GRID_HEIGHT))
+                            .w_full()
+                            .overflow_y_scroll()
+                            .child(grade)
+                            .into_any_element()
                     },
                     Some(
                         "vale para o que já está na tela e para o que for desenhado depois".into(),
@@ -505,6 +806,51 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 )
                 .into_any_element(),
                 Some("vale para o terminal e para o Ctrl+= / Ctrl+-".into()),
+            ));
+
+            let font_focus = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FocusFont, window, cx)
+                }
+            };
+            let font_padrao = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FontPadrao, window, cx)
+                }
+            };
+            column = column.child(row(
+                palette,
+                "fonte-familia",
+                "família da fonte",
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(field(
+                        palette,
+                        "settings-font-family",
+                        campo_de_texto(
+                            props.font_family,
+                            "padrão (JetBrainsMono Nerd Font)",
+                            palette,
+                            props.editing_font,
+                            props.cursor,
+                            props.caret,
+                        ),
+                        font_focus,
+                    ))
+                    .child(choice(
+                        palette,
+                        "fonte-familia-padrao",
+                        "padrão",
+                        props.font_family.is_empty(),
+                        font_padrao,
+                    ))
+                    .into_any_element(),
+                Some("família instalada no sistema; Enter confirma, Esc sai".into()),
             ));
 
             let focus = {
@@ -627,6 +973,24 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     "notificação rica do agente",
                     props.rich_agent_notifications,
                     "título e corpo vindos do hook, não do OSC 9",
+                ),
+                (
+                    ChaveDeAgente::Sistema,
+                    "notificação do sistema",
+                    props.system_notifications,
+                    "envia para a central de notificações do desktop",
+                ),
+                (
+                    ChaveDeAgente::Som,
+                    "som da notificação",
+                    props.notification_sound,
+                    "toca o som do sistema quando um agente avisa",
+                ),
+                (
+                    ChaveDeAgente::NaoPerturbe,
+                    "não perturbe",
+                    props.do_not_disturb,
+                    "silencia notificação do sistema e som",
                 ),
             ] {
                 let mut segment = segmented(format!("chave-{}", rotulo));
@@ -826,6 +1190,40 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 }
             };
 
+            let mut padrao = segmented("agente-padrao");
+            padrao = padrao.child(choice(
+                palette,
+                "agente-padrao-automatico",
+                "automático",
+                props.default_agent.is_none(),
+                {
+                    let on_action = on_action.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgentePadrao(String::new()), window, cx)
+                    }
+                },
+            ));
+            for agente in props.presets_agente {
+                let on_action = on_action.clone();
+                let nome = (*agente).to_owned();
+                padrao = padrao.child(choice(
+                    palette,
+                    format!("agente-padrao-{agente}"),
+                    *agente,
+                    props.default_agent == Some(*agente),
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgentePadrao(nome.clone()), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "agente-padrao",
+                "agente padrão",
+                padrao.into_any_element(),
+                Some("usado ao abrir agente com prompt e como primeiro item da paleta".into()),
+            ));
+
             // Ciclo de vida do agente, não notificação: a retomada reabre a conversa depois de
             // reiniciar a máquina (`03` §5.2).
             let retomada = {
@@ -858,6 +1256,30 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                 retomada,
                 Some(
                     "reabre o agente da aba no comando que ele reportou, depois de reiniciar"
+                        .into(),
+                ),
+            ));
+
+            let mut uso = segmented("mostrar-uso-tokens");
+            for (valor, texto) in [(true, "ligado"), (false, "desligado")] {
+                let on_action = on_action.clone();
+                uso = uso.child(choice(
+                    palette,
+                    format!("uso-tokens-{texto}"),
+                    texto,
+                    props.show_token_usage == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::MostrarUsoTokens(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "mostrar-uso-tokens",
+                "uso de tokens na barra",
+                uso.into_any_element(),
+                Some(
+                    "lê só os arquivos locais do agente (Pi, Claude, Codex, OpenCode); desligado por padrão"
                         .into(),
                 ),
             ));
@@ -989,14 +1411,512 @@ fn content(palette: &Palette, props: &SettingsProps<'_>, on_action: &Action) -> 
                     agente.estado,
                     agente.presente,
                     estado.into_any_element(),
-                    local,
+                    local.clone(),
                 ));
+
+                // Skill e MCP conhecidos (`arapua`), idempotentes e por agente.
+                let skill = if agente.skill_instalada {
+                    let acao = {
+                        let on_action = on_action.clone();
+                        let nome = agente.nome;
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::RemoverSkill(nome), window, cx)
+                        }
+                    };
+                    choice(
+                        palette,
+                        format!("agente-skill-{}", agente.nome),
+                        "remover skill",
+                        false,
+                        acao,
+                    )
+                } else if agente.presente {
+                    let acao = {
+                        let on_action = on_action.clone();
+                        let nome = agente.nome;
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::InstalarSkill(nome), window, cx)
+                        }
+                    };
+                    choice(
+                        palette,
+                        format!("agente-skill-{}", agente.nome),
+                        "instalar skill",
+                        false,
+                        acao,
+                    )
+                } else {
+                    choice_disabled(
+                        palette,
+                        format!("agente-skill-{}", agente.nome),
+                        "instalar skill",
+                    )
+                };
+                let mcp = if agente.mcp_instalado {
+                    let acao = {
+                        let on_action = on_action.clone();
+                        let nome = agente.nome;
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::RemoverMcp(nome), window, cx)
+                        }
+                    };
+                    choice(
+                        palette,
+                        format!("agente-mcp-{}", agente.nome),
+                        "remover MCP",
+                        false,
+                        acao,
+                    )
+                } else if agente.presente {
+                    let acao = {
+                        let on_action = on_action.clone();
+                        let nome = agente.nome;
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::InstalarMcp(nome), window, cx)
+                        }
+                    };
+                    choice(
+                        palette,
+                        format!("agente-mcp-{}", agente.nome),
+                        "instalar MCP",
+                        false,
+                        acao,
+                    )
+                } else {
+                    choice_disabled(
+                        palette,
+                        format!("agente-mcp-{}", agente.nome),
+                        "instalar MCP",
+                    )
+                };
+
+                let bloco = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(rgb(palette.border))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("skill arapua"),
+                            )
+                            .child(skill)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("· mcp arapua"),
+                            )
+                            .child(mcp),
+                    );
+
+                column = column.child(bloco);
             }
 
             column =
                 column.child(div().text_xs().text_color(rgb(palette.text_muted)).child(
                     "o hook escreve no tty do agente; depois de instalar ou atualizar, reinicie o agente",
                 ));
+        }
+        Section::Agenda => {
+            column = column.child(section_title(palette, Section::Agenda));
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child("fila simples por worktree; um disparo só, cancelável antes de rodar"),
+            );
+
+            let mut seletor = div().flex().flex_row().items_start().gap_2().w_full();
+
+            // Select 1: projeto.
+            let mut coluna_projeto = div().flex().flex_col().gap_1().flex_1().min_w(px(0.0));
+            let rotulo_projeto = format!(
+                "{} {}",
+                props.agenda_projeto_rotulo,
+                if props.agenda_projeto_aberto {
+                    "▴"
+                } else {
+                    "▾"
+                }
+            );
+            let abrir_projeto = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::AgendaAbrirSeletorProjeto, window, cx)
+                }
+            };
+            coluna_projeto = coluna_projeto.child(
+                KitButton::new(
+                    palette,
+                    "settings-agenda-projeto",
+                    rotulo_projeto,
+                    VarianteBotao::Quiet,
+                )
+                .size(TamanhoBotao::Md)
+                .leading(IconName::Worktree)
+                .on_click(abrir_projeto)
+                .render()
+                .w_full(),
+            );
+            if props.agenda_projeto_aberto {
+                let mut lista = div()
+                    .id(ElementId::Name("settings-agenda-projetos".into()))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .h(px(150.0))
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p(px(theme::SPACE_XS))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(rgb(palette.border));
+                if props.agenda_projetos.is_empty() {
+                    lista = lista.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child("nenhum projeto aberto"),
+                    );
+                }
+                for (indice, projeto) in props.agenda_projetos.iter().enumerate() {
+                    let detalhe = if projeto.worktrees <= 1 {
+                        "branch padrão".to_owned()
+                    } else {
+                        format!("{} worktrees", projeto.worktrees)
+                    };
+                    let caminho = projeto.caminho.clone();
+                    let on_action = on_action.clone();
+                    lista = lista.child(choice(
+                        palette,
+                        format!("agenda-projeto-{indice}"),
+                        format!("{} · {detalhe}", projeto.nome),
+                        projeto.selecionado,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(
+                                SettingsAction::AgendaSelecionarProjeto(caminho.clone()),
+                                window,
+                                cx,
+                            )
+                        },
+                    ));
+                }
+                coluna_projeto = coluna_projeto.child(lista);
+            }
+            seletor = seletor.child(coluna_projeto);
+
+            // Select 2: worktree/branch do projeto escolhido (travado com a branch padrão só).
+            let mut coluna_worktree = div().flex().flex_col().gap_1().flex_1().min_w(px(0.0));
+            let rotulo_worktree = format!(
+                "{} {}",
+                props.agenda_worktree_rotulo,
+                if props.agenda_worktree_habilitado {
+                    if props.agenda_worktree_aberto {
+                        "▴"
+                    } else {
+                        "▾"
+                    }
+                } else {
+                    "· travado"
+                }
+            );
+            let abrir_worktree = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::AgendaAbrirSeletorWorktree, window, cx)
+                }
+            };
+            coluna_worktree = coluna_worktree.child(
+                KitButton::new(
+                    palette,
+                    "settings-agenda-worktree",
+                    rotulo_worktree,
+                    VarianteBotao::Quiet,
+                )
+                .size(TamanhoBotao::Md)
+                .disabled(!props.agenda_worktree_habilitado)
+                .on_click(abrir_worktree)
+                .render()
+                .w_full(),
+            );
+            if props.agenda_worktree_aberto && props.agenda_worktree_habilitado {
+                let mut lista = div()
+                    .id(ElementId::Name("settings-agenda-alvos".into()))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .h(px(150.0))
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p(px(theme::SPACE_XS))
+                    .rounded(px(theme::RADIUS_SM))
+                    .border_1()
+                    .border_color(rgb(palette.border));
+                if props.agenda_alvos.is_empty() {
+                    lista = lista.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_muted))
+                            .child("nenhuma worktree"),
+                    );
+                }
+                for (indice, alvo) in props.agenda_alvos.iter().enumerate() {
+                    let mut rotulo = if alvo.principal {
+                        let branch = alvo
+                            .branch
+                            .as_deref()
+                            .map(|branch| format!(" · {branch}"))
+                            .unwrap_or_default();
+                        format!("branch padrão{branch}")
+                    } else {
+                        let branch = alvo
+                            .branch
+                            .as_deref()
+                            .map(|branch| format!(" · {branch}"))
+                            .unwrap_or_default();
+                        format!("{}{branch}", alvo.worktree)
+                    };
+                    if alvo.arquivada {
+                        rotulo.push_str(" · arquivada");
+                    }
+                    let caminho = alvo.caminho.clone();
+                    let on_action = on_action.clone();
+                    lista = lista.child(choice(
+                        palette,
+                        format!("agenda-worktree-{indice}"),
+                        rotulo,
+                        alvo.selecionado,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::AgendaAlvo(caminho.clone()), window, cx)
+                        },
+                    ));
+                }
+                coluna_worktree = coluna_worktree.child(lista);
+            }
+            seletor = seletor.child(coluna_worktree);
+
+            column = column.child(row(
+                palette,
+                "agenda-worktree",
+                "projeto / worktree",
+                seletor.into_any_element(),
+                Some(
+                    "primeiro o projeto, depois a worktree/branch; projeto só com a principal fica travado na branch padrão"
+                        .into(),
+                ),
+            ));
+
+            if props.agendamentos.is_empty() {
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child("nenhum agendamento pendente"),
+                );
+            }
+            for agendamento in props.agendamentos {
+                let executar = {
+                    let on_action = on_action.clone();
+                    let id = agendamento.id.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::ExecutarAgendamento(id.clone()), window, cx)
+                    }
+                };
+                let cancelar = {
+                    let on_action = on_action.clone();
+                    let id = agendamento.id.clone();
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::CancelarAgendamento(id.clone()), window, cx)
+                    }
+                };
+                column = column.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(rgb(palette.border))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .truncate()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(palette.text))
+                                        .child(agendamento.titulo.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(format!(
+                                            "{} · {} · {}",
+                                            agendamento.detalhe, agendamento.quando, agendamento.id
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(choice(
+                                    palette,
+                                    format!("agenda-executar-{}", agendamento.id),
+                                    "executar agora",
+                                    false,
+                                    executar,
+                                ))
+                                .child(choice(
+                                    palette,
+                                    format!("agenda-cancelar-{}", agendamento.id),
+                                    "cancelar",
+                                    false,
+                                    cancelar,
+                                )),
+                        ),
+                );
+            }
+
+            let mut tipo = segmented("agenda-tipo");
+            for (valor, texto) in [(false, "script"), (true, "prompt")] {
+                let on_action = on_action.clone();
+                tipo = tipo.child(choice(
+                    palette,
+                    format!("agenda-tipo-{texto}"),
+                    texto,
+                    props.agenda_tipo_prompt == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgendaTipoPrompt(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "agenda-tipo",
+                "ação",
+                tipo.into_any_element(),
+                Some("script roda o comando da worktree; prompt abre um agente novo nela".into()),
+            ));
+
+            let mut gatilho = segmented("agenda-gatilho");
+            for (valor, texto) in [(false, "horário"), (true, "após falha de script")] {
+                let on_action = on_action.clone();
+                gatilho = gatilho.child(choice(
+                    palette,
+                    format!("agenda-gatilho-{texto}"),
+                    texto,
+                    props.agenda_gatilho_falha == valor,
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on_action(SettingsAction::AgendaGatilhoFalha(valor), window, cx)
+                    },
+                ));
+            }
+            column = column.child(row(
+                palette,
+                "agenda-gatilho",
+                "gatilho",
+                gatilho.into_any_element(),
+                Some(
+                    "o gatilho de falha dispara quando um script do mesmo projeto sai com erro"
+                        .into(),
+                ),
+            ));
+
+            if !props.agenda_gatilho_falha {
+                let mut atraso = segmented("agenda-atraso");
+                for segundos in AGENDA_ATRASOS {
+                    let on_action = on_action.clone();
+                    atraso = atraso.child(choice(
+                        palette,
+                        format!("agenda-atraso-{segundos}"),
+                        rotulo_atraso(segundos),
+                        props.agenda_atraso == segundos,
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::AgendaAtraso(segundos), window, cx)
+                        },
+                    ));
+                }
+                column = column.child(row(
+                    palette,
+                    "agenda-atraso",
+                    "daqui a",
+                    atraso.into_any_element(),
+                    Some("contado a partir de agora; a fila sobrevive ao fechar o app".into()),
+                ));
+            }
+
+            let foco = {
+                let on_action = on_action.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on_action(SettingsAction::FocusAgenda, window, cx)
+                }
+            };
+            let placeholder = if props.agenda_tipo_prompt {
+                "prompt enviado ao agente"
+            } else {
+                "id do script (ex.: test)"
+            };
+            column = column.child(row(
+                palette,
+                "agenda-alvo",
+                if props.agenda_tipo_prompt {
+                    "prompt"
+                } else {
+                    "script"
+                },
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(field(
+                        palette,
+                        "settings-agenda",
+                        campo_de_texto(
+                            props.agenda_draft,
+                            placeholder,
+                            palette,
+                            props.agenda_editando,
+                            props.cursor,
+                            props.caret,
+                        ),
+                        foco,
+                    ))
+                    .child(choice(palette, "agenda-adicionar", "agendar", false, {
+                        let on_action = on_action.clone();
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                            on_action(SettingsAction::Agendar, window, cx)
+                        }
+                    }))
+                    .into_any_element(),
+                Some("usa a worktree selecionada; Enter no campo também agenda".into()),
+            ));
         }
         Section::Dev => {
             column = column.child(section_title(palette, Section::Dev));
@@ -1235,7 +2155,9 @@ fn nav(palette: &Palette, section: Section, on_action: &Action) -> impl IntoElem
 fn grupo_da_secao(section: Section) -> &'static str {
     match section {
         Section::Geral | Section::Atalhos | Section::Terminal => "Preferências",
-        Section::Notificacoes | Section::Agentes | Section::Scripts => "Automação",
+        Section::Notificacoes | Section::Agentes | Section::Scripts | Section::Agenda => {
+            "Automação"
+        }
         Section::Dev => "Desenvolvimento",
     }
 }
@@ -1243,6 +2165,7 @@ fn grupo_da_secao(section: Section) -> &'static str {
 /// Título da seção aberta.
 fn section_title(palette: &Palette, section: Section) -> impl IntoElement {
     div()
+        .flex_none()
         .flex()
         .flex_col()
         .gap_2()
@@ -1286,6 +2209,7 @@ fn row(
 
     div()
         .id(ElementId::Name(format!("settings-row-{key}").into()))
+        .flex_none()
         .flex()
         .flex_row()
         .items_start()
@@ -1315,11 +2239,18 @@ fn palette_preview(
     let palette = *palette;
     let cores = tema.colors();
 
-    let mut amostras = div().flex().flex_row().items_center().gap_2();
+    let mut amostras = div().flex().flex_row().items_center().gap_1().w_full();
     for (indice, cor) in cores.iter().enumerate() {
         // Chips das 8 cores normais e das 8 vivas, na ordem ANSI.
         let _ = indice;
-        amostras = amostras.child(div().w(px(14.0)).h(px(10.0)).rounded(px(2.0)).bg(rgb(*cor)));
+        amostras = amostras.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(10.0))
+                .rounded(px(2.0))
+                .bg(rgb(*cor)),
+        );
     }
 
     let texto = |cor: u32, trecho: &'static str| {
@@ -1332,12 +2263,14 @@ fn palette_preview(
 
     div()
         .id(ElementId::Name(format!("paleta-{}", tema.name()).into()))
-        .occlude()
+        .block_mouse_except_scroll()
+        .flex_none()
         .flex()
         .flex_col()
         .gap_1()
         .p_2()
-        .w(px(380.0))
+        .w_full()
+        .min_w(px(0.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(rgb(palette.terminal_bg))
         .border_1()
@@ -1546,9 +2479,25 @@ mod tests {
                 "notificações",
                 "agentes",
                 "scripts",
+                "agenda",
                 "dev"
             ]
         );
         assert_eq!(Section::default(), Section::Geral);
+    }
+
+    #[test]
+    fn secao_pelo_nome_aceita_rotulo_e_aliases() {
+        for section in Section::ALL {
+            assert_eq!(Section::do_nome(section.label()), Some(section));
+        }
+        assert_eq!(Section::do_nome("shortcuts"), Some(Section::Atalhos));
+        assert_eq!(Section::do_nome("developer"), Some(Section::Dev));
+        assert_eq!(Section::do_nome("codingAgents"), Some(Section::Dev));
+        assert_eq!(
+            Section::do_nome("notificacoes"),
+            Some(Section::Notificacoes)
+        );
+        assert_eq!(Section::do_nome("qualquer"), None);
     }
 }

@@ -58,5 +58,33 @@ actions!(
         InspectorNotifications,
         /// Abre o inspetor de git (Ctrl+Alt+G).
         InspectorGit,
+        /// Maximiza/restaura o painel focado (Ctrl+Alt+Z).
+        TogglePaneZoom,
+        /// Modo foco: esconde sidebar, abas e barra de status (Ctrl+Alt+F).
+        ToggleFocusMode,
+        /// Fila de atenção: agentes/superfícies esperando você (Ctrl+Alt+A).
+        Attention,
+        /// Revisão da worktree ativa: diff, stage e commit (Ctrl+Alt+E).
+        Review,
+        /// Busca no terminal focado (Ctrl+Alt+S).
+        Search,
+        /// Salto para a worktree visível na posição 1 (Ctrl+Alt+1).
+        Worktree1,
+        /// Salto para a worktree visível na posição 2 (Ctrl+Alt+2).
+        Worktree2,
+        /// Salto para a worktree visível na posição 3 (Ctrl+Alt+3).
+        Worktree3,
+        /// Salto para a worktree visível na posição 4 (Ctrl+Alt+4).
+        Worktree4,
+        /// Salto para a worktree visível na posição 5 (Ctrl+Alt+5).
+        Worktree5,
+        /// Salto para a worktree visível na posição 6 (Ctrl+Alt+6).
+        Worktree6,
+        /// Salto para a worktree visível na posição 7 (Ctrl+Alt+7).
+        Worktree7,
+        /// Salto para a worktree visível na posição 8 (Ctrl+Alt+8).
+        Worktree8,
+        /// Salto para a worktree visível na posição 9 (Ctrl+Alt+9).
+        Worktree9,
     ]
 );

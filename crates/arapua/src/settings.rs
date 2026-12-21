@@ -101,6 +101,29 @@ pub const APP_FONT_SIZE_MAX: f32 = 20.0;
 pub const APP_FONT_SIZE_DEFAULT: f32 = 16.0;
 /// Retenção de notificações por worktree aceita em `notificationRetentionLimit` (`0` = ilimitado).
 pub const RETENCAO_OPCOES: [usize; 5] = [100, 200, 500, 1000, 0];
+/// Dias sem atividade oferecidos para arquivamento automático (`0` = desligado).
+pub const AUTO_ARQUIVO_OPCOES: [u32; 5] = [0, 7, 14, 30, 60];
+/// Dias sem atividade oferecidos para pedir confirmação de apagar arquivadas (`0` = desligado).
+pub const AUTO_PRUNE_OPCOES: [u32; 4] = [0, 30, 60, 90];
+/// Atrasos oferecidos para agendamentos simples, em segundos.
+pub const AGENDA_ATRASOS: [u64; 6] = [60, 300, 1800, 3600, 14400, 86_400];
+
+/// Rótulo curto de um atraso de agendamento.
+#[must_use]
+pub fn rotulo_atraso(segundos: u64) -> String {
+    match segundos {
+        60 => "1 min".to_owned(),
+        300 => "5 min".to_owned(),
+        1800 => "30 min".to_owned(),
+        3600 => "1 h".to_owned(),
+        14_400 => "4 h".to_owned(),
+        86_400 => "1 dia".to_owned(),
+        outro if outro % 86_400 == 0 => format!("{} dias", outro / 86_400),
+        outro if outro % 3600 == 0 => format!("{} h", outro / 3600),
+        outro if outro % 60 == 0 => format!("{} min", outro / 60),
+        outro => format!("{outro} s"),
+    }
+}
 
 /// Preferências do app.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +132,8 @@ pub struct Settings {
     pub theme: ThemePref,
     /// Paleta de 16 cores do terminal.
     pub terminal_theme: TerminalTheme,
+    /// Família de fonte do terminal; `None` usa a padrão do tema.
+    pub terminal_font: Option<String>,
     /// Tamanho da fonte do terminal, em pixels.
     pub font_size: f32,
     /// Tamanho da fonte da interface (barra, sidebar, tela de configurações).
@@ -139,6 +164,26 @@ pub struct Settings {
     pub rich_agent_notifications: bool,
     /// Teto de notificações por worktree; `0` é ilimitado.
     pub notification_retention: usize,
+    /// Manda notificação de desktop (freedesktop) quando um agente/terminal avisa.
+    pub system_notifications: bool,
+    /// Toca o som do sistema junto da notificação.
+    pub notification_sound: bool,
+    /// Silencia notificações de sistema e som ("não perturbe").
+    pub do_not_disturb: bool,
+    /// Copia `.env`/arquivos ignorados do checkout principal para worktree nova.
+    pub copy_local_files: bool,
+    /// Agente escolhido para o item "abrir agente" (`None` = o primeiro instalado).
+    pub default_agent: Option<String>,
+    /// Arquiva worktrees sem atividade há N dias (`0` = desligado).
+    pub auto_archive_days: u32,
+    /// Arquiva worktree cuja branch já foi integrada na padrão.
+    pub auto_archive_merged: bool,
+    /// Pede confirmação para apagar worktrees arquivadas e sem atividade há N dias (`0` = desligado).
+    pub auto_prune_days: u32,
+    /// Tray StatusNotifierItem (desligado por padrão).
+    pub tray_enabled: bool,
+    /// Mostra o chip de uso de tokens/contexto na barra de status (desligado por padrão).
+    pub show_token_usage: bool,
     /// Chord escolhido para cada atalho do app.
     pub shortcuts: Shortcuts,
 }
@@ -148,6 +193,7 @@ impl Default for Settings {
         Self {
             theme: ThemePref::default(),
             terminal_theme: TerminalTheme::default(),
+            terminal_font: None,
             font_size: theme::TERMINAL_FONT_SIZE,
             app_font_size: APP_FONT_SIZE_DEFAULT,
             sidebar_width: theme::SIDEBAR_WIDTH,
@@ -163,6 +209,16 @@ impl Default for Settings {
             mute_notifications_for_active_surface: true,
             rich_agent_notifications: true,
             notification_retention: 200,
+            system_notifications: true,
+            notification_sound: false,
+            do_not_disturb: false,
+            copy_local_files: true,
+            default_agent: None,
+            auto_archive_days: 0,
+            auto_archive_merged: false,
+            auto_prune_days: 0,
+            tray_enabled: false,
+            show_token_usage: false,
             shortcuts: Shortcuts::default(),
         }
     }
@@ -231,6 +287,15 @@ impl Settings {
         self.font_size = size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX).round();
     }
 
+    /// Família de fonte efetiva do terminal.
+    #[must_use]
+    pub fn terminal_font_family(&self) -> &str {
+        self.terminal_font
+            .as_deref()
+            .filter(|fonte| !fonte.trim().is_empty())
+            .unwrap_or(theme::TERMINAL_FONT_FAMILY)
+    }
+
     /// Retenção por worktree no formato do domínio (`None` = ilimitado).
     #[must_use]
     pub fn retention_limit(&self) -> Option<usize> {
@@ -265,6 +330,16 @@ impl Settings {
             .map(|path| format!("\"{}\"", escape(&path.to_string_lossy())))
             .unwrap_or_else(|| "null".to_owned());
 
+        let terminal_font = self.terminal_font.as_ref().map_or_else(
+            || "null".to_owned(),
+            |fonte| format!("\"{}\"", escape(fonte)),
+        );
+
+        let default_agent = self.default_agent.as_ref().map_or_else(
+            || "null".to_owned(),
+            |agente| format!("\"{}\"", escape(agente)),
+        );
+
         let shortcuts: String = Shortcut::ALL
             .map(|shortcut| {
                 format!(
@@ -276,8 +351,8 @@ impl Settings {
             .concat();
 
         format!(
-            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
-  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {}\n}}\n",
+            "{{\n  \"theme\": \"{}\",\n  \"terminal_theme\": \"{}\",\n  \"terminal_font\": {terminal_font},\n  \"font_size\": {},\n  \"app_font_size\": {},\n  \"sidebar_width\": {},\n  \"inspector\": \"{}\",\n  \"inspector_width\": {},\n  \"file_manager\": {},\n  \"default_path\": {default_path},\n{shortcuts}  \"show_fps\": {},
+  \"resumeSessions\": {},\n  \"automatedActionPolicy\": \"{}\",\n  \"agentPresenceBadgesEnabled\": {},\n  \"inAppNotificationsEnabled\": {},\n  \"muteNotificationsForActiveSurface\": {},\n  \"richAgentNotificationsEnabled\": {},\n  \"notificationRetentionLimit\": {},\n  \"systemNotificationsEnabled\": {},\n  \"notificationSoundEnabled\": {},\n  \"doNotDisturb\": {},\n  \"copyLocalFilesEnabled\": {},\n  \"defaultAgent\": {default_agent},\n  \"autoArchiveDays\": {},\n  \"autoArchiveMerged\": {},\n  \"autoPruneDays\": {},\n  \"trayEnabled\": {},\n  \"showTokenUsage\": {}\n}}\n",
             self.theme.name(),
             self.terminal_theme.name(),
             self.font_size,
@@ -297,6 +372,15 @@ impl Settings {
             self.mute_notifications_for_active_surface,
             self.rich_agent_notifications,
             self.notification_retention,
+            self.system_notifications,
+            self.notification_sound,
+            self.do_not_disturb,
+            self.copy_local_files,
+            self.auto_archive_days,
+            self.auto_archive_merged,
+            self.auto_prune_days,
+            self.tray_enabled,
+            self.show_token_usage,
         )
     }
 
@@ -315,6 +399,13 @@ impl Settings {
             && let Some(theme) = TerminalTheme::from_name(&value)
         {
             settings.terminal_theme = theme;
+        }
+
+        if let Some(value) = value_of(text, "terminal_font") {
+            let fonte = value.trim();
+            if !fonte.is_empty() {
+                settings.terminal_font = Some(fonte.to_owned());
+            }
         }
 
         if let Some(value) = number_of(text, "font_size") {
@@ -372,6 +463,59 @@ impl Settings {
 
         if let Some(value) = boolean_of(text, "richAgentNotificationsEnabled") {
             settings.rich_agent_notifications = value;
+        }
+
+        if let Some(value) = boolean_of(text, "systemNotificationsEnabled") {
+            settings.system_notifications = value;
+        }
+
+        if let Some(value) = boolean_of(text, "notificationSoundEnabled") {
+            settings.notification_sound = value;
+        }
+
+        if let Some(value) = boolean_of(text, "doNotDisturb") {
+            settings.do_not_disturb = value;
+        }
+
+        if let Some(value) = boolean_of(text, "copyLocalFilesEnabled") {
+            settings.copy_local_files = value;
+        }
+
+        if let Some(value) = value_of(text, "defaultAgent") {
+            let agente = value.trim();
+            if !agente.is_empty() {
+                settings.default_agent = Some(agente.to_owned());
+            }
+        }
+
+        if let Some(value) = number_of(text, "autoArchiveDays") {
+            let dias = value.max(0.0) as u32;
+            settings.auto_archive_days = if AUTO_ARQUIVO_OPCOES.contains(&dias) {
+                dias
+            } else {
+                0
+            };
+        }
+
+        if let Some(value) = boolean_of(text, "autoArchiveMerged") {
+            settings.auto_archive_merged = value;
+        }
+
+        if let Some(value) = number_of(text, "autoPruneDays") {
+            let dias = value.max(0.0) as u32;
+            settings.auto_prune_days = if AUTO_PRUNE_OPCOES.contains(&dias) {
+                dias
+            } else {
+                0
+            };
+        }
+
+        if let Some(value) = boolean_of(text, "trayEnabled") {
+            settings.tray_enabled = value;
+        }
+
+        if let Some(value) = boolean_of(text, "showTokenUsage") {
+            settings.show_token_usage = value;
         }
 
         if let Some(value) = number_of(text, "notificationRetentionLimit") {
@@ -462,14 +606,57 @@ fn boolean_of(text: &str, key: &str) -> Option<bool> {
     }
 }
 
-/// Escapa `\` e `"` para caber numa string JSON.
+/// Escapa `\` e `"` e os controles que não podem aparecer crus numa string JSON.
 fn escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
+    let mut escapa = String::with_capacity(text.len());
+    for caractere in text.chars() {
+        match caractere {
+            '\\' => escapa.push_str("\\\\"),
+            '"' => escapa.push_str("\\\""),
+            '\n' => escapa.push_str("\\n"),
+            '\r' => escapa.push_str("\\r"),
+            '\t' => escapa.push_str("\\t"),
+            c if c.is_control() => escapa.push_str(&format!("\\u{:04x}", c as u32)),
+            c => escapa.push(c),
+        }
+    }
+    escapa
 }
 
 /// Desfaz o escape mínimo do que gravamos.
 fn unescape(text: &str) -> String {
-    text.replace("\\\"", "\"").replace("\\\\", "\\")
+    let mut texto = String::with_capacity(text.len());
+    let mut caracteres = text.chars();
+    while let Some(caractere) = caracteres.next() {
+        if caractere != '\\' {
+            texto.push(caractere);
+            continue;
+        }
+        match caracteres.next() {
+            Some('"') => texto.push('"'),
+            Some('\\') => texto.push('\\'),
+            Some('n') => texto.push('\n'),
+            Some('r') => texto.push('\r'),
+            Some('t') => texto.push('\t'),
+            Some('u') => {
+                let hex: String = caracteres.by_ref().take(4).collect();
+                if let Ok(codigo) = u32::from_str_radix(&hex, 16)
+                    && let Some(decodificado) = char::from_u32(codigo)
+                {
+                    texto.push(decodificado);
+                } else {
+                    texto.push_str("\\u");
+                    texto.push_str(&hex);
+                }
+            }
+            Some(outro) => {
+                texto.push('\\');
+                texto.push(outro);
+            }
+            None => texto.push('\\'),
+        }
+    }
+    texto
 }
 
 #[cfg(test)]
@@ -571,6 +758,65 @@ mod tests {
     }
 
     #[test]
+    fn config_gerado_e_json_valido_e_load_de_preserva_tudo() {
+        let mut settings = Settings {
+            theme: ThemePref::Dark,
+            terminal_theme: TerminalTheme::TokyoNight,
+            terminal_font: Some("Fira Code".to_owned()),
+            font_size: 17.0,
+            app_font_size: 18.0,
+            sidebar_width: 340.0,
+            inspector: InspectorPref::Git,
+            inspector_width: 480.0,
+            file_manager: Some("superfile".to_owned()),
+            default_path: Some(PathBuf::from("/home/marcos/projetos")),
+            show_fps: true,
+            resume_sessions: false,
+            automated_action_policy: control::Politica::Never,
+            agent_presence_badges: false,
+            in_app_notifications: false,
+            mute_notifications_for_active_surface: false,
+            rich_agent_notifications: false,
+            notification_retention: 500,
+            system_notifications: false,
+            notification_sound: true,
+            do_not_disturb: true,
+            copy_local_files: false,
+            ..Settings::default()
+        };
+        settings.shortcuts.set(Shortcut::NewTab, "ctrl-alt-j");
+
+        let texto = settings.to_json();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&texto).is_ok(),
+            "config.json precisa ser JSON válido:\n{texto}"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let caminho = dir.path().join("config.json");
+        std::fs::write(&caminho, &texto).expect("escrever");
+        let (lido, gravavel, aviso) = Settings::load_de(&caminho);
+
+        assert_eq!(lido, settings);
+        assert!(gravavel);
+        assert_eq!(aviso, None);
+        assert!(!dir.path().join("config.json.corrupt").exists());
+    }
+
+    #[test]
+    fn todos_os_temas_de_terminal_sobrevivem_ao_config() {
+        for tema in TerminalTheme::ALL {
+            let settings = Settings {
+                terminal_theme: tema,
+                ..Settings::default()
+            };
+            let texto = settings.to_json();
+            assert!(serde_json::from_str::<serde_json::Value>(&texto).is_ok());
+            assert_eq!(Settings::parse(&texto).terminal_theme, tema);
+        }
+    }
+
+    #[test]
     fn politica_de_acao_automatizada_ida_e_volta() {
         for politica in control::Politica::ALL {
             let settings = Settings {
@@ -641,11 +887,16 @@ mod tests {
     #[test]
     fn caminho_com_aspas_sobrevive() {
         let settings = Settings {
-            default_path: Some(PathBuf::from("/tmp/minha \"pasta\"")),
+            default_path: Some(PathBuf::from("/tmp/minha \"pasta\"\n\t\\fim")),
             ..Settings::default()
         };
 
-        assert_eq!(Settings::parse(&settings.to_json()), settings);
+        let texto = settings.to_json();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&texto).is_ok(),
+            "escapes precisam gerar JSON válido:\n{texto}"
+        );
+        assert_eq!(Settings::parse(&texto), settings);
     }
 
     #[test]
@@ -732,6 +983,27 @@ mod tests {
     }
 
     #[test]
+    fn preferencias_da_fase_9_ida_e_volta() {
+        let settings = Settings {
+            default_agent: Some("codex".to_owned()),
+            auto_archive_days: 14,
+            auto_archive_merged: true,
+            auto_prune_days: 60,
+            tray_enabled: true,
+            show_token_usage: true,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&settings.to_json()), settings);
+
+        let torto = Settings::parse(
+            r#"{"autoArchiveDays": 999, "autoPruneDays": 5, "defaultAgent": "  "}"#,
+        );
+        assert_eq!(torto.auto_archive_days, 0);
+        assert_eq!(torto.auto_prune_days, 0);
+        assert_eq!(torto.default_agent, None);
+    }
+
+    #[test]
     fn fonte_e_limitada_ao_intervalo() {
         let mut settings = Settings::default();
 
@@ -792,6 +1064,28 @@ mod tests {
             None
         );
         assert_eq!(Settings::default().retention_limit(), Some(200));
+    }
+
+    #[test]
+    fn notificacao_do_sistema_som_e_fonte_do_terminal_vao_e_voltam() {
+        let settings = Settings {
+            system_notifications: false,
+            notification_sound: true,
+            do_not_disturb: true,
+            copy_local_files: false,
+            terminal_font: Some("Fira Code".to_owned()),
+            ..Settings::default()
+        };
+        let lido = Settings::parse(&settings.to_json());
+        assert_eq!(lido, settings);
+        assert_eq!(lido.terminal_font_family(), "Fira Code");
+        assert_eq!(
+            Settings::default().terminal_font_family(),
+            theme::TERMINAL_FONT_FAMILY
+        );
+
+        let vazio = Settings::parse(r#"{"terminal_font": "  "}"#);
+        assert_eq!(vazio.terminal_font, None);
     }
 
     #[test]

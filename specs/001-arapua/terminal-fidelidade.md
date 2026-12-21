@@ -28,9 +28,20 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
 | Mouse (clique, arrasto, roda) | fechado: repassado ao app quando ele pede |
 | Teclado | fechado: encoder da crate (Alt, F1–F12, Shift+Tab, Ctrl+Espaço, DECCKM, kitty); Ctrl+letra cai no byte de controle quando o app liga o kitty e o encoder devolve vazio; tecla morta em composição não escreve o palpite ASCII do keycode físico (o `~` do ABNT2 não vira `'`) |
 | OSC 52 (clipboard) | fechado |
-| OSC 8 (hyperlinks por célula) | falta: precisa de `GridRef::hyperlink_uri` e abrir no clique |
+| OSC 8 (hyperlinks por célula) | fechado: `Cell.link` via `GridRef::hyperlink_uri`, desenho em cor/underline e Ctrl+clique abre com esquema permitido (`http`/`https`/`mailto`/`file`) |
 | Imagens do app (kitty gráfico: PNG e RGB/RGBA cru, três camadas de `z`, placeholder unicode) | fechado no protocolo básico: o `Grid` leva as placements e o `terminal_view` pinta; **falta** animação e sixel |
-| IME / composição de texto | falta |
+| IME / composição de texto | bloqueado: GPUI 0.2.2 só entrega `KeyDownEvent`/`KeyUpEvent` com `key_char` (sem evento de composição/IME); falta API upstream ou ponte nativa (ver §IME) |
+
+### IME (T705, aberto)
+
+O spike do GPUI 0.2.2 não encontrou evento de composição/IME na API pública: `on_key_down` recebe
+apenas `Keystroke { key, key_char, modifiers }`; teclas mortas e layouts ABNT2 já chegam pelo
+`key_char`, mas a janela de composição de IME (CJK, etc.) não é exposta nem há hook de
+`preedit`/commit no `gpui`. Implementar um IME falso só no terminal divergiria da janela e do
+foco de campo. Caminho escolhido: **aguardar API de IME no GPUI ou uma ponte nativa (Wayland
+`text-input-v3`/X11 XIM) numa crate isolada** (FFI fora do workspace, `unsafe` proibido aqui).
+Nada de implementação parcial: o app continua com `TERM=xterm-256color`, dead keys pt-BR
+funcionando via `key_char`, e a lacuna fica registrada aqui e em `02` §11.
 
 ## Decisões
 
@@ -135,8 +146,8 @@ emulador reporta e o desenho mostra — nenhum estilo descartado em silêncio.
   (`0f0deb7`)
 - [x] 10. Ciclo de vida: aba fechada derruba o shell, falha de PTY vira mensagem, `pump` com teto
   por tick, resize igual não refaz trabalho (`0f0deb7`)
-- [ ] 11. OSC 8: hyperlinks por célula (precisa de `GridRef::hyperlink_uri`) e abrir no clique
-- [ ] 12. IME (composição de texto)
+- [x] 11. OSC 8: hyperlinks por célula (`Cell.link` via `GridRef::hyperlink_uri`, cor/underline e Ctrl+clique com esquema permitido)
+- [ ] 12. IME (composição de texto) — bloqueado em T705: ver §IME; depende de API do GPUI ou ponte nativa
 - [x] 15. Menu de contexto no botão direito: copiar (só a seleção da aba do painel) e colar no
   painel clicado, itens desabilitados sem contexto; Shift+botão direito vai para o app da aba
 - [x] 13. Moldura e bloco desenhados pelo app, sublinhado com estilo (SGR 4:x) e pisca de texto

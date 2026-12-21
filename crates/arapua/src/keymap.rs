@@ -10,10 +10,12 @@
 use gpui::{App, KeyBinding, Keystroke};
 
 use crate::actions::{
-    CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit, InspectorNotifications,
-    JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree, OpenSettings, Palette,
-    PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab, PreviousWorktree, ShrinkHeight,
-    ShrinkWidth, SplitDown, SplitRight, ToggleSidebar, ZoomIn, ZoomOut,
+    Attention, CloseTab, CopySelection, GrowHeight, GrowWidth, InspectorGit,
+    InspectorNotifications, JumpToLatestUnread, NewTab, NextPane, NextTab, NextWorktree,
+    OpenSettings, Palette, PaletteWorktree, PasteClipboard, PreviousPane, PreviousTab,
+    PreviousWorktree, Review, Search, ShrinkHeight, ShrinkWidth, SplitDown, SplitRight,
+    ToggleFocusMode, TogglePaneZoom, ToggleSidebar, Worktree1, Worktree2, Worktree3, Worktree4,
+    Worktree5, Worktree6, Worktree7, Worktree8, Worktree9, ZoomIn, ZoomOut,
 };
 
 /// Identificador do contexto de teclado da janela principal.
@@ -72,11 +74,39 @@ pub enum Shortcut {
     InspectorNotifications,
     /// Abre o inspetor de git.
     InspectorGit,
+    /// Maximiza ou restaura o painel focado.
+    TogglePaneZoom,
+    /// Esconde a moldura da área de trabalho (sidebar, abas e status).
+    ToggleFocusMode,
+    /// Fila única de agentes/superfícies esperando você.
+    Attention,
+    /// Revisão da worktree ativa (diff, stage, commit).
+    Review,
+    /// Busca no terminal focado.
+    Search,
+    /// Salta para a worktree visível da posição 1.
+    Worktree1,
+    /// Salta para a worktree visível da posição 2.
+    Worktree2,
+    /// Salta para a worktree visível da posição 3.
+    Worktree3,
+    /// Salta para a worktree visível da posição 4.
+    Worktree4,
+    /// Salta para a worktree visível da posição 5.
+    Worktree5,
+    /// Salta para a worktree visível da posição 6.
+    Worktree6,
+    /// Salta para a worktree visível da posição 7.
+    Worktree7,
+    /// Salta para a worktree visível da posição 8.
+    Worktree8,
+    /// Salta para a worktree visível da posição 9.
+    Worktree9,
 }
 
 impl Shortcut {
     /// Todos os atalhos, na ordem da tela de Configurações.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 39] = [
         Self::NewTab,
         Self::CloseTab,
         Self::SplitRight,
@@ -102,6 +132,33 @@ impl Shortcut {
         Self::ToggleSidebar,
         Self::InspectorNotifications,
         Self::InspectorGit,
+        Self::TogglePaneZoom,
+        Self::ToggleFocusMode,
+        Self::Attention,
+        Self::Review,
+        Self::Search,
+        Self::Worktree1,
+        Self::Worktree2,
+        Self::Worktree3,
+        Self::Worktree4,
+        Self::Worktree5,
+        Self::Worktree6,
+        Self::Worktree7,
+        Self::Worktree8,
+        Self::Worktree9,
+    ];
+
+    /// Atalhos de salto para as nove primeiras worktrees visíveis.
+    pub const WORKTREE_SHORTCUTS: [Self; 9] = [
+        Self::Worktree1,
+        Self::Worktree2,
+        Self::Worktree3,
+        Self::Worktree4,
+        Self::Worktree5,
+        Self::Worktree6,
+        Self::Worktree7,
+        Self::Worktree8,
+        Self::Worktree9,
     ];
 
     /// Nome estável no arquivo de configuração (`shortcut.<nome>`).
@@ -133,6 +190,20 @@ impl Shortcut {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::InspectorNotifications => "inspector_notifications",
             Self::InspectorGit => "inspector_git",
+            Self::TogglePaneZoom => "toggle_pane_zoom",
+            Self::ToggleFocusMode => "toggle_focus_mode",
+            Self::Attention => "attention",
+            Self::Review => "review",
+            Self::Search => "search",
+            Self::Worktree1 => "worktree_1",
+            Self::Worktree2 => "worktree_2",
+            Self::Worktree3 => "worktree_3",
+            Self::Worktree4 => "worktree_4",
+            Self::Worktree5 => "worktree_5",
+            Self::Worktree6 => "worktree_6",
+            Self::Worktree7 => "worktree_7",
+            Self::Worktree8 => "worktree_8",
+            Self::Worktree9 => "worktree_9",
         }
     }
 
@@ -165,6 +236,20 @@ impl Shortcut {
             Self::ToggleSidebar => "mostrar/ocultar sidebar",
             Self::InspectorNotifications => "inspetor de notificações",
             Self::InspectorGit => "inspetor de git",
+            Self::TogglePaneZoom => "maximizar painel",
+            Self::ToggleFocusMode => "modo foco",
+            Self::Attention => "atenção",
+            Self::Review => "revisão",
+            Self::Search => "buscar no terminal",
+            Self::Worktree1 => "ir para a worktree 1",
+            Self::Worktree2 => "ir para a worktree 2",
+            Self::Worktree3 => "ir para a worktree 3",
+            Self::Worktree4 => "ir para a worktree 4",
+            Self::Worktree5 => "ir para a worktree 5",
+            Self::Worktree6 => "ir para a worktree 6",
+            Self::Worktree7 => "ir para a worktree 7",
+            Self::Worktree8 => "ir para a worktree 8",
+            Self::Worktree9 => "ir para a worktree 9",
         }
     }
 
@@ -203,6 +288,20 @@ impl Shortcut {
             Self::ToggleSidebar => "ctrl-alt-h",
             Self::InspectorNotifications => "ctrl-alt-n",
             Self::InspectorGit => "ctrl-alt-g",
+            Self::TogglePaneZoom => "ctrl-alt-z",
+            Self::ToggleFocusMode => "ctrl-alt-f",
+            Self::Attention => "ctrl-alt-a",
+            Self::Review => "ctrl-alt-e",
+            Self::Search => "ctrl-alt-s",
+            Self::Worktree1 => "ctrl-alt-1",
+            Self::Worktree2 => "ctrl-alt-2",
+            Self::Worktree3 => "ctrl-alt-3",
+            Self::Worktree4 => "ctrl-alt-4",
+            Self::Worktree5 => "ctrl-alt-5",
+            Self::Worktree6 => "ctrl-alt-6",
+            Self::Worktree7 => "ctrl-alt-7",
+            Self::Worktree8 => "ctrl-alt-8",
+            Self::Worktree9 => "ctrl-alt-9",
         }
     }
 
@@ -243,6 +342,20 @@ impl Shortcut {
             Self::ToggleSidebar => KeyBinding::new(chord, ToggleSidebar, context),
             Self::InspectorNotifications => KeyBinding::new(chord, InspectorNotifications, context),
             Self::InspectorGit => KeyBinding::new(chord, InspectorGit, context),
+            Self::TogglePaneZoom => KeyBinding::new(chord, TogglePaneZoom, context),
+            Self::ToggleFocusMode => KeyBinding::new(chord, ToggleFocusMode, context),
+            Self::Attention => KeyBinding::new(chord, Attention, context),
+            Self::Review => KeyBinding::new(chord, Review, context),
+            Self::Search => KeyBinding::new(chord, Search, context),
+            Self::Worktree1 => KeyBinding::new(chord, Worktree1, context),
+            Self::Worktree2 => KeyBinding::new(chord, Worktree2, context),
+            Self::Worktree3 => KeyBinding::new(chord, Worktree3, context),
+            Self::Worktree4 => KeyBinding::new(chord, Worktree4, context),
+            Self::Worktree5 => KeyBinding::new(chord, Worktree5, context),
+            Self::Worktree6 => KeyBinding::new(chord, Worktree6, context),
+            Self::Worktree7 => KeyBinding::new(chord, Worktree7, context),
+            Self::Worktree8 => KeyBinding::new(chord, Worktree8, context),
+            Self::Worktree9 => KeyBinding::new(chord, Worktree9, context),
         }
     }
 }
@@ -378,6 +491,18 @@ mod tests {
             let chord = shortcut.default_chord();
             assert!(usable(chord), "{}: {chord}", shortcut.name());
         }
+    }
+
+    #[test]
+    fn salto_de_worktree_e_busca_tem_ctrl_alt_e_numero() {
+        let shortcuts = Shortcuts::default();
+        for (indice, shortcut) in Shortcut::WORKTREE_SHORTCUTS.into_iter().enumerate() {
+            let numero = indice + 1;
+            assert_eq!(shortcuts.chord(shortcut), format!("ctrl-alt-{numero}"));
+            assert_eq!(label(&shortcuts, shortcut), format!("Ctrl+Alt+{numero}"));
+        }
+        assert_eq!(shortcuts.chord(Shortcut::Search), "ctrl-alt-s");
+        assert_eq!(label(&shortcuts, Shortcut::Search), "Ctrl+Alt+S");
     }
 
     #[test]

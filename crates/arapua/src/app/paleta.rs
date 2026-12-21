@@ -46,17 +46,23 @@ impl Root {
         let atalho = |shortcut| Some(self.chord_label(shortcut));
 
         // Worktrees: um item por linha da sidebar.
+        let numeradas = self.worktrees_visiveis();
         for repository in &self.state.repositories {
             for worktree in &repository.worktrees {
                 let detalhe = worktree.branch.as_ref().map_or_else(
                     || repository.name.clone(),
                     |branch| format!("{} · {branch}", repository.name),
                 );
+                let numero = numeradas
+                    .iter()
+                    .position(|id| *id == worktree.id)
+                    .filter(|indice| *indice < Shortcut::WORKTREE_SHORTCUTS.len())
+                    .map(|indice| self.chord_label(Shortcut::WORKTREE_SHORTCUTS[indice]));
                 itens.push(item(
                     format!("worktree-{}", worktree.id.get()),
                     format!("ir para {}", worktree.name),
                     Some(detalhe),
-                    None,
+                    numero,
                     Categoria::Worktree,
                     self.state.selected_worktree != Some(worktree.id),
                     "já está na tela",
@@ -260,6 +266,38 @@ impl Root {
             "",
             Acao::Sidebar,
         ));
+        itens.push(item(
+            "maximizar-painel",
+            if self.pane_zoom.is_some() {
+                "restaurar painel"
+            } else {
+                "maximizar painel"
+            },
+            None,
+            atalho(Shortcut::TogglePaneZoom),
+            Categoria::Painel,
+            pane.is_some(),
+            "nenhum painel",
+            if pane.is_some() {
+                Acao::ZoomPainel
+            } else {
+                Acao::Nada
+            },
+        ));
+        itens.push(item(
+            "modo-foco",
+            if self.focus_mode {
+                "sair do modo foco"
+            } else {
+                "modo foco"
+            },
+            None,
+            atalho(Shortcut::ToggleFocusMode),
+            Categoria::Painel,
+            true,
+            "",
+            Acao::ModoFoco,
+        ));
 
         // Notificações e inspetores.
         itens.push(item(
@@ -333,6 +371,155 @@ impl Root {
                 vivo.map_or(Acao::Nada, Acao::PararScript),
             ));
         }
+
+        // Atenção, revisão, checkpoints, broadcast e presets de agente (Fase 9).
+        let atencao_total = core_state::atencao::itens(&self.state).len();
+        itens.push(item(
+            "atencao",
+            "atenção: quem espera você",
+            Some(match atencao_total {
+                0 => "nada esperando".to_owned(),
+                1 => "1 esperando".to_owned(),
+                total => format!("{total} esperando"),
+            }),
+            atalho(Shortcut::Attention),
+            Categoria::Notificacao,
+            true,
+            "",
+            Acao::Atencao,
+        ));
+        let git_worktree = selecionada
+            .and_then(|id| self.state.worktree_location(id))
+            .is_some_and(|(repo, _)| repo.kind == RepoKind::Git);
+        itens.push(item(
+            "revisao",
+            "revisão da worktree",
+            None,
+            atalho(Shortcut::Review),
+            Categoria::Worktree,
+            git_worktree,
+            "nenhuma worktree git selecionada",
+            Acao::Revisao,
+        ));
+        itens.push(item(
+            "checkpoints",
+            "checkpoints da worktree",
+            None,
+            None,
+            Categoria::Worktree,
+            git_worktree,
+            "nenhuma worktree git selecionada",
+            Acao::Checkpoints,
+        ));
+        let alvos_ativos = self.alvos_broadcast(false).len();
+        let alvos_todos = self.alvos_broadcast(true).len();
+        itens.push(item(
+            "broadcast-worktree",
+            "broadcast para agentes da worktree…",
+            Some(format!("{alvos_ativos} alvo(s)")),
+            None,
+            Categoria::Notificacao,
+            alvos_ativos > 0,
+            "nenhum agente vivo na worktree",
+            Acao::Broadcast(false),
+        ));
+        itens.push(item(
+            "broadcast-todos",
+            "broadcast para todos os agentes…",
+            Some(format!("{alvos_todos} alvo(s)")),
+            None,
+            Categoria::Notificacao,
+            alvos_todos > 0,
+            "nenhum agente vivo na janela",
+            Acao::Broadcast(true),
+        ));
+        let presets = presets_de_agente();
+        if presets.is_empty() {
+            itens.push(item(
+                "abrir-agente",
+                "abrir agente",
+                None,
+                None,
+                Categoria::Agente,
+                false,
+                "nenhum agente encontrado no PATH",
+                Acao::Nada,
+            ));
+        } else {
+            let escolhido = self.preset_de_agente_escolhido();
+            for agente in presets {
+                itens.push(item(
+                    format!("agente-{agente}"),
+                    format!("abrir agente: {agente}"),
+                    (escolhido == Some(agente)).then(|| "padrão".to_owned()),
+                    None,
+                    Categoria::Agente,
+                    pane.is_some(),
+                    "nenhum painel",
+                    Acao::AbrirAgente(agente),
+                ));
+            }
+        }
+
+        // Conversas dos agentes do projeto selecionado (retomada sob demanda).
+        if let Some(raiz) = self.raiz_do_repo_selecionado() {
+            let mut conversas: Vec<persistence::Conversa> = self
+                .conversas
+                .iter()
+                .filter(|conversa| conversa.cwd.starts_with(&raiz))
+                .cloned()
+                .collect();
+            conversas.sort_by_key(|conversa| std::cmp::Reverse(conversa.quando));
+            conversas.truncate(30);
+            for conversa in conversas {
+                let comando = conversa.comando();
+                let valida = !comando.is_empty()
+                    && agente::retomada_argv(&conversa.agente, &comando).is_some();
+                let worktree_ok = self.worktree_da_conversa(&conversa.cwd).is_some();
+                let habilitada = valida && worktree_ok && pane.is_some();
+                let motivo = if !valida {
+                    "agente sem comando de retomada"
+                } else if !worktree_ok {
+                    "a worktree desta conversa não está aberta"
+                } else {
+                    "nenhum painel"
+                };
+                let relativo = conversa
+                    .cwd
+                    .strip_prefix(&raiz)
+                    .ok()
+                    .filter(|rel| !rel.as_os_str().is_empty())
+                    .map_or_else(
+                        || raiz.display().to_string(),
+                        |rel| rel.display().to_string(),
+                    );
+                let quando = idade_em_texto(conversa.quando);
+                itens.push(item(
+                    format!("conversa-{}-{}", conversa.agente, conversa.id),
+                    format!("retomar: {}", conversa.titulo),
+                    Some(format!("{} · {} · {quando}", conversa.agente, relativo)),
+                    None,
+                    Categoria::Conversa,
+                    habilitada,
+                    motivo,
+                    if habilitada {
+                        Acao::AbrirConversa(conversa)
+                    } else {
+                        Acao::Nada
+                    },
+                ));
+            }
+        }
+        itens.push(item(
+            "atualizar-conversas",
+            "atualizar conversas dos agentes",
+            None,
+            None,
+            Categoria::Conversa,
+            true,
+            "",
+            Acao::AtualizarConversas,
+        ));
 
         // Configurações, uma por seção.
         for section in Section::ALL {
@@ -491,6 +678,8 @@ impl Root {
                 });
             }
             Acao::Sidebar => self.sidebar_visible = !self.sidebar_visible,
+            Acao::ZoomPainel => self.alternar_zoom_painel(cx),
+            Acao::ModoFoco => self.alternar_modo_foco(cx),
             Acao::Inspetor(painel) => self.alternar_inspetor(painel, cx),
             Acao::RodarScript(id) => self.rodar_script(&id, cx),
             Acao::PararScript(aba) => self.parar_script(aba, cx),
@@ -507,6 +696,13 @@ impl Root {
             }
             Acao::ApagarWorktree(worktree) => self.ask_delete(worktree, cx),
             Acao::AbrirNoGerenciador => self.abrir_no_gerenciador(cx),
+            Acao::Atencao => self.abrir_atencao(cx),
+            Acao::Revisao => self.abrir_revisao(cx),
+            Acao::Checkpoints => self.abrir_checkpoints(cx),
+            Acao::Broadcast(todos) => self.abrir_broadcast(todos, cx),
+            Acao::AbrirAgente(agente) => self.abrir_agente(agente, cx),
+            Acao::AbrirConversa(conversa) => self.abrir_conversa(conversa, cx),
+            Acao::AtualizarConversas => self.atualizar_conversas(cx),
             Acao::Nada => {}
         }
 
@@ -518,5 +714,21 @@ impl Root {
         self.scripts_por_aba.iter().find_map(|(aba, script)| {
             (script.id == id && !self.scripts_encerrados.contains(aba)).then_some(*aba)
         })
+    }
+}
+
+fn idade_em_texto(quando: i64) -> String {
+    let agora = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(quando, |duracao| duracao.as_secs() as i64);
+    let segundos = (agora - quando).max(0);
+    if segundos < 60 {
+        "agora".to_owned()
+    } else if segundos < 3600 {
+        format!("há {} min", segundos / 60)
+    } else if segundos < 86_400 {
+        format!("há {} h", segundos / 3600)
+    } else {
+        format!("há {} d", segundos / 86_400)
     }
 }

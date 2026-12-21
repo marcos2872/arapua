@@ -45,6 +45,13 @@ pub enum Event {
         /// Título novo; vazio é ignorado.
         title: String,
     },
+    /// Define o comando de retomada da aba sem passar pela presença (abrir conversa indexada).
+    SetTabRetomada {
+        /// Aba alvo.
+        tab: TabId,
+        /// Comando validado que reabre a conversa.
+        retomada: Option<Retomada>,
+    },
     /// Diretório do shell (`OSC 7`): é onde a aba reabre depois de reiniciar a máquina.
     DiretorioDaAba {
         /// Aba que reportou.
@@ -148,6 +155,13 @@ pub enum Event {
         /// Superfície que recebeu o sinal.
         tab: TabId,
     },
+    /// Presença inferida sem hook/OSC (processo em primeiro plano, título e tela).
+    PresencaDeProcesso {
+        /// Superfície observada.
+        tab: TabId,
+        /// Agente detectado; `None` limpa os registros de fallback da aba.
+        detectado: Option<agente::Detectado>,
+    },
     /// Resultado do sweep de liveness: os pids que existem.
     AgentesVivos {
         /// Pids vivos do sistema.
@@ -216,6 +230,20 @@ pub enum Event {
     AbrirNotificacao(u64),
     /// Marca uma notificação como lida (linha do inspetor).
     MarcarNotificacaoLida(u64),
+    /// Leva a tela para uma superfície (aba e worktree), marcando-a como vista.
+    FocarSuperficie {
+        /// Aba alvo.
+        tab: TabId,
+        /// Worktree dona, quando conhecida.
+        worktree: Option<WorktreeId>,
+    },
+    /// Marca um item da fila de atenção como lido sem sair da tela.
+    MarcarAtencaoLida {
+        /// Superfície do item.
+        tab: TabId,
+        /// Agente do item; `None` marca a superfície inteira.
+        agente: Option<String>,
+    },
     /// Scripts efetivos do repositório da worktree ativa (`03` §4.1).
     ScriptsLoaded {
         /// Repositório consultado.
@@ -692,6 +720,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 break;
             }
         }
+        Event::SetTabRetomada { tab, retomada } => {
+            if let Some(alvo) = tab_mut(state, tab) {
+                alvo.retomada = retomada;
+            }
+        }
         Event::DiretorioDaAba { tab, caminho } => {
             if !caminho.starts_with('/') {
                 return Vec::new();
@@ -861,6 +894,11 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 agente::aplicar_status(&mut alvo.agents, Status::Limpar);
             }
         }
+        Event::PresencaDeProcesso { tab, detectado } => {
+            if let Some(alvo) = tab_mut(state, tab) {
+                agente::aplicar_fallback(&mut alvo.agents, detectado.as_ref());
+            }
+        }
         Event::AgentesVivos { vivos, perguntados } => {
             for layout in std::iter::once(&mut state.layout).chain(state.layouts.values_mut()) {
                 para_cada_aba(layout, &mut |tab| {
@@ -961,6 +999,45 @@ fn aplicar(state: &mut State, event: Event) -> Vec<Command> {
                 ir_para(state, &alvo, &mut commands);
             }
         }
+        Event::FocarSuperficie { tab, worktree } => {
+            if !state.tem_aba(tab) {
+                state.last_error = Some("aquela superfície não existe mais".to_owned());
+                return commands;
+            }
+            let dono = worktree.or_else(|| state.worktree_of_tab(tab));
+            if let Some(dono) = dono
+                && state.worktree_location(dono).is_some()
+                && state.selected_worktree != Some(dono)
+            {
+                trocar_de_worktree(state, dono, &mut commands);
+            }
+            let pane = state
+                .layout
+                .panes()
+                .into_iter()
+                .find_map(|pane| pane.tabs.iter().any(|aba| aba.id == tab).then_some(pane.id));
+            if let Some(pane) = pane {
+                if let Some(painel) = state.layout.pane_mut(pane) {
+                    painel.selected = Some(tab);
+                }
+                state.focused = Some(pane);
+                entrar_na_superficie(state, tab);
+            }
+        }
+        Event::MarcarAtencaoLida { tab, agente } => {
+            state
+                .notificacoes
+                .marcar_lida_de_superficie(tab, agente.as_deref());
+            if let Some(alvo) = tab_mut(state, tab) {
+                if let Some(nome) = agente {
+                    for registro in alvo.agents.iter_mut().filter(|a| a.id == nome) {
+                        registro.reconhecido = true;
+                    }
+                } else {
+                    agente::reconhecer(alvo.agents.iter_mut());
+                }
+            }
+        }
     }
 
     commands
@@ -1014,16 +1091,12 @@ fn ir_para(state: &mut State, alvo: &Notificacao, commands: &mut Vec<Command>) {
     if let Some(pane) = foco {
         if let Some(painel) = state.layout.pane_mut(pane) {
             painel.selected = Some(alvo.tab);
-            for tab in &mut painel.tabs {
-                if tab.id == alvo.tab {
-                    agente::reconhecer(tab.agents.iter_mut());
-                }
-            }
         }
         state.focused = Some(pane);
     }
 
-    state.notificacoes.marcar_lida(alvo.id);
+    // Entrar na superfície marca tudo o que ela notificou como visto (a marca e o ponto somem).
+    entrar_na_superficie(state, alvo.tab);
 }
 
 /// Aba pelo id, em qualquer layout.
@@ -2753,6 +2826,34 @@ mod tests {
     }
 
     #[test]
+    fn set_tab_retomada_guarda_comando_e_pede_gravacao() {
+        let mut state = State::new();
+        let tab = state.layout.panes()[0].tabs[0].id;
+        let retomada = Retomada {
+            agente: "claude".to_owned(),
+            comando: "claude --resume abc".to_owned(),
+        };
+        let comandos = update(
+            &mut state,
+            Event::SetTabRetomada {
+                tab,
+                retomada: Some(retomada.clone()),
+            },
+        );
+        assert_eq!(state.layout.panes()[0].tabs[0].retomada, Some(retomada));
+        assert!(comandos.contains(&Command::SaveState));
+
+        update(
+            &mut state,
+            Event::SetTabRetomada {
+                tab,
+                retomada: None,
+            },
+        );
+        assert_eq!(state.layout.panes()[0].tabs[0].retomada, None);
+    }
+
+    #[test]
     fn titulo_de_aba_de_worktree_guardada_tambem_atualiza() {
         let mut state = State::new();
         let worktree = worktree_carregada(&mut state);
@@ -3317,5 +3418,109 @@ mod tests {
         // Mudança só de domínio não persistido (erro de integração) também conta.
         state.last_error = Some("falhou".to_owned());
         assert_ne!(assinatura_ui(&state), depois);
+    }
+}
+
+#[cfg(test)]
+mod atencao_event_tests {
+    use super::*;
+    use crate::{
+        Layout, Pane, Tab,
+        agente::{Agente, Origem},
+        notificacoes::{Fonte, Notificacoes},
+    };
+    use std::time::Instant;
+
+    fn estado_com_duas_abas() -> (State, PaneId, TabId, TabId) {
+        let mut state = State::default();
+        let pane = PaneId::from_raw(1);
+        let primeira = TabId::from_raw(10);
+        let segunda = TabId::from_raw(11);
+        let mut folha = Pane::with_tab(pane, Tab::new(primeira, "a"));
+        folha.push(Tab::new(segunda, "b"));
+        folha.selected = Some(primeira);
+        state.layout = Layout::Pane(folha);
+        state.focused = Some(pane);
+        (state, pane, primeira, segunda)
+    }
+
+    #[test]
+    fn focar_superficie_seleciona_a_aba_e_marca_como_vista() {
+        let (mut state, pane, primeira, segunda) = estado_com_duas_abas();
+        state.notificacoes = Notificacoes::new(None);
+        state.notificacoes.inserir(
+            segunda,
+            None,
+            Some("pi"),
+            "aviso",
+            "",
+            Fonte::Presenca,
+            Instant::now(),
+        );
+        if let Layout::Pane(p) = &mut state.layout {
+            p.tabs[1]
+                .agents
+                .push(Agente::novo("pi", Presenca::Aguardando, Origem::Osc3008));
+        }
+        assert_eq!(state.notificacoes.nao_lidas(None), 1);
+        assert_eq!(
+            state.layout.pane(pane).and_then(|p| p.selected),
+            Some(primeira)
+        );
+
+        update(
+            &mut state,
+            Event::FocarSuperficie {
+                tab: segunda,
+                worktree: None,
+            },
+        );
+
+        let p = state.layout.pane(pane).expect("painel");
+        assert_eq!(p.selected, Some(segunda));
+        assert_eq!(state.notificacoes.nao_lidas(None), 0);
+        assert!(p.tabs[1].agents[0].reconhecido);
+    }
+
+    #[test]
+    fn marcar_atencao_lida_marca_so_o_agente_escolhido() {
+        let (mut state, _, primeira, _) = estado_com_duas_abas();
+        state.notificacoes = Notificacoes::new(None);
+        let agora = Instant::now();
+        state
+            .notificacoes
+            .inserir(primeira, None, Some("pi"), "pi", "", Fonte::Presenca, agora);
+        state.notificacoes.inserir(
+            primeira,
+            None,
+            Some("codex"),
+            "codex",
+            "",
+            Fonte::Presenca,
+            agora,
+        );
+        if let Layout::Pane(p) = &mut state.layout {
+            p.tabs[0]
+                .agents
+                .push(Agente::novo("pi", Presenca::Aguardando, Origem::Osc3008));
+            p.tabs[0]
+                .agents
+                .push(Agente::novo("codex", Presenca::Concluido, Origem::Osc3008));
+        }
+
+        update(
+            &mut state,
+            Event::MarcarAtencaoLida {
+                tab: primeira,
+                agente: Some("pi".to_owned()),
+            },
+        );
+
+        assert_eq!(state.notificacoes.nao_lidas(None), 1);
+        let Layout::Pane(p) = &state.layout else {
+            panic!("esperava folha");
+        };
+        assert!(p.tabs[0].agents[0].reconhecido);
+        assert!(!p.tabs[0].agents[1].reconhecido);
     }
 }

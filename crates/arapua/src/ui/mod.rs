@@ -17,7 +17,10 @@ pub fn id_de(familia: &'static str, texto: &str) -> gpui::ElementId {
 
 pub mod about;
 pub mod agent_badge;
+pub mod attention;
 pub mod box_draw;
+pub mod broadcast;
+pub mod checkpoints;
 pub mod dialog;
 pub mod icon;
 pub mod inspector;
@@ -25,6 +28,7 @@ pub mod kit;
 pub mod menu;
 pub mod notifications;
 pub mod palette;
+pub mod review;
 pub mod run_button;
 pub mod script_dialog;
 pub mod script_manager;

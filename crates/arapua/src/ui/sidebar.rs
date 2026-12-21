@@ -266,6 +266,12 @@ pub fn row(
         .px_2()
         .py_1()
         .rounded(px(theme::RADIUS_SM))
+        .border_l_2()
+        .border_color(rgb(if selected {
+            palette.accent
+        } else {
+            palette.surface
+        }))
         .bg(background)
         .cursor_pointer()
         .hover(|style| style.bg(rgb(palette.surface_hover)))

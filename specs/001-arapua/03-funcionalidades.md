@@ -62,12 +62,15 @@ Regras que existem:
 
 - barras no nome da branch criam subpastas no destino;
 - ao terminar, o app abre a primeira aba e roda o **`setup`** nela (prazo de 5 s);
+- copia do checkout principal os arquivos locais **ignorados pelo git** que casam com os padrões
+  (`.env`, `.env.*`, `.envrc`, `.claude/settings.local.json`, `.codex/config.toml` + linhas de
+  `.arapua/arapuaignore`); arquivos não rastreados não ignorados nunca entram e o destino já
+  existente não é sobrescrito (`copyLocalFilesEnabled`, padrão ligado);
 - o que falha vira `State::last_error` (mensagem na barra de status), nunca um estado pela metade.
 
 **Não existem**: `promptForWorktreeCreation`, pré-voo de caminho/branch, upstream, fetch,
-diretório base configurável ou override por repo, cópia de arquivos ignorados/não rastreados,
-`arapuaignore`, linha de progresso por estágios, cancelamento, criação em segundo plano, pin
-imediato e reserva de nome em criação.
+diretório base configurável ou override por repo, linha de progresso por estágios, cancelamento,
+pin imediato e reserva de nome em criação.
 
 ### 2.2 Ciclo de vida
 
@@ -134,7 +137,10 @@ renomear branch, título/cor por worktree, data de arquivamento.
 
 ### 3.4 Busca
 
-**Não existe**: não há busca na grade, nem `Ctrl+F`/`Ctrl+G`.
+Barra flutuante no painel focado, aberta por `Ctrl+Alt+S` (`search` em `Shortcut::ALL`, editável)
+ou pela paleta; busca no scrollback + viewport com `ghostty_vt::search::Search`, destaque dos
+matches, `↵`/`⇧↵` navegam, `Esc` fecha e limpa os destaques de todos os terminais. `Ctrl+F` e
+`Ctrl+G` não são capturados e seguem para a PTY.
 
 ### 3.5 Comportamentos do terminal que o app controla
 
@@ -454,5 +460,8 @@ link num navegador não pode executar comandos no shell sem o usuário confirmar
 
 ## 16. Skills e instalação auxiliar
 
-**Não existem** skills (`arapua-cli`, `arapua-deeplinks`) instaladas nos agentes. O instalador de
-agente (`arapua agents install`) escreve só o hook de presença.
+O instalador de agente (`arapua agents install`) escreve o hook de presença. Além dele,
+`arapua agents skill|mcp list|install|remove [agente] [--dry-run]` e Configurações → `agentes`
+instalam/removem a skill `arapua` e o servidor MCP local `arapua` (`arapua mcp`) nos quatro
+agentes (`claude`, `codex`, `opencode`, `pi`), com marca de ownership (`ARAPUA_MANAGED`/comentário
+no TOML) e sem tocar em servidores de terceiros; conflito de nome que não é nosso é recusado.

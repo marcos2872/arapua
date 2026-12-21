@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use crate::Erro;
 use crate::deeplink;
-use crate::proto::{self, Acao, Consulta, Eixo, Origem, PaneInfo, Pedido, Resposta, TabInfo};
+use crate::proto::{
+    self, Acao, AgendaInfo, Consulta, Eixo, Origem, PaneInfo, Pedido, Resposta, TabInfo,
+};
 use crate::socket;
 
 /// Orçamento padrão de espera do app (`03` §10.1).
@@ -30,12 +32,24 @@ uso: arapua <comando> [opções]
   tab focus|close [<id>]
   tab rename [<id>] --title <t>
   tab send [<id>] -i <texto>                   digita e dá Enter
+  broadcast -i <texto> [--all]                  envia o texto a todos os agentes vivos
+  agenda list                                  TSV: id, nome, worktree, ação, quando
+  agenda add -w <worktree> (--script <id> | --prompt <texto>)
+             [--after <tempo>|--on-failure] [--name <nome>]
+  agenda cancel <id>                           tira um agendamento da fila
   agent report --agent <id> --event <evento>    presença de agente sem tty (OpenCode)
                [--cwd <dir>] [--pid <n>]
   pane list [-f] [--worktree <id>]             TSV: id, focado, abas
   pane focus (-p <painel> | -d next|prev|left|right|up|down)
   pane split [-p <painel>] [-d h|v] [-i <texto>]
   pane close [-p <painel>]
+  repo list                                    TSV: id, nome, tipo, worktrees
+  repo add|remove <caminho>
+  worktree list                                TSV: id, branch, status, ativa
+  worktree new <repo> --branch <nome> [--base <ref>] [--prompt <texto>]
+  worktree select|archive|unarchive|pin|unpin|delete <caminho>
+  settings [geral|terminal|atalhos|agentes|scripts|dev|agenda]
+  mcp                                          servidor MCP local por stdio (JSON-RPC)
 
 globais: --timeout <s> (0 = infinito, padrão 180), --socket <caminho>
 sem alvo, o comando usa o contexto da sessão (ARAPUA_TAB_ID / ARAPUA_WORKTREE_ID)";
@@ -57,7 +71,8 @@ pub enum Saida {
 pub fn e_comando(argv: &[String]) -> bool {
     match argv.first().map(String::as_str) {
         Some(
-            "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "help" | "-h" | "--help",
+            "open" | "socket" | "tab" | "pane" | "agent" | "surface" | "repo" | "worktree"
+            | "broadcast" | "agenda" | "settings" | "help" | "-h" | "--help",
         ) => true,
         // Qualquer flag é do CLI: sem isso, `arapua --versao` abriria uma janela por engano.
         Some(flag) if flag.starts_with('-') => true,
@@ -130,7 +145,16 @@ struct Opcoes {
     direction: Option<String>,
     focused: bool,
     background: bool,
+    all: bool,
     worktree: Option<String>,
+    branch: Option<String>,
+    base: Option<String>,
+    prompt: Option<String>,
+    script: Option<String>,
+    after: Option<u64>,
+    on_failure: bool,
+    name: Option<String>,
+    repo: Option<String>,
     agent: Option<String>,
     event: Option<String>,
     cwd: Option<std::path::PathBuf>,
@@ -163,7 +187,16 @@ fn analisar(argv: &[String]) -> Result<Opcoes, Erro> {
             "-d" | "--direction" => opcoes.direction = Some(valor(item)?),
             "-f" | "--focused" => opcoes.focused = true,
             "--background" => opcoes.background = true,
+            "--all" => opcoes.all = true,
             "-w" | "--worktree" => opcoes.worktree = Some(valor(item)?),
+            "--branch" => opcoes.branch = Some(valor(item)?),
+            "--base" => opcoes.base = Some(valor(item)?),
+            "--prompt" => opcoes.prompt = Some(valor(item)?),
+            "--script" => opcoes.script = Some(valor(item)?),
+            "--after" => opcoes.after = Some(duracao(&valor(item)?)?),
+            "--on-failure" => opcoes.on_failure = true,
+            "--name" => opcoes.name = Some(valor(item)?),
+            "--repo" => opcoes.repo = Some(valor(item)?),
             "--agent" => opcoes.agent = Some(valor(item)?),
             "--event" => opcoes.event = Some(valor(item)?),
             "--cwd" => opcoes.cwd = Some(std::path::PathBuf::from(valor(item)?)),
@@ -192,11 +225,186 @@ fn numero(texto: &str, opcao: &str) -> Result<u64, Erro> {
         .map_err(|_| Erro::Comando(format!("`{opcao}` espera um número, não `{texto}`")))
 }
 
+/// Duração curta para agenda: segundos nus ou sufixo `s`, `m`, `h`, `d` (`30m`, `2h`, `1d`).
+fn duracao(texto: &str) -> Result<u64, Erro> {
+    let texto = texto.trim();
+    let (numero, multiplicador) = match texto.as_bytes().last().copied() {
+        Some(b's') => (&texto[..texto.len() - 1], 1_u64),
+        Some(b'm') => (&texto[..texto.len() - 1], 60),
+        Some(b'h') => (&texto[..texto.len() - 1], 3_600),
+        Some(b'd') => (&texto[..texto.len() - 1], 86_400),
+        _ => (texto, 1),
+    };
+    let valor: u64 = numero.parse().map_err(|_| {
+        Erro::Comando(format!(
+            "`--after` precisa de tempo como 30m, 2h ou 1d: `{texto}`"
+        ))
+    })?;
+    if valor == 0 {
+        return Err(Erro::Comando(
+            "`--after` precisa de um tempo maior que zero".to_owned(),
+        ));
+    }
+    valor
+        .checked_mul(multiplicador)
+        .ok_or_else(|| Erro::Comando("`--after` passou do limite".to_owned()))
+}
+
 /// Traduz o subcomando no pedido que vai para o socket.
 fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
     let acao = match comando {
         "open" => Acao::AbrirJanela {
             worktree: worktree(opcoes)?,
+        },
+        "settings" => Acao::AbrirConfiguracoes {
+            secao: opcoes.pos.get(1).cloned(),
+        },
+        "repo" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => return Ok(Pedido::Consulta(Consulta::Repos)),
+            Some(acao @ ("add" | "remove")) => {
+                let caminho = opcoes
+                    .pos
+                    .get(2)
+                    .filter(|caminho| !caminho.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| opcoes.repo.clone().map(PathBuf::from))
+                    .ok_or_else(|| Erro::Comando(format!("`repo {acao}` precisa de <caminho>")))?;
+                if acao == "add" {
+                    Acao::AbrirRepositorio { caminho }
+                } else {
+                    Acao::RemoverRepositorio { caminho }
+                }
+            }
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `repo` (list, add, remove)".to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `repo` desconhecido: `{outro}`"
+                )));
+            }
+        },
+        "worktree" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => return Ok(Pedido::Consulta(Consulta::Worktrees)),
+            Some("new") => {
+                let repositorio = opcoes
+                    .repo
+                    .clone()
+                    .or_else(|| opcoes.pos.get(2).cloned())
+                    .or_else(|| std::env::var("ARAPUA_ROOT_PATH").ok())
+                    .map(PathBuf::from)
+                    .ok_or_else(|| {
+                        Erro::Comando("`worktree new` precisa do repositório".to_owned())
+                    })?;
+                Acao::CriarWorktree {
+                    repositorio,
+                    branch: exigir(&opcoes.branch, "--branch")?,
+                    base: opcoes.base.clone(),
+                    prompt: opcoes.prompt.clone(),
+                }
+            }
+            Some(acao @ ("select" | "archive" | "unarchive" | "pin" | "unpin" | "delete")) => {
+                let caminho = opcoes
+                    .pos
+                    .get(2)
+                    .map(PathBuf::from)
+                    .or_else(|| opcoes.worktree.clone().map(PathBuf::from))
+                    .ok_or_else(|| {
+                        Erro::Comando(format!("`worktree {acao}` precisa de <caminho>"))
+                    })?;
+                match acao {
+                    "select" => Acao::SelecionarWorktree(caminho),
+                    "archive" => Acao::ArquivarWorktree {
+                        caminho,
+                        arquivada: true,
+                    },
+                    "unarchive" => Acao::ArquivarWorktree {
+                        caminho,
+                        arquivada: false,
+                    },
+                    "pin" => Acao::DefinirFixo {
+                        caminho,
+                        fixa: true,
+                    },
+                    "unpin" => Acao::DefinirFixo {
+                        caminho,
+                        fixa: false,
+                    },
+                    _ => Acao::ApagarWorktree(caminho),
+                }
+            }
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `worktree` (list, new, select, archive, delete)"
+                        .to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `worktree` desconhecido: `{outro}`"
+                )));
+            }
+        },
+        "agenda" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => return Ok(Pedido::Consulta(Consulta::Agenda)),
+            Some("add") => {
+                let caminho = worktree(opcoes)?.ok_or_else(|| {
+                    Erro::Comando("`agenda add` precisa de --worktree <worktree>".to_owned())
+                })?;
+                let script = opcoes
+                    .script
+                    .clone()
+                    .filter(|valor| !valor.trim().is_empty());
+                let prompt = opcoes
+                    .prompt
+                    .clone()
+                    .filter(|valor| !valor.trim().is_empty());
+                if script.is_some() == prompt.is_some() {
+                    return Err(Erro::Comando(
+                        "`agenda add` precisa de --script <id> ou --prompt <texto> (só um)"
+                            .to_owned(),
+                    ));
+                }
+                if !opcoes.on_failure && opcoes.after.is_none() {
+                    return Err(Erro::Comando(
+                        "`agenda add` precisa de --after <tempo> (ex.: 30m) ou --on-failure"
+                            .to_owned(),
+                    ));
+                }
+                Acao::Agendar {
+                    worktree: caminho,
+                    nome: opcoes.name.clone(),
+                    script,
+                    prompt,
+                    atraso_segundos: opcoes.after,
+                    apos_falha: opcoes.on_failure,
+                }
+            }
+            Some("cancel") => {
+                let id = opcoes
+                    .pos
+                    .get(2)
+                    .filter(|id| !id.trim().is_empty())
+                    .cloned()
+                    .ok_or_else(|| Erro::Comando("`agenda cancel` precisa de <id>".to_owned()))?;
+                Acao::CancelarAgendamento { id }
+            }
+            None => {
+                return Err(Erro::Comando(
+                    "falta o subcomando de `agenda` (list, add, cancel)".to_owned(),
+                ));
+            }
+            Some(outro) => {
+                return Err(Erro::Comando(format!(
+                    "subcomando de `agenda` desconhecido: `{outro}`"
+                )));
+            }
+        },
+        "broadcast" => Acao::Difundir {
+            texto: exigir(&opcoes.input, "-i/--input")?,
+            todos: opcoes.all,
         },
         "tab" => match opcoes.pos.get(1).map(String::as_str) {
             Some("list") => {
@@ -479,6 +687,15 @@ fn mostrar(resposta: Resposta, so_focada: bool) -> Saida {
             }
             Saida::Codigo(0)
         }
+        Resposta::Repos(lista) => {
+            for info in lista {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    info.id, info.name, info.kind, info.worktrees
+                );
+            }
+            Saida::Codigo(0)
+        }
         Resposta::Worktrees(lista) => {
             for info in lista {
                 println!(
@@ -491,7 +708,22 @@ fn mostrar(resposta: Resposta, so_focada: bool) -> Saida {
             }
             Saida::Codigo(0)
         }
+        Resposta::Agenda(lista) => {
+            for info in lista {
+                println!("{}", linha_de_agendamento(&info));
+            }
+            Saida::Codigo(0)
+        }
     }
+}
+
+/// Linha de TSV de um agendamento (`id`, nome, worktree, ação, quando).
+#[must_use]
+pub fn linha_de_agendamento(info: &AgendaInfo) -> String {
+    format!(
+        "{}\t{}\t{}\t{}\t{}",
+        info.id, info.nome, info.worktree, info.acao, info.quando
+    )
 }
 
 /// Linha de TSV de uma aba (`id`, focada, título).
@@ -672,6 +904,57 @@ mod tests {
             Pedido::Acao {
                 acao: Acao::AbrirJanela { worktree: None },
                 origem: Origem::Cli
+            }
+        );
+    }
+
+    #[test]
+    fn repo_worktree_e_settings_viram_pedido() {
+        let pedido = |itens: &[&str]| {
+            montar(itens[0], &analisar(&args(itens)).expect("opções")).expect("pedido")
+        };
+
+        assert_eq!(pedido(&["repo", "list"]), Pedido::Consulta(Consulta::Repos));
+        assert_eq!(
+            pedido(&["worktree", "list"]),
+            Pedido::Consulta(Consulta::Worktrees)
+        );
+        assert_eq!(
+            pedido(&[
+                "worktree",
+                "new",
+                "/home/ana/api",
+                "--branch",
+                "feat/x",
+                "--prompt",
+                "oi"
+            ]),
+            Pedido::Acao {
+                acao: Acao::CriarWorktree {
+                    repositorio: PathBuf::from("/home/ana/api"),
+                    branch: "feat/x".into(),
+                    base: None,
+                    prompt: Some("oi".into()),
+                },
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["settings", "terminal"]),
+            Pedido::Acao {
+                acao: Acao::AbrirConfiguracoes {
+                    secao: Some("terminal".into())
+                },
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["repo", "add", "/home/ana/api"]),
+            Pedido::Acao {
+                acao: Acao::AbrirRepositorio {
+                    caminho: PathBuf::from("/home/ana/api")
+                },
+                origem: Origem::Cli,
             }
         );
     }
@@ -874,5 +1157,120 @@ mod tests {
         assert_eq!(opcoes.timeout(), super::TIMEOUT_PADRAO);
         assert!(opcoes.pos.is_empty());
         assert_eq!(socket::TETO_LINHA, 64 * 1024);
+    }
+}
+
+#[cfg(test)]
+mod broadcast_cli_tests {
+    use super::*;
+
+    fn argv(itens: &[&str]) -> Vec<String> {
+        itens.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn agenda_add_list_e_cancel_viram_pedido() {
+        let opcoes = analisar(&argv(&[
+            "agenda",
+            "add",
+            "--worktree",
+            "/repo/wt",
+            "--script",
+            "test",
+            "--after",
+            "2h",
+            "--name",
+            "testes",
+        ]))
+        .expect("opções");
+        assert_eq!(
+            montar("agenda", &opcoes).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::Agendar {
+                    worktree: PathBuf::from("/repo/wt"),
+                    nome: Some("testes".into()),
+                    script: Some("test".into()),
+                    prompt: None,
+                    atraso_segundos: Some(7200),
+                    apos_falha: false,
+                },
+                origem: Origem::Cli,
+            }
+        );
+
+        let falha = analisar(&argv(&[
+            "agenda",
+            "add",
+            "-w",
+            "/repo/wt",
+            "--prompt",
+            "revise",
+            "--on-failure",
+        ]))
+        .expect("opções");
+        assert!(matches!(
+            montar("agenda", &falha).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::Agendar {
+                    apos_falha: true,
+                    atraso_segundos: None,
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let lista = analisar(&argv(&["agenda", "list"])).expect("opções");
+        assert_eq!(
+            montar("agenda", &lista).expect("pedido"),
+            Pedido::Consulta(Consulta::Agenda)
+        );
+        let cancelar = analisar(&argv(&["agenda", "cancel", "ag-1-0"])).expect("opções");
+        assert_eq!(
+            montar("agenda", &cancelar).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::CancelarAgendamento {
+                    id: "ag-1-0".into()
+                },
+                origem: Origem::Cli,
+            }
+        );
+
+        assert!(
+            analisar(&argv(&[
+                "agenda", "add", "-w", "/x", "--prompt", "oi", "--after", "0"
+            ]))
+            .is_err()
+        );
+        assert!(
+            analisar(&argv(&[
+                "agenda", "add", "-w", "/x", "--prompt", "oi", "--after", "2w"
+            ]))
+            .is_err()
+        );
+        assert!(
+            montar(
+                "agenda",
+                &analisar(&argv(&["agenda", "add", "-w", "/x", "--prompt", "oi"])).expect("opções")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn broadcast_vira_pedido_com_texto_e_escopo() {
+        let opcoes = analisar(&argv(&["broadcast", "-i", "teste tudo", "--all"])).expect("opções");
+        assert_eq!(
+            montar("broadcast", &opcoes).expect("pedido"),
+            Pedido::Acao {
+                acao: Acao::Difundir {
+                    texto: "teste tudo".into(),
+                    todos: true,
+                },
+                origem: Origem::Cli,
+            }
+        );
+        let sem_texto = analisar(&argv(&["broadcast", "--all"])).expect("opções");
+        assert!(montar("broadcast", &sem_texto).is_err());
     }
 }

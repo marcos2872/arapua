@@ -80,6 +80,33 @@ pub enum Acao {
         /// Título novo.
         titulo: String,
     },
+    /// Envia o mesmo texto (com Enter) a todos os agentes vivos do escopo.
+    Difundir {
+        /// Texto a digitar.
+        texto: String,
+        /// `true` = todos os projetos da janela; `false` = worktree ativa.
+        todos: bool,
+    },
+    /// Enfileira um agendamento simples numa worktree (horário ou após falha de script).
+    Agendar {
+        /// Worktree onde a ação roda (a branch sai dela).
+        worktree: PathBuf,
+        /// Rótulo opcional na fila.
+        nome: Option<String>,
+        /// Id do script (`scripts.json`) a rodar.
+        script: Option<String>,
+        /// Prompt enviado ao agente padrão (exclusivo com `script`).
+        prompt: Option<String>,
+        /// Atraso em segundos a partir de agora (obrigatório sem `apos_falha`).
+        atraso_segundos: Option<u64>,
+        /// Dispara quando um script do mesmo projeto falhar.
+        apos_falha: bool,
+    },
+    /// Cancela um agendamento pendente pelo id.
+    CancelarAgendamento {
+        /// Id devolvido por `agenda list`.
+        id: String,
+    },
     /// Digita o texto na aba e dá Enter (`03` §10.1: feito para prompt de agente).
     EnviarTexto {
         /// Aba alvo.
@@ -134,6 +161,27 @@ pub enum Acao {
         /// Seção pedida (nome do `03` §10.1).
         secao: Option<String>,
     },
+    /// Abre um repositório/pasta na sidebar.
+    AbrirRepositorio {
+        /// Caminho do repositório ou pasta.
+        caminho: PathBuf,
+    },
+    /// Tira um repositório da sidebar (não apaga do disco).
+    RemoverRepositorio {
+        /// Caminho do repositório.
+        caminho: PathBuf,
+    },
+    /// Cria uma worktree nova, com prompt opcional para um agente.
+    CriarWorktree {
+        /// Caminho da raiz do repositório (ou de uma worktree dele).
+        repositorio: PathBuf,
+        /// Nome da branch nova.
+        branch: String,
+        /// Ref base; `None` usa `HEAD`.
+        base: Option<String>,
+        /// Prompt inicial de um agente na primeira aba.
+        prompt: Option<String>,
+    },
     /// Presença de agente reportada de fora do terminal (agente client/server, como o OpenCode).
     ///
     /// O agente shared-daemon não tem o tty da aba nem o env da sessão: ele fala pelo socket, e o
@@ -153,6 +201,8 @@ pub enum Acao {
 /// Consulta de estado, sem efeito colateral.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Consulta {
+    /// Repositórios abertos (sidebar).
+    Repos,
     /// Repositórios e worktrees abertos.
     Worktrees,
     /// Abas da worktree (ou da ativa).
@@ -165,6 +215,8 @@ pub enum Consulta {
         /// Caminho da worktree.
         worktree: Option<PathBuf>,
     },
+    /// Fila de agendamentos pendente.
+    Agenda,
 }
 
 /// Pedido completo, com a origem (que a política consulta).
@@ -217,6 +269,19 @@ impl Status {
     }
 }
 
+/// Um repositório na resposta de consulta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoInfo {
+    /// Caminho percent-encoded (id público).
+    pub id: String,
+    /// Nome exibido.
+    pub name: String,
+    /// `git` ou `folder`.
+    pub kind: String,
+    /// Quantas worktrees ele tem.
+    pub worktrees: usize,
+}
+
 /// Uma worktree na resposta de consulta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeInfo {
@@ -243,6 +308,21 @@ pub struct TabInfo {
     pub title: String,
 }
 
+/// Um agendamento na resposta de consulta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgendaInfo {
+    /// Id curto do agendamento.
+    pub id: String,
+    /// Rótulo exibido.
+    pub nome: String,
+    /// Caminho percent-encoded da worktree (id público).
+    pub worktree: String,
+    /// Ação (`script:<id>` ou `prompt:<texto>`).
+    pub acao: String,
+    /// Gatilho (`<unix>` ou `falha`).
+    pub quando: String,
+}
+
 /// Um painel na resposta de consulta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneInfo {
@@ -262,12 +342,16 @@ pub enum Resposta {
         /// Id criado.
         id: Option<u64>,
     },
+    /// Repositórios abertos.
+    Repos(Vec<RepoInfo>),
     /// Worktrees abertas.
     Worktrees(Vec<WorktreeInfo>),
     /// Abas.
     Tabs(Vec<TabInfo>),
     /// Painéis.
     Panes(Vec<PaneInfo>),
+    /// Agendamentos pendentes.
+    Agenda(Vec<AgendaInfo>),
     /// Não deu: a mensagem vai para o stderr do CLI.
     Erro(String),
 }
@@ -299,6 +383,17 @@ struct Params {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct RepoWire {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    worktrees: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct WorktreeWire {
     id: String,
     #[serde(default)]
@@ -321,6 +416,19 @@ struct TabWire {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct AgendaWire {
+    id: String,
+    #[serde(default)]
+    nome: String,
+    #[serde(default)]
+    worktree: String,
+    #[serde(default)]
+    acao: String,
+    #[serde(default)]
+    quando: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct PaneWire {
     id: u64,
     #[serde(default)]
@@ -337,11 +445,15 @@ struct RespostaWire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    repos: Option<Vec<RepoWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     worktrees: Option<Vec<WorktreeWire>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tabs: Option<Vec<TabWire>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     panes: Option<Vec<PaneWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agenda: Option<Vec<AgendaWire>>,
 }
 
 /// Serializa o pedido como uma linha JSON (sem o `\n`).
@@ -358,14 +470,16 @@ pub fn codificar_pedido(pedido: &Pedido) -> String {
             deeplink: None,
             query: Some(
                 match consulta {
+                    Consulta::Repos => "repos",
                     Consulta::Worktrees => "worktrees",
                     Consulta::Tabs { .. } => "tabs",
                     Consulta::Panes { .. } => "panes",
+                    Consulta::Agenda => "agenda",
                 }
                 .to_owned(),
             ),
             params: match consulta {
-                Consulta::Worktrees => None,
+                Consulta::Repos | Consulta::Worktrees | Consulta::Agenda => None,
                 Consulta::Tabs { worktree } | Consulta::Panes { worktree } => {
                     worktree.as_ref().map(|caminho| Params {
                         worktree: Some(deeplink::codificar_id(caminho)),
@@ -404,9 +518,11 @@ pub fn decodificar_pedido(linha: &str) -> Result<Pedido, Erro> {
                 .transpose()?;
 
             match consulta.as_str() {
+                "repos" => Ok(Pedido::Consulta(Consulta::Repos)),
                 "worktrees" => Ok(Pedido::Consulta(Consulta::Worktrees)),
                 "tabs" => Ok(Pedido::Consulta(Consulta::Tabs { worktree })),
                 "panes" => Ok(Pedido::Consulta(Consulta::Panes { worktree })),
+                "agenda" => Ok(Pedido::Consulta(Consulta::Agenda)),
                 outro => Err(Erro::Json(format!("consulta desconhecida: `{outro}`"))),
             }
         }
@@ -428,6 +544,21 @@ pub fn codificar_resposta(resposta: &Resposta) -> String {
         Resposta::Erro(erro) => RespostaWire {
             ok: false,
             error: Some(erro.clone()),
+            ..RespostaWire::default()
+        },
+        Resposta::Repos(lista) => RespostaWire {
+            ok: true,
+            repos: Some(
+                lista
+                    .iter()
+                    .map(|info| RepoWire {
+                        id: info.id.clone(),
+                        name: info.name.clone(),
+                        kind: info.kind.clone(),
+                        worktrees: info.worktrees,
+                    })
+                    .collect(),
+            ),
             ..RespostaWire::default()
         },
         Resposta::Worktrees(lista) => RespostaWire {
@@ -474,6 +605,22 @@ pub fn codificar_resposta(resposta: &Resposta) -> String {
             ),
             ..RespostaWire::default()
         },
+        Resposta::Agenda(lista) => RespostaWire {
+            ok: true,
+            agenda: Some(
+                lista
+                    .iter()
+                    .map(|info| AgendaWire {
+                        id: info.id.clone(),
+                        nome: info.nome.clone(),
+                        worktree: info.worktree.clone(),
+                        acao: info.acao.clone(),
+                        quando: info.quando.clone(),
+                    })
+                    .collect(),
+            ),
+            ..RespostaWire::default()
+        },
     };
 
     serde_json::to_string(&wire).unwrap_or_default()
@@ -486,6 +633,20 @@ pub fn decodificar_resposta(linha: &str) -> Result<Resposta, Erro> {
 
     if let Some(erro) = wire.error {
         return Ok(Resposta::Erro(erro));
+    }
+
+    if let Some(lista) = wire.repos {
+        return Ok(Resposta::Repos(
+            lista
+                .into_iter()
+                .map(|info| RepoInfo {
+                    id: info.id,
+                    name: info.name,
+                    kind: info.kind,
+                    worktrees: info.worktrees,
+                })
+                .collect(),
+        ));
     }
 
     if let Some(lista) = wire.worktrees {
@@ -524,6 +685,21 @@ pub fn decodificar_resposta(linha: &str) -> Result<Resposta, Erro> {
                     id: info.id,
                     focused: info.focused,
                     abas: info.abas,
+                })
+                .collect(),
+        ));
+    }
+
+    if let Some(lista) = wire.agenda {
+        return Ok(Resposta::Agenda(
+            lista
+                .into_iter()
+                .map(|info| AgendaInfo {
+                    id: info.id,
+                    nome: info.nome,
+                    worktree: info.worktree,
+                    acao: info.acao,
+                    quando: info.quando,
                 })
                 .collect(),
         ));
@@ -569,6 +745,17 @@ mod tests {
                 arquivada: true,
             },
             Acao::ApagarWorktree(PathBuf::from("/home/ana/api/.worktrees/x")),
+            Acao::Agendar {
+                worktree: PathBuf::from("/home/ana/api/.worktrees/x"),
+                nome: Some("rotina".into()),
+                script: None,
+                prompt: Some("rode testes".into()),
+                atraso_segundos: Some(3600),
+                apos_falha: false,
+            },
+            Acao::CancelarAgendamento {
+                id: "ag-1-0".into(),
+            },
         ];
 
         for acao in acoes {
@@ -625,6 +812,12 @@ mod tests {
                 worktree: Some(PathBuf::from("/home/ana/api"))
             })
         );
+
+        let agenda = codificar_pedido(&Pedido::Consulta(Consulta::Agenda));
+        assert_eq!(
+            decodificar_pedido(&agenda).expect("pedido"),
+            Pedido::Consulta(Consulta::Agenda)
+        );
     }
 
     #[test]
@@ -661,6 +854,13 @@ mod tests {
                 branch: Some("main".into()),
                 status: Status::Pinned,
                 focused: false,
+            }]),
+            Resposta::Agenda(vec![super::AgendaInfo {
+                id: "ag-1-0".into(),
+                nome: "testes".into(),
+                worktree: "%2Fhome%2Fana".into(),
+                acao: "script:test".into(),
+                quando: "falha".into(),
             }]),
         ];
 

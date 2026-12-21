@@ -296,6 +296,54 @@ Mapa do que existe hoje e onde está coberto. `make check` roda tudo
 | Política: matriz 3 × 2 (política × origem) para apagar e digitar texto | `politica::tests::politica_e_origem_decidem_a_confirmacao` |
 | Política: ação comum nunca pergunta; apagar e digitar são sensíveis; nome ida e volta | `politica::tests::{acao_comum_nunca_espera_confirmacao, apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao, nome_da_politica_ida_e_volta}` |
 
+## Spec 002 — Fase 8
+
+| Funcionalidade | Teste |
+|---|---|
+| Busca no terminal alcança scrollback e destaca a viewport | `terminal::screen::tests::busca_alcanca_o_scrollback_e_destaca_na_viewport` |
+| OSC 8: URI do hyperlink por célula e no grid | `terminal::screen::tests::hyperlink_osc8_aponta_para_a_celula` |
+| Hyperlink só aceita esquemas seguros no clique | `arapua::app::busca::tests::hyperlink_so_aceita_esquemas_seguros` |
+| Fallback de presença por processo/título/tela e sem sobrescrever hook | `core_state::agente::tests::{fallback_detecta_agente_por_processo_titulo_e_tela, fallback_nao_sobrescreve_hook_real_e_some_quando_sai}` |
+| `/proc/<pid>/stat` do processo em primeiro plano | `terminal::pty::tests::stat_do_proc_separa_comm_com_espacos` |
+| Cópia de arquivos locais ignorados para worktree nova | `git_repo::tests::worktree_nova_herda_so_arquivos_locais_ignorados`, `git_repo::tests::wildcard_de_arquivo_local_casa_nome_e_caminho` |
+| Chaves novas de notificação/som/não perturbe/cópia local/fonte do terminal | `arapua::settings::tests::notificacao_do_sistema_som_e_fonte_do_terminal_vao_e_voltam` |
+| `config.json` gerado é JSON válido e `load_de` preserva todas as chaves; todos os temas de terminal ida e volta; escapes de caminho | `arapua::settings::tests::{config_gerado_e_json_valido_e_load_de_preserva_tudo, todos_os_temas_de_terminal_sobrevivem_ao_config, caminho_com_aspas_sobrevive}` |
+| CLI e deeplinks de `repo`, `worktree new/list` e `settings` | `control::cli::tests::repo_worktree_e_settings_viram_pedido`, `control::deeplink::tests::rotas_de_repo_e_worktree_novo` |
+| Temas de terminal: todas as paletas distintas e roundtrip do nome | `terminal::palette::tests::paletas_diferem_entre_si` |
+| Assinatura de linha muda com hyperlink e assinatura de fonte difere por família | `terminal::screen::tests::assinatura_muda_quando_link_ou_texto_muda`, `arapua::ui::terminal_view::tests::assinatura_da_fonte_difere_por_familia` |
+| Atalhos de busca e salto de worktree são `Ctrl+Alt+…` configuráveis | `arapua::keymap::tests::salto_de_worktree_e_busca_tem_ctrl_alt_e_numero` |
+| Seção de Configurações pelo nome do CLI/deeplink | `arapua::ui::settings::tests::secao_pelo_nome_aceita_rotulo_e_aliases` |
+
+## Spec 002 — Fase 9
+
+| Funcionalidade | Teste |
+|---|---|
+| Fila de atenção: ordem por espera, deduplicação aba/agente e agente sem notificação | `core_state::atencao::tests::{ordena_pelo_inicio_da_espera_e_deduplica_aba_agente, agente_esperando_sem_notificacao_entra_na_fila}` |
+| Ações de atenção: focar superfície marca como vista; marcar lido respeita o agente | `core_state::event::atencao_event_tests::{focar_superficie_seleciona_a_aba_e_marca_como_vista, marcar_atencao_lida_marca_so_o_agente_escolhido}` |
+| Revisão: alterações staged/árvore/não rastreado e diff; preparar/despreparar/descartar/commit | `git_repo::fase9_tests::{alteracoes_e_diff_mostram_staged_arvore_e_nao_rastreado, preparar_despreparar_descartar_e_commit}` |
+| Checkpoints: snapshot sem tocar HEAD/índice, listar, restaurar e descartar | `git_repo::fase9_tests::checkpoint_salva_restaura_lista_e_descarta_sem_mexer_no_head` |
+| Descarte de pasta não rastreada preserva arquivos ignorados dentro dela | `git_repo::fase9_tests::descartar_pasta_nao_rastreada_preserva_ignorados` |
+| Atividade pelo último commit e branch integrada na padrão | `git_repo::fase9_tests::atividade_e_branch_integrada` |
+| Broadcast no CLI/deeplink e na política como ação sensível | `control::cli::broadcast_cli_tests::broadcast_vira_pedido_com_texto_e_escopo`, `control::deeplink::broadcast_tests::broadcast_ida_e_volta`, `control::politica::tests::apagar_e_digitar_sao_sensiveis_mas_acao_comum_nao` |
+| Preferências da fase 9 (`defaultAgent`, auto-arquivo/prune, tray) ida e volta e valores inválidos | `arapua::settings::tests::preferencias_da_fase_9_ida_e_volta` |
+| Presets de agente acham PATH, pastas próprias e incluem `amp` | `arapua::app::fase9_presets_tests::presets_acham_path_e_diretorio_proprio_e_incluem_amp` |
+| Ícone ARGB32 do tray e degradação silenciosa sem D-Bus | `arapua::app::tray::tests::{icone_argb_tem_tamanho_e_alpha, falha_de_conexao_marca_tray_indisponivel}` |
+| Auto-arquivo/prune: limite em dias, branch integrada, pin/principal e prune só com confirmação | `arapua::app::fluxo::fase9_auto_tests::{auto_arquivo_respeita_limite_integracao_e_pin, prune_so_pergunta_para_arquivada_e_nunca_apaga_sozinho}` |
+
+## Spec 002 — Fase 10
+
+| Funcionalidade | Teste |
+|---|---|
+| Fila de agendamento: horário vencido, gatilho por falha, remoção e ordem estável | `core_state::agenda::tests::{vencidos_respeita_horario_e_ignora_gatilho_de_falha, por_falha_filtra_projeto_e_gatilho, remover_e_ordem_estavel}` |
+| `SetTabRetomada` guarda o comando de conversa e pede gravação do estado | `core_state::event::tests::set_tab_retomada_guarda_comando_e_pede_gravacao` |
+| Conversas dos agentes: índice Pi (cabeçalho/título), Claude/Codex, filtro por projeto e cache; retomada e uso de tokens/contexto (Pi/Claude/OpenCode por diretório) | `persistence::conversas::tests::{pi_indexa_cabecalho_e_primeira_mensagem_do_usuario, claude_e_codex_acham_id_cwd_e_titulo, indice_do_projeto_filtra_e_ordena_e_persiste, uso_do_pi_le_ultimo_usage_e_janela_do_modelo, uso_claude_soma_campos_e_rejeita_id_inseguro, uso_do_diretorio_opencode_pega_a_sessao_mais_recente_do_projeto}` |
+| Fila de agendamentos persistida e corrupção avisada | `persistence::agenda::tests::fila_faz_ida_e_volta_e_corrompida_avisa` |
+| Skill/MCP conhecidos: instalação/remoção idempotente, dry-run, JSON/TOML preservando terceiros e recusa de conflito | `persistence::extras::tests::{skill_instala_e_remove_idempotente_e_dry_run_nao_grava, mcp_json_instala_sem_apagar_terceiros_e_recusa_colisao, mcp_opencode_usa_mcp_servers_e_respeita_marca, mcp_codex_toml_preserva_config_e_remove_so_o_bloco_gerenciado, caminhos_dos_quatro_agentes_sao_distintos}` |
+| MCP local por stdio: initialize/tools/list, mapeamento para CLI (inclusive agenda), erro propagado, notificação e JSON inválido | `arapua::mcp::tests::{initialize_e_list_dizem_capacidade_de_ferramentas, tools_call_mapeia_para_cli_e_propaga_erro, notificacao_nao_responde_e_json_ruim_vira_erro_de_parse}` |
+| Agenda no CLI/deeplink/protocolo: `agenda add/list/cancel`, atraso `30m/2h/1d`, gatilho por falha, validação e ida e volta | `control::cli::broadcast_cli_tests::agenda_add_list_e_cancel_viram_pedido`, `control::deeplink::tests::agenda_recusa_acao_ambigua_ou_sem_gatilho`, `control::deeplink::tests::codificar_e_o_inverso_de_parse`, `control::proto::tests::resposta_ida_e_volta_para_cada_pagina` |
+| Preferência `showTokenUsage` incluída na ida e volta do `config.json` | `arapua::settings::tests::preferencias_da_fase_9_ida_e_volta` |
+| Agenda recusa atraso que estouraria o instante Unix | `arapua::app::agenda::tests::atraso_grande_e_recusado` |
+
 ## Desempenho (`#[ignore]`, `make bench` e `make quadro`)
 
 Bancadas de medição, não de correção: `#[ignore]` para não entrarem no `make test`, e sempre em

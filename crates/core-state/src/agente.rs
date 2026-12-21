@@ -56,6 +56,8 @@ pub enum Origem {
     Osc3008,
     /// `OSC 7501`, program status.
     Osc7501,
+    /// Fallback por processo em primeiro plano, título e tela (sem hook/OSC).
+    Processo,
 }
 
 /// Presença de um agente numa superfície.
@@ -502,10 +504,164 @@ pub fn sanear(agentes: &mut Vec<Agente>) {
         let valido = match registro.origem {
             Origem::Osc3008 => id_valido(&registro.id),
             Origem::Osc7501 => registro.id.is_empty(),
+            // O fallback é sempre recalculado ao vivo; não sobrevive ao disco.
+            Origem::Processo => false,
         };
 
         valido && !registro.pids.is_empty()
     });
+}
+
+/// Agente detectado sem hook/OSC (processo, título ou texto da tela).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detectado {
+    /// Id do agente (`claude`, `codex`, `opencode`, `pi`).
+    pub agente: String,
+    /// Estado inferido.
+    pub estado: Presenca,
+    /// Pid do processo em primeiro plano, quando conhecido.
+    pub pid: Option<u32>,
+}
+
+/// Infere agente e estado a partir de processo, título e tela (fallback sem hook/OSC).
+///
+/// O palpite só cobre os agentes conhecidos; a tela só distingue espera de trabalho em padrões
+/// conservadores. Sem padrão reconhecido o estado fica `Ocioso` em vez de inventar atenção.
+#[must_use]
+pub fn detectar_fallback(
+    titulo: Option<&str>,
+    tela: Option<&str>,
+    processo: Option<&str>,
+) -> Option<Detectado> {
+    let agente = processo
+        .and_then(agente_do_processo)
+        .or_else(|| titulo.and_then(agente_do_texto))?;
+
+    let estado = tela.map_or(Presenca::Ocioso, estado_da_tela);
+    Some(Detectado {
+        agente: agente.to_owned(),
+        estado,
+        pid: None,
+    })
+}
+
+/// Nome de processo (ou caminho) → id do agente conhecido.
+fn agente_do_processo(processo: &str) -> Option<&'static str> {
+    let nome = processo.rsplit('/').next().unwrap_or(processo).trim();
+    match nome.to_ascii_lowercase().as_str() {
+        "claude" | "claude-code" => Some("claude"),
+        "codex" | "codex-cli" => Some("codex"),
+        "opencode" | "open-code" => Some("opencode"),
+        "pi" | "pi-coding-agent" => Some("pi"),
+        "amp" => Some("amp"),
+        _ => None,
+    }
+}
+
+/// Procura o id de um agente conhecido como palavra no título.
+fn agente_do_texto(texto: &str) -> Option<&'static str> {
+    let texto = texto.to_ascii_lowercase();
+    for (agente, aliases) in [
+        ("claude", &["claude"][..]),
+        ("codex", &["codex"][..]),
+        ("opencode", &["opencode", "open-code"][..]),
+        ("pi", &["pi-coding-agent", "pi"][..]),
+        ("amp", &["amp"][..]),
+    ] {
+        for alias in aliases {
+            let mut inicio = 0;
+            while let Some(pos) = texto[inicio..].find(alias) {
+                let antes = inicio + pos;
+                let depois = antes + alias.len();
+                let fronteira = |c: Option<char>| c.is_none_or(|c| !c.is_ascii_alphanumeric());
+                if fronteira(texto[..antes].chars().next_back())
+                    && fronteira(texto[depois..].chars().next())
+                {
+                    return Some(agente);
+                }
+                inicio = depois;
+            }
+        }
+    }
+    None
+}
+
+/// Heurística conservadora de estado pela tela (usada só quando o hook não fala).
+fn estado_da_tela(tela: &str) -> Presenca {
+    let texto = tela.to_ascii_lowercase();
+    let espera = [
+        "do you want to",
+        "would you like to",
+        "allow this",
+        "permission",
+        "press enter",
+        "waiting for",
+        "(y/n)",
+        "[y/n]",
+        "yes/no",
+    ];
+    if espera.iter().any(|padrao| texto.contains(padrao)) {
+        return Presenca::Aguardando;
+    }
+    let trabalhando = [
+        "esc to interrupt",
+        "working…",
+        "working...",
+        "thinking…",
+        "thinking...",
+        "running…",
+        "running...",
+    ];
+    if trabalhando.iter().any(|padrao| texto.contains(padrao)) {
+        return Presenca::Trabalhando;
+    }
+    Presenca::Ocioso
+}
+
+/// Aplica o fallback de processo/título/tela sem sobrescrever um hook/OSC real do mesmo agente.
+///
+/// Devolve `true` se a lista de agentes mudou. Sem detecção, só saem os registros de fallback.
+pub fn aplicar_fallback(agentes: &mut Vec<Agente>, detectado: Option<&Detectado>) -> bool {
+    let antes = agentes.clone();
+
+    let bloqueado = detectado.is_some()
+        && agentes
+            .iter()
+            .any(|registro| registro.origem == Origem::Osc3008);
+
+    agentes.retain(|registro| {
+        registro.origem != Origem::Processo
+            || (!bloqueado && detectado.is_some_and(|d| d.agente == registro.id))
+    });
+
+    if let Some(detectado) = detectado
+        && !bloqueado
+    {
+        match agentes
+            .iter_mut()
+            .find(|registro| registro.origem == Origem::Processo && registro.id == detectado.agente)
+        {
+            Some(registro) => {
+                if registro.estado != detectado.estado {
+                    registro.estado = detectado.estado;
+                    registro.reconhecido = false;
+                }
+                if let Some(pid) = detectado.pid
+                    && registro.pids.as_slice() != [pid]
+                {
+                    registro.pids = vec![pid];
+                }
+            }
+            None => {
+                let mut novo =
+                    Agente::novo(detectado.agente.clone(), detectado.estado, Origem::Processo);
+                novo.pids.extend(detectado.pid);
+                agentes.push(novo);
+            }
+        }
+    }
+
+    agentes != &antes
 }
 
 /// Um registro por agente, com o estado mais urgente de todos (o badge é do agente, não da aba).
@@ -622,9 +778,9 @@ pub fn base64(texto: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Agente, EventoPresenca, ID_PROGRAMA, Origem, Presenca, Sinal, Status, aplicar,
-        aplicar_status, base64, interpretar_3008, interpretar_7501, reconhecer, resumo, sanear,
-        sanitizar, varrer,
+        Agente, Detectado, EventoPresenca, ID_PROGRAMA, Origem, Presenca, Sinal, Status, aplicar,
+        aplicar_fallback, aplicar_status, base64, detectar_fallback, interpretar_3008,
+        interpretar_7501, reconhecer, resumo, sanear, sanitizar, varrer,
     };
 
     fn presenca(evento: &str, pid: Option<u32>) -> Sinal {
@@ -1111,6 +1267,46 @@ mod tests {
             "o urgente vence"
         );
         assert_eq!(escolhidos[1].id, "pi");
+    }
+
+    #[test]
+    fn fallback_detecta_agente_por_processo_titulo_e_tela() {
+        let detectado = detectar_fallback(
+            None,
+            Some("Do you want to continue? (y/n)"),
+            Some("/usr/bin/claude"),
+        )
+        .expect("detecta claude");
+        assert_eq!(detectado.agente, "claude");
+        assert_eq!(detectado.estado, Presenca::Aguardando);
+
+        let pelo_titulo = detectar_fallback(Some("codex · workspace"), None, None).expect("título");
+        assert_eq!(pelo_titulo.agente, "codex");
+        assert_eq!(pelo_titulo.estado, Presenca::Ocioso);
+
+        assert!(detectar_fallback(Some("rodando: spin"), None, Some("spin")).is_none());
+        assert!(detectar_fallback(None, None, Some("bash")).is_none());
+    }
+
+    #[test]
+    fn fallback_nao_sobrescreve_hook_real_e_some_quando_sai() {
+        let mut agentes = Vec::new();
+        aplicar(&mut agentes, &presenca("busy", Some(42)));
+        let detectado = Detectado {
+            agente: "claude".to_owned(),
+            estado: Presenca::Aguardando,
+            pid: Some(42),
+        };
+
+        assert!(!aplicar_fallback(&mut agentes, Some(&detectado)));
+        assert_eq!(agentes.len(), 1, "só o registro do hook");
+        assert_eq!(agentes[0].estado, Presenca::Trabalhando);
+
+        let mut so_fallback = Vec::new();
+        assert!(aplicar_fallback(&mut so_fallback, Some(&detectado)));
+        assert_eq!(so_fallback[0].origem, Origem::Processo);
+        assert!(aplicar_fallback(&mut so_fallback, None));
+        assert!(so_fallback.is_empty());
     }
 
     #[test]

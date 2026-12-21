@@ -23,6 +23,9 @@ sessions = { path = "../sessions" }
 terminal = { path = "../terminal" }
 gpui.workspace = true
 
+# Tray opcional (StatusNotifierItem/DBusMenu) via D-Bus; já vem na árvore pelo ashpd/GPUI.
+zbus = "5"
+
 # `Frame`/`ImageBuffer` do `RenderImage` do GPUI. Já vem na árvore pelo próprio GPUI: o
 # `paint_image` recebe textura, e não bytes, justamente para não decodificar por quadro.
 image = "0.25"
