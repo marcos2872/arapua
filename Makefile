@@ -141,7 +141,7 @@ package-deb: stage ## gera dist/arapua_<versão>_<arch>.deb (dpkg-deb)
 		echo 'Priority: optional'; \
 		echo 'Architecture: $(DEB_ARCH)'; \
 		echo 'Maintainer: arapua <arapua@localhost>'; \
-		echo 'Depends: libc6, libwayland-client0, libxkbcommon0, libfontconfig1, libfreetype6, libvulkan1, libx11-6'; \
+		echo 'Depends: libc6, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libfreetype6, libvulkan1, libx11-6'; \
 		echo 'Description: Centro de comando nativo para agentes de codigo'; \
 		echo ' Terminal GPU com worktrees, sessoes persistentes (zmx) e presenca de agentes.'; \
 	} > "$(DIST)/deb/DEBIAN/control"; \
@@ -167,6 +167,8 @@ package-rpm: stage ## gera dist/arapua-<versão>-1.<arch>.rpm (rpmbuild)
 		echo '/usr/share/applications/arapua.desktop'; \
 		echo '/usr/share/icons/hicolor/scalable/apps/arapua.svg'; \
 		echo '%dir /usr/share/doc/arapua'; \
+		echo '/usr/share/doc/arapua/LICENSE-APACHE'; \
+		echo '/usr/share/doc/arapua/LICENSE-MIT'; \
 	} > "$(DIST)/rpmbuild/SPECS/arapua.spec"
 	rpmbuild -bb --define "_topdir $(CURDIR)/$(DIST)/rpmbuild" "$(DIST)/rpmbuild/SPECS/arapua.spec"
 	@cp "$(DIST)"/rpmbuild/RPMS/*/*.rpm "$(DIST)/" 2>/dev/null || true
