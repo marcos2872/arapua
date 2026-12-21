@@ -56,8 +56,8 @@ impl Root {
                 let numero = numeradas
                     .iter()
                     .position(|id| *id == worktree.id)
-                    .filter(|indice| *indice < 9)
-                    .map(|indice| format!("Ctrl+{}", indice + 1));
+                    .filter(|indice| *indice < Shortcut::WORKTREE_SHORTCUTS.len())
+                    .map(|indice| self.chord_label(Shortcut::WORKTREE_SHORTCUTS[indice]));
                 itens.push(item(
                     format!("worktree-{}", worktree.id.get()),
                     format!("ir para {}", worktree.name),

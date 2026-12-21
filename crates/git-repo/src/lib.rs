@@ -1035,20 +1035,28 @@ pub fn descartar_arquivo(path: &Path, arquivo: &str, estado: &str) -> Result<(),
         });
     }
 
-    if estado.starts_with("??") || estado.starts_with('A') {
+    if estado.starts_with("??") {
+        let alvo = path.join(arquivo);
+        if alvo.is_dir() {
+            // `git clean -fd` (sem `-x`) apaga só o que o git enxerga: arquivos ignorados
+            // dentro da pasta continuam no disco (`remove_dir_all` levava `.env` junto).
+            return git(path, &["clean", "-fd", "--", arquivo]).map(|_| ());
+        }
+        return match std::fs::remove_file(&alvo) {
+            Ok(()) => Ok(()),
+            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(erro) => Err(Error::Io(erro)),
+        };
+    }
+
+    if estado.starts_with('A') {
         let _ = git(path, &["rm", "-f", "--cached", "--", arquivo]);
         let alvo = path.join(arquivo);
-        let resultado = if alvo.is_dir() {
-            std::fs::remove_dir_all(&alvo)
-        } else {
-            std::fs::remove_file(&alvo)
+        return match std::fs::remove_file(&alvo) {
+            Ok(()) => Ok(()),
+            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(erro) => Err(Error::Io(erro)),
         };
-        match resultado {
-            Ok(()) => {}
-            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => {}
-            Err(erro) => return Err(Error::Io(erro)),
-        }
-        return Ok(());
     }
 
     git(
@@ -1144,9 +1152,14 @@ pub fn salvar_checkpoint(path: &Path, escopo: &str) -> Result<Checkpoint, Error>
         git_com_env(path, &["read-tree", "HEAD"], &envs)?;
         git_com_env(path, &["add", "-A"], &envs)?;
         let tree = git_com_env(path, &["write-tree"], &envs)?;
-        let commit = git(
+        // Snapshot interno não depende da identidade git configurada pelo usuário.
+        let commit = git_com_env(
             path,
             &[
+                "-c",
+                "user.name=arapua",
+                "-c",
+                "user.email=arapua@localhost",
                 "commit-tree",
                 tree.trim(),
                 "-p",
@@ -1154,6 +1167,7 @@ pub fn salvar_checkpoint(path: &Path, escopo: &str) -> Result<Checkpoint, Error>
                 "-m",
                 "checkpoint arapua",
             ],
+            &[],
         )?;
         Ok(commit.trim().to_owned())
     })();
@@ -1323,6 +1337,8 @@ mod fase9_tests {
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("tempdir");
         rodar_git(dir.path(), &["init", "-q", "-b", "main"]);
+        rodar_git(dir.path(), &["config", "user.name", "arapua"]);
+        rodar_git(dir.path(), &["config", "user.email", "arapua@example.com"]);
         std::fs::write(dir.path().join("arquivo.txt"), "um\ndois\n").expect("arquivo");
         rodar_git(dir.path(), &["add", "."]);
         rodar_git(dir.path(), &["commit", "-q", "-m", "inicial"]);
@@ -1462,5 +1478,29 @@ mod fase9_tests {
             &["merge", "-q", "--no-ff", "feature", "-m", "merge"],
         );
         assert!(branch_integrada(dir.path(), "feature").expect("consulta"));
+    }
+
+    #[test]
+    fn descartar_pasta_nao_rastreada_preserva_ignorados() {
+        let dir = repo();
+        std::fs::write(dir.path().join(".gitignore"), "pasta/segredo.txt\n").expect("gitignore");
+        rodar_git(dir.path(), &["add", ".gitignore"]);
+        rodar_git(dir.path(), &["commit", "-q", "-m", "ignora"]);
+        std::fs::create_dir_all(dir.path().join("pasta")).expect("pasta");
+        std::fs::write(dir.path().join("pasta/novo.txt"), "novo\n").expect("novo");
+        std::fs::write(dir.path().join("pasta/segredo.txt"), "SEGREDO=1\n").expect("segredo");
+
+        let lista = alteracoes(dir.path()).expect("lê");
+        let pasta = lista
+            .iter()
+            .find(|a| a.caminho == "pasta/" && a.nao_rastreado)
+            .expect("pasta não rastreada");
+        descartar_arquivo(dir.path(), &pasta.caminho, &pasta.estado).expect("descarta");
+
+        assert!(!dir.path().join("pasta/novo.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("pasta/segredo.txt")).expect("lê"),
+            "SEGREDO=1\n"
+        );
     }
 }

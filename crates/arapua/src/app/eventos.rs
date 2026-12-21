@@ -248,28 +248,6 @@ impl Root {
 
         let keystroke = &event.keystroke;
 
-        // `Ctrl+F` abre a busca no terminal (o terminal não usa o keymap de `Ctrl+Alt+…`
-        // porque buscar é uma ação de terminal como copiar/colar).
-        if keystroke.modifiers.control
-            && !keystroke.modifiers.alt
-            && !keystroke.modifiers.shift
-            && keystroke.key.eq_ignore_ascii_case("f")
-        {
-            self.abrir_busca(cx);
-            return;
-        }
-
-        // `Ctrl+1…9` salta para a worktree visível na posição (atalho de terminal, como Ctrl+F).
-        if keystroke.modifiers.control
-            && !keystroke.modifiers.alt
-            && !keystroke.modifiers.shift
-            && let Some(numero) = keystroke.key.chars().next().and_then(|c| c.to_digit(10))
-            && (1..=9).contains(&numero)
-        {
-            self.saltar_worktree(numero as usize, cx);
-            return;
-        }
-
         // Chord que é atalho do app não vaza para o shell: o keymap já despachou a ação.
         if keymap::resolve(keystroke, &self.settings.shortcuts).is_some() {
             return;
@@ -1040,7 +1018,7 @@ impl Root {
             .collect()
     }
 
-    /// `Ctrl+1…9`: salta para a worktree visível de índice 1..9.
+    /// `Ctrl+Alt+1…9`: salta para a worktree visível de índice 1..9.
     pub(super) fn saltar_worktree(&mut self, numero: usize, cx: &mut Context<Self>) {
         if let Some(id) = self
             .worktrees_visiveis()

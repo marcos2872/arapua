@@ -63,13 +63,17 @@ pub enum Permissao {
 ///
 /// Fechar aba ou painel não é sensível: a sessão do `zmx` continua viva. Digitar texto é uma
 /// ação que executa comandos no shell, então um deeplink externo precisa de confirmação como
-/// apagar uma worktree.
+/// apagar uma worktree. Criar worktree também: o deeplink pode ligar o agente num prompt e ainda
+/// copiar os arquivos ignorados do checkout principal (`.env` e afins). Cancelar um agendamento
+/// mexe na fila persistida do usuário.
 #[must_use]
 pub fn sensivel(acao: &Acao) -> bool {
     matches!(
         acao,
         Acao::ApagarWorktree(_)
             | Acao::Agendar { .. }
+            | Acao::CancelarAgendamento { .. }
+            | Acao::CriarWorktree { .. }
             | Acao::Difundir { .. }
             | Acao::EnviarTexto { .. }
             | Acao::NovaAba {
@@ -172,6 +176,21 @@ mod tests {
             prompt: None,
             atraso_segundos: Some(60),
             apos_falha: false,
+        }));
+        assert!(sensivel(&Acao::CancelarAgendamento {
+            id: "ag-1-0".into()
+        }));
+        assert!(sensivel(&Acao::CriarWorktree {
+            repositorio: PathBuf::from("/tmp/repo"),
+            branch: "nova".into(),
+            base: None,
+            prompt: Some("oi".into()),
+        }));
+        assert!(sensivel(&Acao::CriarWorktree {
+            repositorio: PathBuf::from("/tmp/repo"),
+            branch: "nova".into(),
+            base: None,
+            prompt: None,
         }));
         assert!(sensivel(&Acao::NovaAba {
             worktree: None,

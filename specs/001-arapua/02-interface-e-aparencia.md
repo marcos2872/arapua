@@ -166,8 +166,9 @@ alternativa.
 - A marca do agente (até 3 por linha) abre o popover de notificações da worktree; o ponto
   agregado aparece quando há qualquer não lida, inclusive a de agente.
 - **Não existem**: seleção múltipla, ↑↓ dentro da sidebar (o ciclo é `Ctrl+Alt+↑/↓`: ↑ anterior,
-  ↓ próxima, sem foco na lista), slots `Ctrl+1…Ctrl+9`, drag-and-drop de
-  reordenação, linha em criação com menu próprio, conexão remota e "editar conexão".
+  ↓ próxima, sem foco na lista), drag-and-drop de reordenação, linha em criação com menu próprio,
+  conexão remota e "editar conexão". O salto rápido é `Ctrl+Alt+1…9` (`worktree_1…worktree_9`,
+  configurável como qualquer atalho), com o chord mostrado na paleta.
 
 ## 3. Painel de terminal
 
@@ -233,7 +234,10 @@ alternativa.
 
 ### 3.5 Barra de busca (Find)
 
-**Não existe**: não há busca na grade nem atalhos `Ctrl+F`/`Ctrl+G`.
+Barra flutuante no canto superior direito do painel focado, aberta por `Ctrl+Alt+S` (`search`,
+configurável) ou item da paleta; digita, `↵`/`⇧↵` navegam, `Esc` fecha e limpa os destaques de
+todos os terminais. A busca cobre scrollback + viewport (`ghostty_vt::search::Search`). Não
+rouba `Ctrl+F`/`Ctrl+G` do shell e das TUIs.
 
 ## 4. Inspetor
 
@@ -315,8 +319,8 @@ Implementado como **tela cheia dentro da janela** (`Ctrl+Alt+,` ou menu ☰ → 
 como janela separada: header com voltar, conteúdo na coluna da esquerda e a **navegação das seções
 à direita**. Cada linha é `rótulo | controle`, com a dica curta embaixo.
 
-As sete seções (`ui::settings::Section`), na ordem da navegação: `geral`, `atalhos`, `terminal`,
-`notificações`, `agentes`, `scripts` e `dev`.
+As oito seções (`ui::settings::Section`), na ordem da navegação: `geral`, `atalhos`, `terminal`,
+`notificações`, `agentes`, `scripts`, `agenda` e `dev`.
 
 A navegação agrupa as seções existentes sob **Preferências**, **Automação** e **Desenvolvimento**;
 os grupos organizam a lista sem ocultar opções.
@@ -345,8 +349,9 @@ os grupos organizam a lista sem ocultar opções.
 | scripts | arquivo global + lista | os comandos **globais** com `editar`, `remover` e `adicionar` (os do repositório se gerenciam no botão `Run`) |
 | terminal | tema do terminal | **cartões com preview** (nome + as 16 cores + um `+` verde / `-` vermelho sintéticos), um por paleta: `xterm` / `tomorrow` / `solarized-dark` (ver 8.2) |
 | terminal | fonte do terminal | stepper 9–22 px, o mesmo valor de `Ctrl+Alt+I` / `Ctrl+Alt+O` |
-| atalhos | tabela dos 25 atalhos | captura da combinação, recusa de conflito (com o dono), reset por linha e geral |
-| notificações | as cinco chaves de `03` §6.2 | segmentados: badges de agente, notificação in-app, silenciar a superfície ativa, notify rico, retenção |
+| atalhos | tabela dos 39 atalhos | captura da combinação, recusa de conflito (com o dono), reset por linha e geral |
+| notificações | chaves de `03` §6.2 + sistema/som/não perturbe | segmentados: badges, in-app, silenciar superfície ativa, rico, retenção, notificação do sistema, som, não perturbe |
+| agenda | agendamentos simples | dois selects (projeto e worktree/branch), lista cancelável/executável agora, formulário script/prompt e gatilho por horário/falha |
 | agentes | integração por agente | estado (instalado/desatualizado/ausente) e botão de instalar/remover |
 | agentes | `resumeSessions` | reabre o agente com o comando do `OSC 3008` |
 | terminal | caminho padrão | campo de texto: onde o shell abre quando não há worktree (`vazio = home`) |
@@ -364,7 +369,8 @@ Regras:
 
 Seções que **não existem**: janela separada, `worktrees`, `updates`, `forges`, licença e
 configuração por repositório. As que existem e estão na tabela: `geral`, `atalhos`, `terminal`,
-`notificações`, `agentes`, `scripts` e `dev`.
+`notificações`, `agentes`, `scripts`, `agenda` e `dev` (nomes aceitos pelo CLI e deeplink
+`settings <seção>`, via `ui::settings::Section::do_nome`).
 
 ### 7.1 Seção `dev`
 
@@ -487,7 +493,7 @@ histórico, slots `⌃1…⌃9`, abrir PR, menu bar do sistema).
 | `⌥⌘G` / `⌥⌘F` / `⌥⌘N` | Inspetor de PR / arquivos / notificações |
 | `⌘F` / `⌘G` / `⇧⌘G` / `⌘E` | Buscar / próximo / anterior / usar seleção |
 
-### 9.2 O que existe (`keymap::Shortcut::ALL`, 25 atalhos)
+### 9.2 O que existe (`keymap::Shortcut::ALL`, 39 atalhos)
 
 Todo atalho é `Ctrl+Alt+…` — três teclas. Assim não depende de `Shift` (o backend Wayland não o
 reporta no chord com segurança) e não rouba do shell `Ctrl+T`, `Ctrl+D`, `Ctrl+W` ou `Ctrl+-`.
@@ -514,9 +520,16 @@ e de uma vez, e grava em `shortcut.<nome>` no `config.json`.
 | `Ctrl+Alt+K` | `palette_worktree` | ir para worktree |
 | `Ctrl+Alt+H` | `toggle_sidebar` | mostrar/ocultar sidebar |
 | `Ctrl+Alt+N` / `Ctrl+Alt+G` | `inspector_notifications` / `inspector_git` | inspetores |
+| `Ctrl+Alt+Z` | `toggle_pane_zoom` | maximizar/restaurar painel focado |
+| `Ctrl+Alt+F` | `toggle_focus_mode` | modo foco (esconde sidebar/abas/status) |
+| `Ctrl+Alt+A` | `attention` | fila de atenção (quem espera você) |
+| `Ctrl+Alt+E` | `review` | revisão da worktree (diff/stage/commit) |
+| `Ctrl+Alt+S` | `search` | busca no terminal focado |
+| `Ctrl+Alt+1…9` | `worktree_1…worktree_9` | saltar para a worktree visível na posição |
 
 Além deles, o terminal aceita `Ctrl+Shift+C`/`Ctrl+Shift+V` (copiar/colar do terminal, fixos e não
-rebindáveis) e `Ctrl+C` copia quando há seleção — sem seleção continua sendo `SIGINT`.
+rebindáveis) e `Ctrl+C` copia quando há seleção — sem seleção continua sendo `SIGINT`. `Ctrl+F` e
+`Ctrl+1…9` **não** são capturados: seguem para a PTY (readline, vim, less…).
 
 ## 10. Feedback de carregamento
 

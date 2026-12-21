@@ -9,13 +9,15 @@ em paleta, overlay sob demanda, atalho ou Configurações.
 
 ## Fase 8 — Onda 1: terminal e conforto (sem UI nova)
 
-- [x] **T701** Busca no terminal (`Ctrl+F`) com destaque, próximo/anterior e navegação no
-  scrollback; `Esc` fecha e devolve o foco à grade; sem busca na saída do shell (procura no buffer
-  do emulador). Feito com `ghostty_vt::search::Search` (scrollback + viewport), barra flutuante e
-  `Screen::search_*` testado; `Ctrl+F` é tratado no terminal como copiar/colar.
-- [x] **T702** Notificação do sistema via freedesktop (`org.freedesktop.Notifications`), com som
-  opcional, silenciar superfície/aba, "não perturbe" e fallback silencioso quando não há D-Bus;
-  chaves novas em Configurações → notificações e teste de ida e volta no `config.json`.
+- [x] **T701** Busca no terminal (`Ctrl+Alt+S`, atalho `search` em `Shortcut::ALL`) com destaque,
+  próximo/anterior e navegação no scrollback; `Esc` fecha e devolve o foco à grade; sem busca na
+  saída do shell (procura no buffer do emulador). Feito com `ghostty_vt::search::Search`
+  (scrollback + viewport), barra flutuante e `Screen::search_*` testado; configurável e sem
+  roubar `Ctrl+F` de readline/TUIs.
+- [x] **T702** Notificação do sistema via freedesktop (`org.freedesktop.Notifications`) por D-Bus
+  direto (`zbus`), com som opcional, silenciar superfície/aba, "não perturbe" e fallback silencioso
+  quando não há D-Bus; chaves novas em Configurações → notificações e teste de ida e volta no
+  `config.json`.
 - [x] **T703** Fallback de presença de agente: quando não houver hook/OSC, usar processo em
   foreground e título da aba (regras puras em `core-state::agente`, leitura fora da thread de UI);
   não degradar a precisão de quem já emite OSC 3008/7501.
@@ -26,10 +28,10 @@ em paleta, overlay sob demanda, atalho ou Configurações.
   `terminal-fidelidade.md` em vez de deixar meia implementação. Spike feito: GPUI 0.2.2 não expõe
   eventos de composição/IME (`KeyDownEvent`/`KeyUpEvent` só têm `key_char`); bloqueio e caminho
   (API upstream ou ponte Wayland/X11) registrados em `terminal-fidelidade.md` §IME.
-- [x] **T706** `Ctrl+1…9` para saltar para as worktrees visíveis (índice na dica/tooltip e na
-  paleta); registrar em `Shortcut::ALL` e recusar conflito como os demais atalhos. Feito como
-  atalho direto do terminal (mesmo caminho de `Ctrl+F`, preservando a convenção `Ctrl+Alt+…` dos
-  atalhos configuráveis); a paleta mostra `Ctrl+N` nas nove primeiras worktrees.
+- [x] **T706** `Ctrl+Alt+1…9` para saltar para as worktrees visíveis (índice na dica/tooltip e na
+  paleta); registrar em `Shortcut::ALL` e recusar conflito como os demais atalhos. Feito com
+  `Shortcut::Worktree1…9` (`worktree_1…worktree_9`), configurável como os demais e sem roubar
+  `Ctrl+1…9` do terminal; a paleta mostra o chord nas nove primeiras worktrees.
 - [~] **T707** QoL de abas e painéis: renomear aba inline, arrastar/reordenar abas, mover aba entre
   painéis, menu de contexto da aba (renomear, fechar, fechar outras) e fechar só no hover.
   Parcial: `×` só aparece na aba selecionada/no hover; renomear inline, drag/reorder, mover entre
@@ -119,7 +121,7 @@ em paleta, overlay sob demanda, atalho ou Configurações.
 - [x] **T732** Uso de tokens/limites: leitura opcional do uso/contexto dos agentes com chip em
   Configurações ou barra de status (desligado por padrão); sem envio de dados para fora. Feito
   com `showTokenUsage` (padrão falso), leitura local do último usage (Pi/Claude/Codex/OpenCode)
-  em thread a cada 1 s, atualização imediata ao trocar de aba/agente (descarta leitura da aba
+  em thread a cada 5 s, atualização imediata ao trocar de aba/agente (descarta leitura da aba
   antiga), fallback do OpenCode pela sessão mais recente do diretório da worktree, janela de
   contexto do Pi via `models-store.json` e chip `tokens:` na barra de status; nenhum dado sai da
   máquina.

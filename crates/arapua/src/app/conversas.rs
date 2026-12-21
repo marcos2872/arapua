@@ -7,7 +7,9 @@ use super::*;
 use persistence::{Conversa, IndiceConversas, UsoTokens};
 
 const CONVERSAS_TICK: Duration = Duration::from_secs(300);
-const USO_TICK: Duration = Duration::from_secs(1);
+// Ler tokens a cada 5 s: cada leitura cria thread (e `sqlite3` no OpenCode); a troca de aba/agente
+// continua forçando leitura imediata em `dispatch`.
+const USO_TICK: Duration = Duration::from_secs(5);
 
 /// De onde ler o uso de tokens da aba focada.
 #[derive(Debug, Clone, PartialEq, Eq)]

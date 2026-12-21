@@ -146,6 +146,16 @@ impl Render for Root {
             .on_action(cx.listener(Self::on_toggle_focus_mode))
             .on_action(cx.listener(Self::on_attention))
             .on_action(cx.listener(Self::on_review))
+            .on_action(cx.listener(Self::on_search))
+            .on_action(cx.listener(Self::on_worktree_1))
+            .on_action(cx.listener(Self::on_worktree_2))
+            .on_action(cx.listener(Self::on_worktree_3))
+            .on_action(cx.listener(Self::on_worktree_4))
+            .on_action(cx.listener(Self::on_worktree_5))
+            .on_action(cx.listener(Self::on_worktree_6))
+            .on_action(cx.listener(Self::on_worktree_7))
+            .on_action(cx.listener(Self::on_worktree_8))
+            .on_action(cx.listener(Self::on_worktree_9))
             .child(title_bar(
                 &palette,
                 props,

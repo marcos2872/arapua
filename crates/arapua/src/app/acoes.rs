@@ -2,7 +2,29 @@
 
 use super::*;
 
+macro_rules! salto_de_worktree {
+    ($nome:ident, $acao:ty, $numero:literal) => {
+        pub(super) fn $nome(&mut self, _: &$acao, _: &mut Window, cx: &mut Context<Self>) {
+            self.saltar_worktree($numero, cx);
+        }
+    };
+}
+
 impl Root {
+    pub(super) fn on_search(&mut self, _: &Search, _: &mut Window, cx: &mut Context<Self>) {
+        self.abrir_busca(cx);
+    }
+
+    salto_de_worktree!(on_worktree_1, Worktree1, 1);
+    salto_de_worktree!(on_worktree_2, Worktree2, 2);
+    salto_de_worktree!(on_worktree_3, Worktree3, 3);
+    salto_de_worktree!(on_worktree_4, Worktree4, 4);
+    salto_de_worktree!(on_worktree_5, Worktree5, 5);
+    salto_de_worktree!(on_worktree_6, Worktree6, 6);
+    salto_de_worktree!(on_worktree_7, Worktree7, 7);
+    salto_de_worktree!(on_worktree_8, Worktree8, 8);
+    salto_de_worktree!(on_worktree_9, Worktree9, 9);
+
     pub(super) fn on_open_settings(
         &mut self,
         _: &OpenSettings,

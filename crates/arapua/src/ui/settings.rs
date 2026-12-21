@@ -82,6 +82,19 @@ impl Section {
             Self::Dev => "dev",
         }
     }
+
+    /// Seção pelo nome do CLI/deeplink (rótulo ou alias histórico).
+    #[must_use]
+    pub fn do_nome(nome: &str) -> Option<Self> {
+        match nome.trim() {
+            "shortcuts" => Some(Self::Atalhos),
+            "developer" | "codingAgents" => Some(Self::Dev),
+            "notificacoes" => Some(Self::Notificacoes),
+            outro => Self::ALL
+                .into_iter()
+                .find(|section| section.label() == outro),
+        }
+    }
 }
 
 /// O que a tela pede ao app.
@@ -2471,5 +2484,20 @@ mod tests {
             ]
         );
         assert_eq!(Section::default(), Section::Geral);
+    }
+
+    #[test]
+    fn secao_pelo_nome_aceita_rotulo_e_aliases() {
+        for section in Section::ALL {
+            assert_eq!(Section::do_nome(section.label()), Some(section));
+        }
+        assert_eq!(Section::do_nome("shortcuts"), Some(Section::Atalhos));
+        assert_eq!(Section::do_nome("developer"), Some(Section::Dev));
+        assert_eq!(Section::do_nome("codingAgents"), Some(Section::Dev));
+        assert_eq!(
+            Section::do_nome("notificacoes"),
+            Some(Section::Notificacoes)
+        );
+        assert_eq!(Section::do_nome("qualquer"), None);
     }
 }

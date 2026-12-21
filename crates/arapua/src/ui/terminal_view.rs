@@ -295,10 +295,22 @@ struct EstadoDoQuadro {
     font_size: u32,
     cell_width: u32,
     cell_height: u32,
+    fonte: u64,
     fundo: u32,
     frente: u32,
     cursor: u32,
     selecao: u32,
+}
+
+/// Assinatura da família de fonte (FNV-1a): trocar a fonte com a mesma métrica também invalida
+/// as linhas já moldadas.
+fn assinatura_da_fonte(familia: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in familia.bytes() {
+        h ^= u64::from(byte);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// O que o desenho precisa saber do quadro, além da grade.
@@ -307,6 +319,7 @@ struct Quadro<'a> {
     font_size: f32,
     cell: CellMetrics,
     font: gpui::Font,
+    fonte: u64,
     cursor: Option<Cursor>,
     selecao: Option<(u16, u16, u16, u16)>,
     blink_on: bool,
@@ -320,6 +333,7 @@ impl Quadro<'_> {
             font_size: self.font_size.to_bits(),
             cell_width: self.cell.width.to_bits(),
             cell_height: self.cell.height.to_bits(),
+            fonte: self.fonte,
             fundo: self.palette.terminal_bg,
             frente: self.palette.terminal_fg,
             cursor: self.palette.terminal_cursor,
@@ -685,6 +699,7 @@ fn prepaint(
         font_size,
         cell,
         font: fonte_terminal(font_family),
+        fonte: assinatura_da_fonte(font_family),
         cursor: grid
             .cursor
             .filter(|cursor| focused && !(cursor.blinking && !blink_on)),
@@ -1080,5 +1095,17 @@ mod tests {
         let cell = CellMetrics::estimate(10.0);
         assert_eq!(cell.width, 6.0);
         assert!((cell.height - 10.0 * theme::TERMINAL_LINE_RATIO).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn assinatura_da_fonte_difere_por_familia() {
+        assert_ne!(
+            assinatura_da_fonte("JetBrainsMono Nerd Font"),
+            assinatura_da_fonte("Fira Code")
+        );
+        assert_eq!(
+            assinatura_da_fonte("JetBrainsMono Nerd Font"),
+            assinatura_da_fonte("JetBrainsMono Nerd Font")
+        );
     }
 }

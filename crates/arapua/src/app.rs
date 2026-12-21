@@ -58,9 +58,10 @@ use crate::{
         Attention as AttentionAction_, CloseTab, CopySelection, GrowHeight, GrowWidth,
         InspectorGit, InspectorNotifications, JumpToLatestUnread, NewTab, NextPane, NextTab,
         NextWorktree, OpenSettings, Palette as PaletteAction_, PaletteWorktree, PasteClipboard,
-        PreviousPane, PreviousTab, PreviousWorktree, Review as ReviewAction_, ShrinkHeight,
-        ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode, TogglePaneZoom, ToggleSidebar, ZoomIn,
-        ZoomOut,
+        PreviousPane, PreviousTab, PreviousWorktree, Review as ReviewAction_, Search, ShrinkHeight,
+        ShrinkWidth, SplitDown, SplitRight, ToggleFocusMode, TogglePaneZoom, ToggleSidebar,
+        Worktree1, Worktree2, Worktree3, Worktree4, Worktree5, Worktree6, Worktree7, Worktree8,
+        Worktree9, ZoomIn, ZoomOut,
     },
     assets::Assets,
     keymap::{self, Shortcut},
@@ -166,7 +167,7 @@ pub struct Root {
     focus: FocusHandle,
     /// Camada modal aberta (confirmação, menu, sobre ou configurações).
     overlay: Option<Overlay>,
-    /// Busca no terminal focado (`Ctrl+F`), quando aberta.
+    /// Busca no terminal focado (`Ctrl+Alt+S`), quando aberta.
     busca: Option<busca::BuscaTerminal>,
     /// Estado da revisão aberta (`Overlay::Revisao`).
     revisao: Option<revisao::RevisaoSessao>,
@@ -184,6 +185,8 @@ pub struct Root {
     auto_prune_sugeridos: std::collections::HashSet<WorktreeId>,
     /// Tray StatusNotifierItem ativo (quando ligado em Configurações).
     tray: Option<tray::TrayAtivo>,
+    /// O tray já falhou ao conectar desde que foi ligado (não tenta de novo a cada evento).
+    tray_falhou: bool,
     /// Índice local de conversas dos agentes (cache em disco; a paleta lista as do projeto).
     conversas: Vec<persistence::Conversa>,
     /// Varredura das conversas rodando fora da thread de UI.
@@ -222,6 +225,8 @@ pub struct Root {
     ultima_notificacao_id: u64,
     /// Última leitura do fallback de presença (título/tela/processo).
     fallback_check: Option<Instant>,
+    /// Leitura assíncrona do fallback de presença (processo/título/tela) fora da UI.
+    fallback_rx: Option<std::sync::mpsc::Receiver<fallback::ResultadoFallback>>,
     /// Worktree recém-criada que deve abrir o agente com um prompt.
     tarefa_pendente: Option<TarefaPendente>,
     /// Prompt esperando o agente subir para ser digitado.
@@ -1074,6 +1079,7 @@ impl Root {
             auto_arquivo_rx: None,
             auto_prune_sugeridos: std::collections::HashSet::new(),
             tray: None,
+            tray_falhou: false,
             conversas: indice_conversas.conversas,
             conversas_rx: None,
             conversas_due: Some(Instant::now()),
@@ -1093,6 +1099,7 @@ impl Root {
             agenda_select_aberto: agenda::SeletorAgenda::Fechado,
             ultima_notificacao_id: 0,
             fallback_check: None,
+            fallback_rx: None,
             tarefa_pendente: None,
             prompt_pendente: None,
             terminals: HashMap::new(),

@@ -694,13 +694,7 @@ impl Root {
     fn abrir_configuracoes(&mut self, secao: Option<&str>, cx: &mut Context<Self>) {
         self.open_settings(cx);
 
-        let secao = match secao {
-            Some("shortcuts" | "atalhos") => Section::Atalhos,
-            Some("terminal") => Section::Terminal,
-            Some("agenda") => Section::Agenda,
-            Some("developer" | "dev" | "codingAgents") => Section::Dev,
-            _ => Section::Geral,
-        };
+        let secao = secao.and_then(Section::do_nome).unwrap_or(Section::Geral);
 
         if let Some(Overlay::Settings { section, .. }) = &mut self.overlay {
             *section = secao;
@@ -810,6 +804,25 @@ fn resumo_da_acao(acao: &control::Acao) -> String {
         }
         control::Acao::CancelarAgendamento { id } => {
             format!("Um pedido externo quer cancelar o agendamento `{id}`.")
+        }
+        control::Acao::CriarWorktree {
+            repositorio,
+            branch,
+            prompt,
+            ..
+        } => {
+            let prompt = prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|texto| !texto.is_empty())
+                .map_or_else(String::new, |texto| {
+                    format!(" e digitar `{}` no agente", texto_resumido(texto))
+                });
+            format!(
+                "Um pedido externo quer criar a branch `{}` em {}{prompt}.",
+                texto_resumido(branch),
+                repositorio.display()
+            )
         }
         control::Acao::EnviarTexto { texto, .. } => format!(
             "Um pedido externo quer digitar `{}` e pressionar Enter na aba focada.",

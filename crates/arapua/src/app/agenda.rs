@@ -41,6 +41,14 @@ fn unix_agora() -> i64 {
         .map_or(0, |duracao| duracao.as_secs() as i64)
 }
 
+/// Instante Unix de `atraso_segundos` a partir de agora, recusando overflow em vez de truncar.
+fn horario_daqui(atraso_segundos: u64) -> Result<i64, String> {
+    let atraso = i64::try_from(atraso_segundos).map_err(|_| "atraso grande demais".to_owned())?;
+    unix_agora()
+        .checked_add(atraso)
+        .ok_or_else(|| "atraso grande demais".to_owned())
+}
+
 fn resumo_quando(gatilho: &Gatilho, agora: i64) -> String {
     match gatilho {
         Gatilho::AposFalha => "após falha de script".to_owned(),
@@ -344,7 +352,7 @@ impl Root {
                 .filter(|segundos| *segundos > 0)
                 .ok_or_else(|| "informe --after <tempo> ou --on-failure".to_owned())?;
             Gatilho::Horario {
-                unix: unix_agora() + atraso as i64,
+                unix: horario_daqui(atraso)?,
             }
         };
         let id = self.adicionar_agendamento(projeto, caminho, pedido.nome, acao, gatilho);
@@ -521,8 +529,13 @@ impl Root {
         let gatilho = if self.agenda_gatilho_falha {
             Gatilho::AposFalha
         } else {
-            Gatilho::Horario {
-                unix: unix_agora() + self.agenda_atraso as i64,
+            match horario_daqui(self.agenda_atraso) {
+                Ok(unix) => Gatilho::Horario { unix },
+                Err(erro) => {
+                    self.state.last_error = Some(format!("agendamento: {erro}"));
+                    cx.notify();
+                    return;
+                }
             }
         };
         let id = self.adicionar_agendamento(projeto, worktree, Some(nome), acao, gatilho);
@@ -552,17 +565,17 @@ impl Root {
         let Some(item) = self.agenda.itens.iter().find(|item| item.id == id).cloned() else {
             return;
         };
-        core_state::agenda::remover(&mut self.agenda.itens, id);
-        self.salvar_agenda();
-
-        let Some(worktree) = self
+        let worktree = self
             .state
             .repositories
             .iter()
             .flat_map(|repo| repo.worktrees.iter())
             .find(|worktree| worktree.path == item.worktree)
-            .map(|worktree| worktree.id)
-        else {
+            .map(|worktree| worktree.id);
+        // O item sai da fila nos dois caminhos para não repetir o erro a cada segundo.
+        core_state::agenda::remover(&mut self.agenda.itens, id);
+        self.salvar_agenda();
+        let Some(worktree) = worktree else {
             self.state.last_error = Some(format!(
                 "agendamento {}: worktree {} não está aberta",
                 item.id,
@@ -641,5 +654,16 @@ impl Root {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::horario_daqui;
+
+    #[test]
+    fn atraso_grande_e_recusado() {
+        assert!(horario_daqui(u64::MAX).is_err());
+        assert!(horario_daqui(60).is_ok());
     }
 }

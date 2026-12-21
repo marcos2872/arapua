@@ -37,6 +37,8 @@ pub(super) struct TrayAtivo {
     envio_contagem: Sender<usize>,
     eventos: Receiver<EventoTray>,
     ultima_contagem: usize,
+    estado: Receiver<Result<(), String>>,
+    conectado: bool,
 }
 
 impl TrayAtivo {
@@ -45,6 +47,28 @@ impl TrayAtivo {
         if contagem != self.ultima_contagem {
             self.ultima_contagem = contagem;
             let _ = self.envio_contagem.send(contagem);
+        }
+    }
+
+    /// A conexão D-Bus/registro no watcher falhou? Consumido uma vez (logado pelo `Root`).
+    pub(super) fn falhou(&mut self) -> bool {
+        if self.conectado {
+            return false;
+        }
+        match self.estado.try_recv() {
+            Ok(Ok(())) => {
+                self.conectado = true;
+                false
+            }
+            Ok(Err(erro)) => {
+                crate::log_warn!("tray indisponível: {erro}");
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                crate::log_warn!("tray indisponível");
+                true
+            }
         }
     }
 
@@ -304,11 +328,13 @@ fn contagem_de(itens: usize) -> Contagem {
     Arc::new(AtomicUsize::new(itens))
 }
 
-/// Sobe o tray numa thread; `None` quando não há D-Bus/serviço de bandeja (silencioso).
+/// Sobe o tray numa thread; `None` quando o D-Bus já não existe. Se o serviço de bandeja/
+/// watcher falhar depois, `TrayAtivo::falhou` avisa o `Root` para não sobrou um handle morto.
 pub(super) fn iniciar(contagem_inicial: usize) -> Option<TrayAtivo> {
     let contagem = contagem_de(contagem_inicial);
     let (tx_eventos, rx_eventos) = std::sync::mpsc::channel();
     let (tx_contagem, rx_contagem) = std::sync::mpsc::channel::<usize>();
+    let (tx_estado, rx_estado) = std::sync::mpsc::channel::<Result<(), String>>();
 
     let contagem_thread = Arc::clone(&contagem);
     std::thread::spawn(move || {
@@ -351,8 +377,15 @@ pub(super) fn iniciar(contagem_inicial: usize) -> Option<TrayAtivo> {
                 .map_err(|e| e.to_string())?;
             Ok(conn)
         })();
-        let Ok(conn) = resultado else {
-            return;
+        let conn = match resultado {
+            Ok(conn) => {
+                let _ = tx_estado.send(Ok(()));
+                conn
+            }
+            Err(erro) => {
+                let _ = tx_estado.send(Err(erro));
+                return;
+            }
         };
 
         let mut ultima = contagem.load(Ordering::Relaxed);
@@ -388,6 +421,8 @@ pub(super) fn iniciar(contagem_inicial: usize) -> Option<TrayAtivo> {
         envio_contagem: tx_contagem,
         eventos: rx_eventos,
         ultima_contagem: contagem_inicial,
+        estado: rx_estado,
+        conectado: false,
     })
 }
 
@@ -396,11 +431,21 @@ impl Root {
     pub(super) fn atualizar_tray(&mut self, _cx: &mut Context<Self>) {
         if !self.settings.tray_enabled {
             self.tray = None;
+            self.tray_falhou = false;
+            return;
+        }
+        if self.tray_falhou {
             return;
         }
         let contagem = core_state::atencao::itens(&self.state).len();
         if self.tray.is_none() {
             self.tray = iniciar(contagem);
+        }
+        let falhou = self.tray.as_mut().is_some_and(|tray| tray.falhou());
+        if falhou {
+            self.tray = None;
+            self.tray_falhou = true;
+            return;
         }
         if let Some(tray) = &mut self.tray {
             tray.atualizar(contagem);
@@ -442,5 +487,24 @@ mod tests {
         let centro = ((11 * 22) + 11) * 4;
         assert_eq!(bytes[centro], 255);
         assert_eq!(*bytes.last().expect("canto"), 0);
+    }
+
+    #[test]
+    fn falha_de_conexao_marca_tray_indisponivel() {
+        let (tx_estado, rx_estado) = std::sync::mpsc::channel();
+        tx_estado
+            .send(Err("sem barramento de sessão".to_owned()))
+            .expect("envia erro");
+        let (tx_contagem, _rx) = std::sync::mpsc::channel();
+        let (_tx_eventos, rx_eventos) = std::sync::mpsc::channel();
+        let mut tray = TrayAtivo {
+            envio_contagem: tx_contagem,
+            eventos: rx_eventos,
+            ultima_contagem: 0,
+            estado: rx_estado,
+            conectado: false,
+        };
+        assert!(tray.falhou());
+        assert!(!tray.falhou(), "erro já foi consumido");
     }
 }

@@ -11,7 +11,7 @@ mod pty;
 mod screen;
 
 pub use input::{KeyChord, key_event};
-pub use pty::Session;
+pub use pty::{Session, processo_em_primeiro_plano};
 pub use screen::{
     Attributes, Cell, CellWidth, Cursor, CursorShape, Glyph, Grid, ImageLayer, ImagePlacement,
     Requests, Rgb, Screen, SearchHit, Underline,
@@ -302,6 +302,11 @@ impl Terminal {
     /// Processo em primeiro plano da PTY, quando dá para ler do `/proc`.
     pub fn foreground_process(&self) -> Option<String> {
         self.session.foreground_process()
+    }
+
+    /// Nome do tty da PTY (`/dev/pts/N`), para ler o processo em primeiro plano fora da UI.
+    pub fn tty_name(&self) -> Option<std::path::PathBuf> {
+        self.session.tty_name().map(std::path::Path::to_path_buf)
     }
 
     /// Drena o que o scanner viu: título, diretório, sino, `OSC 9`, `3008`, `7501` e `133`.

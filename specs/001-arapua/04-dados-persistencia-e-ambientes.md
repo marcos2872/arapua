@@ -30,6 +30,8 @@ Raiz: `$XDG_CONFIG_HOME/arapua` quando `XDG_CONFIG_HOME` for absoluto; senão
 | `scripts.json` | `{ "scripts": [ { "id": "run", "nome": "build", "tipo": "run", "comando": "cargo build" }, … ] }` — scripts **globais** (`03` §4.1) | usuário (o app só cria o exemplo) |
 | `palette.json` | `{ "recent": ["dividir-direita", …] }` — recência da command palette, teto de 40 | o app (debounce de 2 s) |
 | `github.json` | `{ "contas": { "/path/do/repo": "login-do-gh" } }` — conta do GitHub por repositório (`07`); só o login, nunca o token | o app (ao escolher a conta) |
+| `agenda.json` | `{ "itens": [ … ] }` — fila de agendamentos simples (script/prompt, por horário ou após falha de script) | o app |
+| `conversas.json` | `{ "conversas": [ … ] }` — cache do índice de conversas dos agentes (Pi/Claude/Codex/OpenCode); a fonte é o arquivo/banco do agente | o app (a cada 5 min) |
 
 No `$XDG_RUNTIME_DIR/arapua` (tmpfs, morre com o login) ficam o socket de controle
 `pid-<pid>` (`05` §7) e a trava `instancia.lock`: **uma janela por usuário**, porque duas
@@ -42,9 +44,10 @@ mataria as da outra). Trava de pid morto é assumida pelo próximo boot.
 `arapua.json` da visão completa: é o arquivo que a fase 7 entregou, versionável junto do código. O
 repo sobrepõe o global de mesmo `id`; arquivo ausente é "não configurado" (não é lista vazia).
 
-**Não existem** (fora do escopo): `<raiz-do-repo>/arapua.json` (config por repositório) e
-`<raiz-do-repo>/arapuaignore` (filtro da cópia de arquivos na criação de worktree). A criação de
-worktree não copia arquivo nenhum.
+**Não existe** `<raiz-do-repo>/arapua.json` (config por repositório). `<raiz-do-repo>/.arapua/arapuaignore`
+existe como lista de padrões extras (um por linha, `#` comentário) de arquivos locais ignorados
+copiados do checkout principal para a worktree nova (além dos padrões `.env`, `.env.*`, `.envrc`,
+`.claude/settings.local.json`, `.codex/config.toml`; controlado por `copyLocalFilesEnabled`).
 
 ### 1.3 Diretórios de trabalho
 
@@ -88,7 +91,8 @@ desconhecida ou inválida cai no default **daquela** chave. Espelho exato em
 | Chave | Valores | Padrão |
 |---|---|---|
 | `theme` | `system`/`dark`/`light` (a tela mostra `sistema`/`escuro`/`claro`) | `system` |
-| `terminal_theme` | nome de `terminal::palette::Theme` (xterm, tomorrow, solarized…) | xterm |
+| `terminal_theme` | nome de `terminal::palette::Theme` (xterm, tomorrow, solarized, dracula, gruvbox-dark, nord, one-dark, catppuccin-mocha, tokyo-night, kanagawa) | xterm |
+| `terminal_font` | família de fonte do terminal; `null` = padrão do tema | `null` |
 | `font_size` | 9–22 | 13 |
 | `app_font_size` | 12–20 | 16 |
 | `sidebar_width` | 180–520 | 260 |
@@ -104,6 +108,16 @@ desconhecida ou inválida cai no default **daquela** chave. Espelho exato em
 | `muteNotificationsForActiveSurface` | silencia a superfície focada e visível | `true` |
 | `richAgentNotificationsEnabled` | aceita o notify rico do `OSC 3008` | `true` |
 | `notificationRetentionLimit` | 100/200/500/1000/0 (ilimitado) | 200 |
+| `systemNotificationsEnabled` | notificação via `org.freedesktop.Notifications` | `true` |
+| `notificationSoundEnabled` | som junto da notificação | `false` |
+| `doNotDisturb` | silencia notificação de desktop e som | `false` |
+| `copyLocalFilesEnabled` | copia arquivos locais ignorados para worktree nova | `true` |
+| `defaultAgent` | agente preferido para abrir/prompt; `null` = primeiro instalado | `null` |
+| `autoArchiveDays` | 0/7/14/30/60 dias sem commit para arquivar worktree | `0` |
+| `autoArchiveMerged` | arquiva worktree com branch já integrada na padrão | `false` |
+| `autoPruneDays` | 0/30/60/90 dias para pedir confirmação de apagar arquivada | `0` |
+| `trayEnabled` | tray StatusNotifierItem | `false` |
+| `showTokenUsage` | chip de tokens/contexto na barra de status | `false` |
 | `shortcut.<nome>` | chord (`ctrl-alt-t`, …) por atalho de `keymap::Shortcut::ALL` | ver `02` §9.2 |
 
 **Não existem** neste arquivo: aparência de cromo, canal de update, analytics/crash, forge,

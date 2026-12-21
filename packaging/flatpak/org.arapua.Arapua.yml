@@ -12,7 +12,10 @@ finish-args:
   - --device=dri
   - --share=network
   - --filesystem=host
+  - --socket=pulseaudio
   - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.StatusNotifierItem-*
 modules:
   - name: arapua
     buildsystem: simple

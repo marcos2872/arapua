@@ -14,7 +14,7 @@ pub(super) struct BuscaTerminal {
 }
 
 impl Root {
-    /// Abre a barra de busca no terminal focado (`Ctrl+F`).
+    /// Abre a barra de busca no terminal focado (`Ctrl+Alt+S`).
     pub(super) fn abrir_busca(&mut self, cx: &mut Context<Self>) {
         if self.focused_tab().is_none() {
             return;
@@ -215,11 +215,13 @@ pub(super) fn abrir_uri(uri: &str) {
         return;
     }
     let uri = uri.to_owned();
-    std::thread::spawn(move || {
-        if let Err(erro) = std::process::Command::new("xdg-open").arg(&uri).spawn() {
-            crate::log_warn!("não deu para abrir hyperlink: {erro}");
-        }
-    });
+    std::thread::spawn(
+        move || match std::process::Command::new("xdg-open").arg(&uri).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => crate::log_warn!("xdg-open terminou com {status}"),
+            Err(erro) => crate::log_warn!("não deu para abrir hyperlink: {erro}"),
+        },
+    );
 }
 
 #[cfg(test)]

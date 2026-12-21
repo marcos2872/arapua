@@ -7,7 +7,7 @@ PKG   ?= arapua
 
 .DEFAULT_GOAL := help
 
-.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check bench quadro deps zmx fonte coverage coverage-check clean package-deb package-rpm package-appimage package-flatpak packages
+.PHONY: help dev watch build release desktop shell fmt fmt-check lint test check bench quadro deps zmx fonte coverage coverage-check clean release-bin stage package-deb package-rpm package-appimage package-flatpak packages
 
 help: ## lista os alvos disponíveis
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -116,7 +116,6 @@ stage: release-bin
 	@rm -rf "$(STAGE)"; mkdir -p "$(STAGE)/usr/bin" "$(STAGE)/usr/share/applications" "$(STAGE)/usr/share/icons/hicolor/scalable/apps"
 	@install -m 755 "target/release/$(PKG)" "$(STAGE)/usr/bin/$(PKG)"
 	@install -m 644 branding/arapua-icon.svg "$(STAGE)/usr/share/icons/hicolor/scalable/apps/arapua.svg"
-	@install -m 644 LICENSE-MIT LICENSE-APACHE "$(STAGE)/usr/share/doc/arapua/" 2>/dev/null || true
 	@{ \
 		echo '[Desktop Entry]'; \
 		echo 'Type=Application'; \
@@ -158,7 +157,6 @@ package-rpm: stage ## gera dist/arapua-<versão>-1.<arch>.rpm (rpmbuild)
 		echo 'Release: 1'; \
 		echo 'Summary: Centro de comando nativo para agentes de codigo'; \
 		echo 'License: MIT OR Apache-2.0'; \
-		echo 'AutoReqProv: no'; \
 		echo '%description'; \
 		echo 'Terminal GPU com worktrees, sessoes persistentes (zmx) e presenca de agentes.'; \
 		echo '%install'; \

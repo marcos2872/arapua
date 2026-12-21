@@ -1322,6 +1322,15 @@ fn assinatura_da_linha(cells: &[Cell]) -> u64 {
         h = misturar(h, cor(cell.fg));
         h = misturar(h, cor(cell.bg));
         h = misturar(h, atributos(cell.attrs));
+        match &cell.link {
+            None => h = misturar(h, 0),
+            Some(uri) => {
+                h = misturar(h, 1);
+                for byte in uri.bytes() {
+                    h = misturar(h, 2 + u64::from(byte));
+                }
+            }
+        }
     }
     h
 }
@@ -1851,6 +1860,30 @@ mod tests {
             Some("https://example.com")
         );
         assert_eq!(grid.lines[0][20].link, None);
+    }
+
+    #[test]
+    fn assinatura_muda_quando_link_ou_texto_muda() {
+        let celula = |link: Option<&str>| Cell {
+            text: Glyph::Char('a'),
+            width: CellWidth::Narrow,
+            fg: None,
+            bg: None,
+            attrs: Attributes::default(),
+            link: link.map(std::sync::Arc::from),
+        };
+        let sem = celula(None);
+        let com = celula(Some("https://example.com"));
+        let outro = celula(Some("https://outro.example"));
+
+        assert_ne!(
+            assinatura_da_linha(std::slice::from_ref(&sem)),
+            assinatura_da_linha(std::slice::from_ref(&com))
+        );
+        assert_ne!(
+            assinatura_da_linha(std::slice::from_ref(&com)),
+            assinatura_da_linha(std::slice::from_ref(&outro))
+        );
     }
 
     #[test]

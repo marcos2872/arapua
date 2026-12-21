@@ -1077,6 +1077,7 @@ impl Root {
             }
             SettingsAction::Tray(ligado) => {
                 self.settings.tray_enabled = ligado;
+                self.tray_falhou = false;
                 self.atualizar_tray(cx);
                 self.save_settings();
                 cx.notify();
