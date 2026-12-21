@@ -1,0 +1,74 @@
+name: release
+
+# Publica a release no GitHub ao empurrar uma tag `v*`. Os instaláveis saem dos alvos do
+# `Makefile` e as notas de cada versão moram em `.github/workflows/release-notes/<versão>.md`.
+# O Flatpak (`make package-flatpak`) fica fora: exige o runtime org.freedesktop.Sdk 24.08 com a
+# extensão rust-stable e é bem mais lento que os outros formatos.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Mesmas libs de `make deps`/`ci.yml`, mais o `rpm` (rpmbuild) para gerar o .rpm.
+      - name: bibliotecas de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libfontconfig1-dev libfreetype-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev \
+            libx11-dev libx11-xcb-dev rpm
+
+      - name: zig ${{ env.ZIG_VERSION }}
+        run: |
+          curl -sSfL -o zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          tar -xJf zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: rust estável
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: appimagetool
+        run: |
+          sudo curl -sSfL -o /usr/local/bin/appimagetool \
+            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage"
+          sudo chmod +x /usr/local/bin/appimagetool
+
+      - name: pacotes
+        env:
+          # Runner sem FUSE: extrai e roda o appimagetool direto.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: make package-deb package-rpm package-appimage
+
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes=".github/workflows/release-notes/${version}.md"
+          test -f "$notes" || { echo "release: falta $notes"; exit 1; }
+          assets=(dist/*.deb dist/*.rpm dist/*.AppImage)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --title "arapua $GITHUB_REF_NAME" --notes-file "$notes" --verify-tag
+          fi
