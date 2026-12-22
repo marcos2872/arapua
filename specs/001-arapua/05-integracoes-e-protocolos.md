@@ -362,7 +362,7 @@ Resposta na mesma conexão: JSON com `ok` e/ou payload. O app pode **adiar** o A
 operação estar observavelmente concluída (ex.: aba criada), com **watchdog** de timeout
 (padrão 180 s, sobrescrito por `timeout` no deeplink) para nunca vazar o fd.
 
-Recursos de *query* (`control::Consulta`) — **cinco**:
+Recursos de *query* (`control::Consulta`) — **seis**:
 
 | Recurso | Params | Devolve |
 |---|---|---|
@@ -371,6 +371,7 @@ Recursos de *query* (`control::Consulta`) — **cinco**:
 | `tabs` | `worktree` (caminho, opcional) | ids de aba + foco |
 | `panes` | `worktree` (caminho, opcional) | ids de painel + foco |
 | `agenda` | — | fila de agendamentos pendente (id, nome, worktree, ação, quando) |
+| `agents` | `worktree` (caminho, opcional; sem = todas) | agentes por aba: worktree, aba, foco, título, agente, estado de presença e últimas linhas da tela |
 
 `scripts`, `worktreeStatus` e `worktreeAppearance` não existem.
 
@@ -443,12 +444,15 @@ Ao reimplementar, estes são os contratos que agentes e usuários vão depender:
 8. O contrato do daemon de sessão (§ 2.3): socket por sessão, framing de IPC e entrega de
    `Output` a mais de um cliente (o que permite a leitura passiva).
 9. Subcomandos do CLI além da base (`repo list|add|remove`, `worktree list|new|select|archive|
-   unarchive|pin|unpin|delete`, `broadcast -i`, `agenda list|add|cancel`, `settings [seção]`,
-   `arapua agents skill|mcp list|install|remove`) e as rotas equivalentes em `arapua://`
-   (`repo/<id>/add|remove`, `worktree/<id>/new`, `worktree/<id>/agenda`, `agenda/cancel/<id>`,
-   `settings[/seção]`).
+   unarchive|pin|unpin|delete`, `agent list|report`, `broadcast -i`, `agenda list|add|cancel`,
+   `settings [seção]`, `arapua agents skill|mcp list|install|remove`) e as rotas equivalentes em
+   `arapua://` (`repo/<id>/add|remove`, `worktree/<id>/new`, `worktree/<id>/agenda`,
+   `agenda/cancel/<id>`, `settings[/seção]`).
 10. Servidor MCP local por stdio (`arapua mcp`, JSON-RPC 2.0) com as ferramentas `arapua_*`
-    que só mapeiam para os subcomandos do CLI (sem shell/argv arbitrário).
+    que só mapeiam para os subcomandos do CLI (sem shell/argv arbitrário), inclusive
+    `arapua_worktree_new` (cria worktree e, com `prompt`, abre o agente padrão com ele),
+    `arapua_worktree_delete` (remove worktree/branch pelo caminho ou id) e `arapua_agents`
+    (presença + últimas linhas da tela por aba).
 
 > O que **não** é contrato público: o esquema do `state.json` (`schemaVersion` existe, mas nenhum
 > consumidor externo deve lê-lo) e o conteúdo exato dos arquivos de hook (apenas a semântica e o

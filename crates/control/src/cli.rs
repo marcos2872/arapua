@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::Erro;
 use crate::deeplink;
 use crate::proto::{
-    self, Acao, AgendaInfo, Consulta, Eixo, Origem, PaneInfo, Pedido, Resposta, TabInfo,
+    self, Acao, AgendaInfo, AgentInfo, Consulta, Eixo, Origem, PaneInfo, Pedido, Resposta, TabInfo,
 };
 use crate::socket;
 
@@ -37,6 +37,7 @@ uso: arapua <comando> [opções]
   agenda add -w <worktree> (--script <id> | --prompt <texto>)
              [--after <tempo>|--on-failure] [--name <nome>]
   agenda cancel <id>                           tira um agendamento da fila
+  agent list [-f] [--worktree <id>] [--all]   TSV: worktree, aba, foco, título, agente, estado, atividade
   agent report --agent <id> --event <evento>    presença de agente sem tty (OpenCode)
                [--cwd <dir>] [--pid <n>]
   pane list [-f] [--worktree <id>]             TSV: id, focado, abas
@@ -47,7 +48,7 @@ uso: arapua <comando> [opções]
   repo add|remove <caminho>
   worktree list                                TSV: id, branch, status, ativa
   worktree new <repo> --branch <nome> [--base <ref>] [--prompt <texto>]
-  worktree select|archive|unarchive|pin|unpin|delete <caminho>
+  worktree select|archive|unarchive|pin|unpin|delete <caminho|id>
   settings [geral|terminal|atalhos|agentes|scripts|dev|agenda]
   mcp                                          servidor MCP local por stdio (JSON-RPC)
 
@@ -289,15 +290,15 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
         "worktree" => match opcoes.pos.get(1).map(String::as_str) {
             Some("list") => return Ok(Pedido::Consulta(Consulta::Worktrees)),
             Some("new") => {
-                let repositorio = opcoes
+                let texto = opcoes
                     .repo
                     .clone()
                     .or_else(|| opcoes.pos.get(2).cloned())
                     .or_else(|| std::env::var("ARAPUA_ROOT_PATH").ok())
-                    .map(PathBuf::from)
                     .ok_or_else(|| {
                         Erro::Comando("`worktree new` precisa do repositório".to_owned())
                     })?;
+                let repositorio = deeplink::decodificar_id(&texto)?;
                 Acao::CriarWorktree {
                     repositorio,
                     branch: exigir(&opcoes.branch, "--branch")?,
@@ -306,14 +307,15 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
                 }
             }
             Some(acao @ ("select" | "archive" | "unarchive" | "pin" | "unpin" | "delete")) => {
-                let caminho = opcoes
+                let texto = opcoes
                     .pos
                     .get(2)
-                    .map(PathBuf::from)
-                    .or_else(|| opcoes.worktree.clone().map(PathBuf::from))
+                    .cloned()
+                    .or_else(|| opcoes.worktree.clone())
                     .ok_or_else(|| {
                         Erro::Comando(format!("`worktree {acao}` precisa de <caminho>"))
                     })?;
+                let caminho = deeplink::decodificar_id(&texto)?;
                 match acao {
                     "select" => Acao::SelecionarWorktree(caminho),
                     "archive" => Acao::ArquivarWorktree {
@@ -443,6 +445,11 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
         },
         // Presença de agente que não tem o tty da aba (agente client/server, como o OpenCode).
         "agent" => match opcoes.pos.get(1).map(String::as_str) {
+            Some("list") => {
+                return Ok(Pedido::Consulta(Consulta::Agents {
+                    worktree: if opcoes.all { None } else { worktree(opcoes)? },
+                }));
+            }
             Some("report") => Acao::PresencaDeAgente {
                 agente: exigir(&opcoes.agent, "--agent")?,
                 evento: exigir(&opcoes.event, "--event")?,
@@ -451,7 +458,7 @@ fn montar(comando: &str, opcoes: &Opcoes) -> Result<Pedido, Erro> {
             },
             None => {
                 return Err(Erro::Comando(
-                    "falta o subcomando de `agent` (report)".to_owned(),
+                    "falta o subcomando de `agent` (list, report)".to_owned(),
                 ));
             }
             Some(outro) => {
@@ -714,6 +721,14 @@ fn mostrar(resposta: Resposta, so_focada: bool) -> Saida {
             }
             Saida::Codigo(0)
         }
+        Resposta::Agents(lista) => {
+            for info in lista {
+                if !so_focada || info.focused {
+                    println!("{}", linha_de_agente(&info));
+                }
+            }
+            Saida::Codigo(0)
+        }
     }
 }
 
@@ -723,6 +738,33 @@ pub fn linha_de_agendamento(info: &AgendaInfo) -> String {
     format!(
         "{}\t{}\t{}\t{}\t{}",
         info.id, info.nome, info.worktree, info.acao, info.quando
+    )
+}
+
+/// Linha de TSV de um agente (`worktree`, aba, foco, título, agente, estado, atividade).
+#[must_use]
+pub fn linha_de_agente(info: &AgentInfo) -> String {
+    let campo = |texto: &str| {
+        texto
+            .chars()
+            .map(|caractere| {
+                if caractere.is_control() {
+                    ' '
+                } else {
+                    caractere
+                }
+            })
+            .collect::<String>()
+    };
+    format!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        info.worktree,
+        info.tab,
+        info.focused,
+        campo(&info.title),
+        campo(&info.agent),
+        info.state,
+        campo(&info.activity)
     )
 }
 
@@ -751,10 +793,11 @@ fn uso(erro: &Erro) -> Saida {
 #[cfg(test)]
 mod tests {
     use super::{
-        Opcoes, Saida, analisar, e_comando, executar, linha_de_aba, linha_de_painel, montar,
+        Opcoes, Saida, analisar, e_comando, executar, linha_de_aba, linha_de_agente,
+        linha_de_painel, montar,
     };
     use crate::deeplink;
-    use crate::proto::{Acao, Consulta, Eixo, Origem, Pedido, TabInfo};
+    use crate::proto::{Acao, AgentInfo, Consulta, Eixo, Origem, Pedido, TabInfo};
     use crate::servidor::Servidor;
     use crate::{Erro, proto, socket};
     use std::path::PathBuf;
@@ -900,6 +943,17 @@ mod tests {
         );
 
         assert_eq!(
+            pedido(&["agent", "list", "--worktree", "/tmp/x"]),
+            Pedido::Consulta(Consulta::Agents {
+                worktree: Some(PathBuf::from("/tmp/x"))
+            })
+        );
+        assert_eq!(
+            pedido(&["agent", "list", "--all"]),
+            Pedido::Consulta(Consulta::Agents { worktree: None })
+        );
+
+        assert_eq!(
             pedido(&["open"]),
             Pedido::Acao {
                 acao: Acao::AbrirJanela { worktree: None },
@@ -935,6 +989,32 @@ mod tests {
                     branch: "feat/x".into(),
                     base: None,
                     prompt: Some("oi".into()),
+                },
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["worktree", "delete", "%2Frepo%2Fwt"]),
+            Pedido::Acao {
+                acao: Acao::ApagarWorktree(PathBuf::from("/repo/wt")),
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["worktree", "select", "/repo/wt"]),
+            Pedido::Acao {
+                acao: Acao::SelecionarWorktree(PathBuf::from("/repo/wt")),
+                origem: Origem::Cli,
+            }
+        );
+        assert_eq!(
+            pedido(&["worktree", "new", "%2Frepo", "--branch", "feat/x"]),
+            Pedido::Acao {
+                acao: Acao::CriarWorktree {
+                    repositorio: PathBuf::from("/repo"),
+                    branch: "feat/x".into(),
+                    base: None,
+                    prompt: None,
                 },
                 origem: Origem::Cli,
             }
@@ -1006,6 +1086,18 @@ mod tests {
                 abas: 2
             }),
             "4\tfalse\t2"
+        );
+        assert_eq!(
+            linha_de_agente(&AgentInfo {
+                worktree: "%2Frepo%2Fwt".into(),
+                tab: 5,
+                focused: true,
+                title: "pi".into(),
+                agent: "pi".into(),
+                state: "trabalhando".into(),
+                activity: "rodando\ntestes".into(),
+            }),
+            "%2Frepo%2Fwt\t5\ttrue\tpi\tpi\ttrabalhando\trodando testes"
         );
     }
 

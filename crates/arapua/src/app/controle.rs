@@ -447,7 +447,7 @@ impl Root {
 
     // ---- consultas -------------------------------------------------------
 
-    fn consultar(&self, consulta: &control::Consulta) -> control::Resposta {
+    fn consultar(&mut self, consulta: &control::Consulta) -> control::Resposta {
         match consulta {
             control::Consulta::Repos => control::Resposta::Repos(
                 self.state
@@ -495,17 +495,17 @@ impl Root {
                     ));
                 };
 
+                let foco = self.state.focused;
                 control::Resposta::Tabs(
                     layout
                         .panes()
                         .into_iter()
                         .flat_map(|pane| {
+                            let painel_focado = ativo && foco == Some(pane.id);
                             pane.tabs.iter().map(move |aba| control::TabInfo {
                                 id: aba.id.get(),
                                 pane: pane.id.get(),
-                                focused: ativo
-                                    && self.state.focused == Some(pane.id)
-                                    && pane.selected == Some(aba.id),
+                                focused: painel_focado && pane.selected == Some(aba.id),
                                 title: aba.title.clone(),
                             })
                         })
@@ -522,20 +522,108 @@ impl Root {
                     ));
                 };
 
+                let foco = self.state.focused;
                 control::Resposta::Panes(
                     layout
                         .panes()
                         .into_iter()
                         .map(|pane| control::PaneInfo {
                             id: pane.id.get(),
-                            focused: ativo && self.state.focused == Some(pane.id),
+                            focused: ativo && foco == Some(pane.id),
                             abas: pane.tabs.len(),
                         })
                         .collect(),
                 )
             }
             control::Consulta::Agenda => control::Resposta::Agenda(self.agenda_para_consulta()),
+            control::Consulta::Agents { worktree } => self.consultar_agentes(worktree.as_deref()),
         }
+    }
+
+    /// Agentes presentes nas abas com o estado de presença e as últimas linhas da tela.
+    ///
+    /// Sem `worktree`, percorre todas as worktrees abertas; o `activity` só existe para aba com
+    /// terminal vivo (aba hibernada ainda mostra presença, mas sem tela).
+    fn consultar_agentes(&mut self, worktree: Option<&Path>) -> control::Resposta {
+        let alvo = match worktree {
+            Some(caminho) => match self.worktree_por_caminho(caminho) {
+                Some(id) => Some(id),
+                None => {
+                    return control::Resposta::Erro(format!(
+                        "worktree desconhecida: {}",
+                        caminho.display()
+                    ));
+                }
+            },
+            None => None,
+        };
+
+        let mut linhas: Vec<control::AgentInfo> = Vec::new();
+        {
+            let mut layouts: Vec<(WorktreeId, &Layout)> = Vec::new();
+            match alvo {
+                Some(id) => {
+                    if self.state.selected_worktree == Some(id) {
+                        layouts.push((id, &self.state.layout));
+                    } else if let Some(layout) = self.state.layouts.get(&id) {
+                        layouts.push((id, layout));
+                    }
+                }
+                None => {
+                    if let Some(id) = self.state.selected_worktree {
+                        layouts.push((id, &self.state.layout));
+                    }
+                    for (id, layout) in &self.state.layouts {
+                        if self.state.selected_worktree != Some(*id) {
+                            layouts.push((*id, layout));
+                        }
+                    }
+                }
+            }
+
+            for (id, layout) in layouts {
+                let Some((_, worktree)) = self.state.worktree_location(id) else {
+                    continue;
+                };
+                let worktree_id = control::deeplink::codificar_id(&worktree.path);
+                let ativa = self.state.selected_worktree == Some(id);
+                for pane in layout.panes() {
+                    let painel_focado = ativa && self.state.focused == Some(pane.id);
+                    for tab in &pane.tabs {
+                        if tab.agents.is_empty() {
+                            continue;
+                        }
+                        let focada = painel_focado && pane.selected == Some(tab.id);
+                        for agente in &tab.agents {
+                            linhas.push(control::AgentInfo {
+                                worktree: worktree_id.clone(),
+                                tab: tab.id.get(),
+                                focused: focada,
+                                title: limpar_campo(&tab.title),
+                                agent: agente.id.clone(),
+                                state: agente.estado.nome().to_owned(),
+                                activity: String::new(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        for linha in &mut linhas {
+            if let Some(terminal) = self.terminals.get_mut(&linha.tab) {
+                let grid = terminal.grid();
+                linha.activity = atividade_do_grid(&grid);
+            }
+        }
+        linhas.sort_by(|a, b| {
+            a.worktree
+                .cmp(&b.worktree)
+                .then_with(|| a.tab.cmp(&b.tab))
+                .then_with(|| a.agent.cmp(&b.agent))
+        });
+
+        control::Resposta::Agents(linhas)
     }
 
     /// Layout da worktree pedida (ou o ativo) e se ele é o ativo.
@@ -736,6 +824,57 @@ fn eixo_do_split(eixo: control::Eixo) -> Axis {
     }
 }
 
+/// Texto de uma linha de TSV: controle (inclusive tab e quebra) vira espaço.
+fn limpar_campo(texto: &str) -> String {
+    texto
+        .chars()
+        .map(|caractere| {
+            if caractere.is_control() {
+                ' '
+            } else {
+                caractere
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Últimas linhas não vazias da tela, em uma linha só, para dizer o que o agente está fazendo.
+fn atividade_do_grid(grid: &terminal::Grid) -> String {
+    const LINHAS: usize = 6;
+    const LIMITE: usize = 800;
+
+    let mut linhas: Vec<String> = grid
+        .lines
+        .iter()
+        .rev()
+        .map(|linha| {
+            let mut texto = String::new();
+            for cell in linha.iter() {
+                if cell.text.is_empty() {
+                    texto.push(' ');
+                } else {
+                    cell.text.push_to(&mut texto);
+                }
+            }
+            texto.trim().to_owned()
+        })
+        .filter(|linha| !linha.is_empty())
+        .take(LINHAS)
+        .collect();
+    linhas.reverse();
+
+    let texto = limpar_campo(&linhas.join(" ⏎ "));
+    if texto.chars().count() <= LIMITE {
+        texto
+    } else {
+        let mut curto: String = texto.chars().take(LIMITE).collect();
+        curto.push('…');
+        curto
+    }
+}
+
 /// Texto curto e de uma linha para o diálogo de confirmação de ação externa.
 fn texto_resumido(texto: &str) -> String {
     const LIMITE: usize = 120;
@@ -922,8 +1061,32 @@ pub(super) fn ambiente_da_sessao(
 
 #[cfg(test)]
 mod tests {
-    use super::ambiente_da_sessao;
+    use super::{ambiente_da_sessao, atividade_do_grid};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn atividade_do_grid_pega_as_ultimas_linhas_uteis() {
+        let celula = |texto: char| terminal::Cell {
+            text: terminal::Glyph::from(texto),
+            width: terminal::CellWidth::Narrow,
+            fg: None,
+            bg: None,
+            attrs: terminal::Attributes::default(),
+            link: None,
+        };
+        let linha = |texto: &str| std::rc::Rc::new(texto.chars().map(celula).collect::<Vec<_>>());
+        let grid = terminal::Grid {
+            lines: vec![
+                linha(""),
+                linha("rodando testes"),
+                linha(""),
+                linha("cargo test"),
+            ],
+            ..terminal::Grid::default()
+        };
+
+        assert_eq!(atividade_do_grid(&grid), "rodando testes ⏎ cargo test");
+    }
 
     #[test]
     fn resumo_de_acao_externa_nao_quebra_o_dialogo() {

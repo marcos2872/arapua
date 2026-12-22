@@ -149,6 +149,42 @@ fn ferramentas() -> Value {
             }
         },
         {
+            "name": "arapua_worktree_new",
+            "description": "Cria uma worktree nova no repositório e, com `prompt`, abre uma aba rodando o agente de código padrão já com esse prompt. Use `repo` fora da sessão; dentro de uma aba o padrão é o projeto da sessão. A criação do git roda em thread no app: confira com `arapua_worktrees` e acompanhe com `arapua_agents`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "Caminho do repositório (opcional; padrão: projeto da sessão, ARAPUA_ROOT_PATH)"},
+                    "branch": {"type": "string", "description": "Nome da branch/worktree nova"},
+                    "base": {"type": "string", "description": "Ref base (opcional; padrão HEAD)"},
+                    "prompt": {"type": "string", "description": "Prompt inicial do agente padrão na worktree nova (opcional)"}
+                },
+                "required": ["branch"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "arapua_agents",
+            "description": "Lista os agentes presentes nas abas com estado de presença e últimas linhas da tela (TSV: worktree, aba, foco, título, agente, estado, atividade). Sem `worktree`, lista todas as worktrees abertas.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "worktree": {"type": "string", "description": "Caminho ou id da worktree (opcional; omitido = todas)"}
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "arapua_worktree_delete",
+            "description": "Remove uma worktree pelo caminho ou id (arapua_worktrees). Apaga a worktree e a branch; é uma ação sensível e a política do app pode pedir confirmação.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Caminho ou id percent-encoded da worktree"}},
+                "required": ["path"],
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "arapua_worktree_select",
             "description": "Seleciona uma worktree pelo caminho.",
             "inputSchema": {
@@ -259,6 +295,37 @@ fn argv_da_ferramenta(nome: &str, args: &Value) -> Option<Vec<String>> {
         "arapua_agenda_cancel" => {
             let id = texto_arg(args, "id")?;
             argv.extend(["agenda", "cancel", &id].map(str::to_owned));
+        }
+        "arapua_agents" => {
+            argv.extend(["agent", "list"].map(str::to_owned));
+            if let Some(worktree) = texto_arg(args, "worktree") {
+                argv.push("--worktree".to_owned());
+                argv.push(worktree);
+            } else {
+                argv.push("--all".to_owned());
+            }
+        }
+        "arapua_worktree_new" => {
+            let branch = texto_arg(args, "branch")?;
+            argv.extend(["worktree", "new"].map(str::to_owned));
+            if let Some(repo) = texto_arg(args, "repo") {
+                argv.push("--repo".to_owned());
+                argv.push(repo);
+            }
+            argv.push("--branch".to_owned());
+            argv.push(branch);
+            if let Some(base) = texto_arg(args, "base") {
+                argv.push("--base".to_owned());
+                argv.push(base);
+            }
+            if let Some(prompt) = texto_arg(args, "prompt") {
+                argv.push("--prompt".to_owned());
+                argv.push(prompt);
+            }
+        }
+        "arapua_worktree_delete" => {
+            let caminho = texto_arg(args, "path")?;
+            argv.extend(["worktree", "delete", &caminho].map(str::to_owned));
         }
         "arapua_worktree_select" => {
             let caminho = texto_arg(args, "path")?;
@@ -432,6 +499,9 @@ mod tests {
         assert!(nomes.contains(&"arapua_broadcast"));
         assert!(nomes.contains(&"arapua_agenda_add"));
         assert!(nomes.contains(&"arapua_agenda_cancel"));
+        assert!(nomes.contains(&"arapua_worktree_new"));
+        assert!(nomes.contains(&"arapua_worktree_delete"));
+        assert!(nomes.contains(&"arapua_agents"));
     }
 
     #[test]
@@ -455,6 +525,49 @@ mod tests {
         assert_eq!(
             valor["result"]["content"][0]["text"],
             "agenda add -w /repo/wt --name testes --prompt rode os testes --after 2h"
+        );
+
+        let worktree = lidar_linha(
+            r#"{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"arapua_worktree_new","arguments":{"repo":"/repo","branch":"feat/x","base":"main","prompt":"rode os testes"}}}"#,
+            &mut executar_falso,
+        )
+        .expect("resposta");
+        let valor: Value = serde_json::from_str(&worktree).expect("json");
+        assert_eq!(valor["result"]["isError"], false);
+        assert_eq!(
+            valor["result"]["content"][0]["text"],
+            "worktree new --repo /repo --branch feat/x --base main --prompt rode os testes"
+        );
+
+        let agentes = lidar_linha(
+            r#"{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"arapua_agents","arguments":{}}}"#,
+            &mut executar_falso,
+        )
+        .expect("resposta");
+        let valor: Value = serde_json::from_str(&agentes).expect("json");
+        assert_eq!(valor["result"]["content"][0]["text"], "agent list --all");
+
+        let agentes_wt = lidar_linha(
+            r#"{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"arapua_agents","arguments":{"worktree":"/repo/wt"}}}"#,
+            &mut executar_falso,
+        )
+        .expect("resposta");
+        let valor: Value = serde_json::from_str(&agentes_wt).expect("json");
+        assert_eq!(
+            valor["result"]["content"][0]["text"],
+            "agent list --worktree /repo/wt"
+        );
+
+        let apagar = lidar_linha(
+            r#"{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"arapua_worktree_delete","arguments":{"path":"%2Frepo%2Fwt"}}}"#,
+            &mut executar_falso,
+        )
+        .expect("resposta");
+        let valor: Value = serde_json::from_str(&apagar).expect("json");
+        assert_eq!(valor["result"]["isError"], false);
+        assert_eq!(
+            valor["result"]["content"][0]["text"],
+            "worktree delete %2Frepo%2Fwt"
         );
 
         let falha = lidar_linha(

@@ -217,6 +217,11 @@ pub enum Consulta {
     },
     /// Fila de agendamentos pendente.
     Agenda,
+    /// Agentes presentes nas abas, com estado de presença e o que está na tela.
+    Agents {
+        /// Worktree alvo (caminho ou id); `None` lista todas as worktrees abertas.
+        worktree: Option<PathBuf>,
+    },
 }
 
 /// Pedido completo, com a origem (que a política consulta).
@@ -308,6 +313,25 @@ pub struct TabInfo {
     pub title: String,
 }
 
+/// Um agente presente numa aba na resposta de consulta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentInfo {
+    /// Worktree dona (id público percent-encoded).
+    pub worktree: String,
+    /// Id da aba.
+    pub tab: u64,
+    /// É a aba selecionada do painel focado?
+    pub focused: bool,
+    /// Título exibido da aba.
+    pub title: String,
+    /// Id do agente (`claude`, `codex`, `pi`, …); vazio no `OSC 7501`.
+    pub agent: String,
+    /// Estado de presença (`trabalhando`, `aguardando`, `ocioso`, `concluido`, `erro`, `compactando`).
+    pub state: String,
+    /// Últimas linhas úteis da tela da aba (o que o agente está fazendo).
+    pub activity: String,
+}
+
 /// Um agendamento na resposta de consulta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgendaInfo {
@@ -352,6 +376,8 @@ pub enum Resposta {
     Panes(Vec<PaneInfo>),
     /// Agendamentos pendentes.
     Agenda(Vec<AgendaInfo>),
+    /// Agentes presentes nas abas.
+    Agents(Vec<AgentInfo>),
     /// Não deu: a mensagem vai para o stderr do CLI.
     Erro(String),
 }
@@ -429,6 +455,22 @@ struct AgendaWire {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct AgentWire {
+    worktree: String,
+    tab: u64,
+    #[serde(default)]
+    focused: bool,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    activity: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct PaneWire {
     id: u64,
     #[serde(default)]
@@ -454,6 +496,8 @@ struct RespostaWire {
     panes: Option<Vec<PaneWire>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agenda: Option<Vec<AgendaWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agents: Option<Vec<AgentWire>>,
 }
 
 /// Serializa o pedido como uma linha JSON (sem o `\n`).
@@ -475,16 +519,17 @@ pub fn codificar_pedido(pedido: &Pedido) -> String {
                     Consulta::Tabs { .. } => "tabs",
                     Consulta::Panes { .. } => "panes",
                     Consulta::Agenda => "agenda",
+                    Consulta::Agents { .. } => "agents",
                 }
                 .to_owned(),
             ),
             params: match consulta {
                 Consulta::Repos | Consulta::Worktrees | Consulta::Agenda => None,
-                Consulta::Tabs { worktree } | Consulta::Panes { worktree } => {
-                    worktree.as_ref().map(|caminho| Params {
-                        worktree: Some(deeplink::codificar_id(caminho)),
-                    })
-                }
+                Consulta::Tabs { worktree }
+                | Consulta::Panes { worktree }
+                | Consulta::Agents { worktree } => worktree.as_ref().map(|caminho| Params {
+                    worktree: Some(deeplink::codificar_id(caminho)),
+                }),
             },
             origin: None,
         },
@@ -523,6 +568,7 @@ pub fn decodificar_pedido(linha: &str) -> Result<Pedido, Erro> {
                 "tabs" => Ok(Pedido::Consulta(Consulta::Tabs { worktree })),
                 "panes" => Ok(Pedido::Consulta(Consulta::Panes { worktree })),
                 "agenda" => Ok(Pedido::Consulta(Consulta::Agenda)),
+                "agents" => Ok(Pedido::Consulta(Consulta::Agents { worktree })),
                 outro => Err(Erro::Json(format!("consulta desconhecida: `{outro}`"))),
             }
         }
@@ -621,6 +667,24 @@ pub fn codificar_resposta(resposta: &Resposta) -> String {
             ),
             ..RespostaWire::default()
         },
+        Resposta::Agents(lista) => RespostaWire {
+            ok: true,
+            agents: Some(
+                lista
+                    .iter()
+                    .map(|info| AgentWire {
+                        worktree: info.worktree.clone(),
+                        tab: info.tab,
+                        focused: info.focused,
+                        title: info.title.clone(),
+                        agent: info.agent.clone(),
+                        state: info.state.clone(),
+                        activity: info.activity.clone(),
+                    })
+                    .collect(),
+            ),
+            ..RespostaWire::default()
+        },
     };
 
     serde_json::to_string(&wire).unwrap_or_default()
@@ -700,6 +764,23 @@ pub fn decodificar_resposta(linha: &str) -> Result<Resposta, Erro> {
                     worktree: info.worktree,
                     acao: info.acao,
                     quando: info.quando,
+                })
+                .collect(),
+        ));
+    }
+
+    if let Some(lista) = wire.agents {
+        return Ok(Resposta::Agents(
+            lista
+                .into_iter()
+                .map(|info| AgentInfo {
+                    worktree: info.worktree,
+                    tab: info.tab,
+                    focused: info.focused,
+                    title: info.title,
+                    agent: info.agent,
+                    state: info.state,
+                    activity: info.activity,
                 })
                 .collect(),
         ));
@@ -818,6 +899,21 @@ mod tests {
             decodificar_pedido(&agenda).expect("pedido"),
             Pedido::Consulta(Consulta::Agenda)
         );
+
+        let agents = codificar_pedido(&Pedido::Consulta(Consulta::Agents {
+            worktree: Some(PathBuf::from("/home/ana/api")),
+        }));
+        assert_eq!(
+            decodificar_pedido(&agents).expect("pedido"),
+            Pedido::Consulta(Consulta::Agents {
+                worktree: Some(PathBuf::from("/home/ana/api")),
+            })
+        );
+        let agents_todas = codificar_pedido(&Pedido::Consulta(Consulta::Agents { worktree: None }));
+        assert_eq!(
+            decodificar_pedido(&agents_todas).expect("pedido"),
+            Pedido::Consulta(Consulta::Agents { worktree: None })
+        );
     }
 
     #[test]
@@ -861,6 +957,15 @@ mod tests {
                 worktree: "%2Fhome%2Fana".into(),
                 acao: "script:test".into(),
                 quando: "falha".into(),
+            }]),
+            Resposta::Agents(vec![super::AgentInfo {
+                worktree: "%2Fhome%2Fana".into(),
+                tab: 3,
+                focused: true,
+                title: "pi".into(),
+                agent: "pi".into(),
+                state: "trabalhando".into(),
+                activity: "rodando testes".into(),
             }]),
         ];
 

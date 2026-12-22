@@ -19,8 +19,8 @@ pub mod socket;
 
 pub use politica::{Permissao, Politica, decidir, sensivel};
 pub use proto::{
-    Acao, AgendaInfo, Consulta, Eixo, Origem, PaneInfo, Pedido, RepoInfo, Resposta, Status,
-    TabInfo, WorktreeInfo,
+    Acao, AgendaInfo, AgentInfo, Consulta, Eixo, Origem, PaneInfo, Pedido, RepoInfo, Resposta,
+    Status, TabInfo, WorktreeInfo,
 };
 pub use servidor::{Pendente, Servidor};
 

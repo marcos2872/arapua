@@ -21,7 +21,7 @@ const MARCA_TOML_FIM: &str = "# <<< arapua-managed-mcp <<<";
 /// Skill embutida: ensina o agente a usar o CLI/socket do arapua sem inventar comandos.
 pub const SKILL_CONTEUDO: &str = r#"---
 name: arapua
-description: Controla o terminal e as worktrees do arapua pelo CLI local (abas, painéis, worktrees, broadcast e presença).
+description: Controla o terminal e as worktrees do arapua pelo CLI local e pelo MCP (abas, painéis, worktrees, agentes, broadcast e presença).
 ---
 
 # arapua
@@ -30,7 +30,9 @@ Use o CLI `arapua` (normalmente já no `PATH`, ou em `$ARAPUA_CLI_PATH`) quando 
 sobre o próprio terminal. As variáveis `ARAPUA_WORKTREE_PATH`, `ARAPUA_TAB_ID` e
 `ARAPUA_SOCKET_PATH` da sessão já dão o contexto da aba.
 
-- `arapua worktree list` / `arapua worktree new <repo> --branch <nome> [--prompt <texto>]`
+- `arapua worktree list` / `arapua worktree new [<repo>|--repo <caminho>] --branch <nome> [--base <ref>] [--prompt <texto>]`
+- `arapua worktree select|archive|unarchive|pin|unpin|delete <caminho|id>`
+- `arapua agent list [--worktree <id>] [--all]`
 - `arapua tab list` / `arapua tab new [-i <texto>] [--title <título>]` / `arapua tab send -i <texto>`
 - `arapua pane list` / `arapua pane split -d h|v` / `arapua pane focus -d next|prev`
 - `arapua broadcast -i <texto> [--all]`
@@ -40,9 +42,20 @@ sobre o próprio terminal. As variáveis `ARAPUA_WORKTREE_PATH`, `ARAPUA_TAB_ID`
 - `arapua agenda cancel <id>`
 - `arapua settings [geral|terminal|atalhos|agentes|scripts|agenda|dev]`
 
-Pelo MCP local (`arapua mcp`, ferramentas `arapua_*`), use `arapua_worktrees` para descobrir o
-caminho da worktree e `arapua_agenda_add` para agendar (com `script` ou `prompt`, `delay` como
-`30m`/`2h`/`1d`, ou `on_failure: true`), `arapua_agenda_list` e `arapua_agenda_cancel`.
+Pelo MCP local (`arapua mcp`, ferramentas `arapua_*`):
+
+- `arapua_worktree_new` (`branch`, `repo` opcional, `base` opcional, `prompt` opcional): cria a worktree
+  no projeto da sessão (ou em `repo`) e, com `prompt`, abre uma aba com o agente de código padrão já
+  recebendo esse prompt — use para delegar uma tarefa numa worktree nova. A criação do git roda em
+  thread no app: confira o caminho em `arapua_worktrees`.
+- `arapua_agents` (`worktree` opcional; omitido = todas): lista agentes por aba com estado
+  (`trabalhando`, `aguardando`, `concluido`, `erro`, ...) e últimas linhas da tela — use para ver
+  o que cada agente está fazendo.
+- `arapua_worktree_delete` (`path`: caminho ou id de `arapua_worktrees`): remove a worktree e a
+  branch; é ação sensível, então a política do app pode pedir confirmação.
+- `arapua_worktrees` para descobrir o caminho/id das worktrees; `arapua_agenda_add` para agendar
+  (com `script` ou `prompt`, `delay` como `30m`/`2h`/`1d`, ou `on_failure: true`),
+  `arapua_agenda_list` e `arapua_agenda_cancel`.
 
 Não imprima segredos no terminal; comandos que digitam em PTYs passam pela política de ações
 automatizadas do app.
