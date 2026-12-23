@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 # Usado pelo "Sobre" (`env!("CARGO_PKG_REPOSITORY")` em `about.rs`).
 repository = "https://github.com/marcos2872/arapua"
 edition = "2024"

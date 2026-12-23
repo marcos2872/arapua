@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "arapua"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ashpd 0.11.1",
  "control",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "control"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1175,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "core-state"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "git-repo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tempfile",
 ]
@@ -3990,7 +3990,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "persistence"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "core-state",
  "serde",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "sessions"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tempfile",
 ]
@@ -5698,7 +5698,7 @@ dependencies = [
 
 [[package]]
 name = "terminal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ghostty-vt",
  "portable-pty",

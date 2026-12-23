@@ -1,6 +1,6 @@
 # Receita AUR para o arapua. Ajuste pkgver/sha256sums ao publicar um release.
 pkgname=arapua
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Centro de comando nativo para agentes de codigo em terminal persistente"
 arch=('x86_64' 'aarch64')

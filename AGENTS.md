@@ -5,7 +5,7 @@ Guia para agentes que trabalham neste repositório. Tudo aqui foi conferido no `
 roda o `make check` (`fmt-check` + `clippy -D warnings` + testes) e o `make coverage-check` (80% de
 linhas nas crates de domínio) em push para `main` e em PRs.
 
-**Estado**: `0.1.0`, em desenvolvimento inicial. Já existe a janela inteira — sidebar de
+**Estado**: `0.1.1`, em desenvolvimento inicial. Já existe a janela inteira — sidebar de
 repositórios/worktrees, splits e abas, terminal real (PTY + Ghostty), menu, Sobre, Configurações e
 tema claro/escuro. O que falta está em `specs/001-arapua/tasks.md`; o que foi entregue no terminal
 está em `specs/001-arapua/terminal-fidelidade.md`.
